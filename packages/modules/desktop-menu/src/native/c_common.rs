@@ -15,7 +15,7 @@ use crate::{
 pub type SinkBox = Mutex<Option<NvDirectEventSink>>;
 
 #[repr(C)]
-pub struct RawItem {
+pub(super) struct RawItem {
     pub id: u32,
     pub parent_id: u32,
     pub kind: u8,
@@ -30,7 +30,7 @@ pub struct RawItem {
 }
 
 #[repr(C)]
-pub struct RawPatch {
+pub(super) struct RawPatch {
     pub item_id: u32,
     pub has_label: u8,
     pub has_enabled: u8,
@@ -42,7 +42,7 @@ pub struct RawPatch {
 }
 
 #[repr(C)]
-pub struct RawTrayFrame {
+pub(super) struct RawTrayFrame {
     pub width: u32,
     pub height: u32,
     pub scale_x100: u16,
@@ -51,7 +51,7 @@ pub struct RawTrayFrame {
 }
 
 #[repr(C)]
-pub struct RawTrayPatch {
+pub(super) struct RawTrayPatch {
     pub tray_id: u32,
     pub has_title: u8,
     pub has_tooltip: u8,
@@ -65,7 +65,7 @@ pub struct RawTrayPatch {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct RawTrayAnchorRect {
+pub(super) struct RawTrayAnchorRect {
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -96,7 +96,7 @@ impl RawTrayAnchorRect {
     }
 }
 
-pub fn pack_items(items: &[MenuItemSpec]) -> Vec<RawItem> {
+pub(super) fn pack_items(items: &[MenuItemSpec]) -> Vec<RawItem> {
     items
         .iter()
         .map(|s| RawItem {
@@ -115,7 +115,7 @@ pub fn pack_items(items: &[MenuItemSpec]) -> Vec<RawItem> {
         .collect()
 }
 
-pub fn pack_frames(frames: &[TrayIconFrame]) -> Vec<RawTrayFrame> {
+pub(super) fn pack_frames(frames: &[TrayIconFrame]) -> Vec<RawTrayFrame> {
     frames
         .iter()
         .map(|f| RawTrayFrame {
@@ -128,7 +128,7 @@ pub fn pack_frames(frames: &[TrayIconFrame]) -> Vec<RawTrayFrame> {
         .collect()
 }
 
-pub fn pack_patch(patch: &MenuItemPatch) -> RawPatch {
+pub(super) fn pack_patch(patch: &MenuItemPatch) -> RawPatch {
     let (has_label, label, label_len) = match patch.label.as_deref() {
         Some(s) => (1u8, s.as_ptr(), s.len()),
         None => (0u8, core::ptr::null(), 0usize),
@@ -145,7 +145,7 @@ pub fn pack_patch(patch: &MenuItemPatch) -> RawPatch {
     }
 }
 
-pub fn pack_tray_patch(patch: &TrayIconPatch) -> RawTrayPatch {
+pub(super) fn pack_tray_patch(patch: &TrayIconPatch) -> RawTrayPatch {
     let (has_title, title, title_len) = match patch.title.as_deref() {
         Some(s) => (1u8, s.as_ptr(), s.len()),
         None => (0u8, core::ptr::null(), 0usize),
@@ -217,7 +217,7 @@ pub fn emit_menu(
     }
 }
 
-pub fn emit_tray(
+pub(super) fn emit_tray(
     ctx: *mut c_void,
     target: SurfaceToken,
     tray_id: u32,

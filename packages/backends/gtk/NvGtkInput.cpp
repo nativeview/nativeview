@@ -19,20 +19,6 @@ bool is_view_focusable(const GtkNodeView& v, const std::vector<uint8_t>& facts) 
   return !v.sem.disabled && (v.focusable || (idx < facts.size() && facts[idx] != 0u));
 }
 
-void collect_tab_order(GtkWidget* container, const std::vector<uint8_t>& facts, std::vector<GtkNodeView*>& out) {
-  for (GtkWidget* c = gtk_widget_get_first_child(container); c != nullptr; c = gtk_widget_get_next_sibling(c)) {
-    if (!gtk_widget_get_visible(c)) continue;
-    auto* v = static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(c), kViewKey));
-    if (v != nullptr) {
-      if (v->sem.disabled || v->sem.hidden) continue;
-      if (is_view_focusable(*v, facts) && (!v->tab_index.has_value() || *v->tab_index >= 0)) out.push_back(v);
-      if (v->content != nullptr) collect_tab_order(v->content, facts, out);
-    } else {
-      collect_tab_order(c, facts, out);
-    }
-  }
-}
-
 }  // namespace
 
 namespace gtk_internal {
@@ -255,65 +241,21 @@ bool NvGtkHost::set_focused_node(uint32_t node_id) {
 }
 
 bool NvGtkHost::step_tab_focus(bool reverse) {
-  // The runtime's `topmost_modal` fact is the inert root; the host never re-derives it.
-  const uint32_t modal_id = tree_.top_layer().topmost_modal();
-  std::vector<GtkNodeView*> raw;
-  if (modal_id != 0u) {
-    const auto collect_view = [&](GtkNodeView* v) {
-      if (v == nullptr || v->sem.disabled || v->sem.hidden) return;
-      if (is_view_focusable(*v, focusable_facts_) && (!v->tab_index.has_value() || *v->tab_index >= 0)) raw.push_back(v);
-      if (v->content != nullptr) collect_tab_order(v->content, focusable_facts_, raw);
-    };
-    const auto& overlays = tree_.top_layer().overlays();
-    size_t first_active = overlays.size();
-    for (size_t i = 0u; i < overlays.size(); ++i) {
-      if (overlays[i].node_id == modal_id) {
-        first_active = i;
-        break;
-      }
-    }
-    if (first_active < overlays.size()) {
-      for (size_t i = first_active; i < overlays.size(); ++i) {
-        if (GtkNodeView* const* ov = tree_.find(overlays[i].node_id); ov != nullptr) collect_view(*ov);
-      }
-    } else if (GtkNodeView* const* top = tree_.find(modal_id); top != nullptr) {
-      collect_view(*top);
-    }
-    if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants (or absent view)
-  } else {
-    collect_tab_order(root_widget_, focusable_facts_, raw);
-    if (top_layer_fixed_ != nullptr && !tree_.top_layer().empty()) {
-      collect_tab_order(top_layer_fixed_, focusable_facts_, raw);
-    }
-    if (raw.empty()) return false;
+  uint32_t target = 0u;
+  uint32_t out_flags = 0u;
+  const uint8_t dir = reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
+  const NvRuntimeStatus st = session_->runtime().focus_traverse(
+      focused_node_id_, dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &target, &out_flags);
+  if (st != NV_RUNTIME_OK) return false;
+  const auto alive = alive_;
+  if ((out_flags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+    (void)session_->pump();
+    if (!alive->load(std::memory_order_acquire)) return true;
+    sync_views();
+    if (!alive->load(std::memory_order_acquire)) return true;
   }
-
-  std::vector<GtkNodeView*> positive;
-  std::vector<GtkNodeView*> natural;
-  for (GtkNodeView* v : raw) {
-    if (v->tab_index.has_value() && *v->tab_index > 0) {
-      positive.push_back(v);
-    } else {
-      natural.push_back(v);
-    }
-  }
-  std::stable_sort(positive.begin(), positive.end(),
-                   [](const GtkNodeView* a, const GtkNodeView* b) { return *a->tab_index < *b->tab_index; });
-  std::vector<GtkNodeView*> order;
-  order.reserve(positive.size() + natural.size());
-  order.insert(order.end(), positive.begin(), positive.end());
-  order.insert(order.end(), natural.begin(), natural.end());
-
-  const auto it = std::find_if(order.begin(), order.end(),
-                               [&](const GtkNodeView* v) { return v->id == focused_node_id_; });
-  size_t next_idx = 0u;
-  if (it == order.end()) {
-    next_idx = reverse ? order.size() - 1u : 0u;
-  } else {
-    const size_t cur = static_cast<size_t>(it - order.begin());
-    next_idx = reverse ? (cur + order.size() - 1u) % order.size() : (cur + 1u) % order.size();
-  }
-  return set_focused_node(order[next_idx]->id);
+  if (target == 0u) return (out_flags & NV_FOCUS_TRAVERSE_OUT_TRAPPED) != 0u;
+  return set_focused_node(target) || (out_flags & NV_FOCUS_TRAVERSE_OUT_TRAPPED) != 0u;
 }
 
 uint32_t NvGtkHost::find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept {

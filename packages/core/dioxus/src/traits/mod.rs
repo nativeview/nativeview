@@ -27,7 +27,7 @@ pub mod window;
 pub use nativeview_interop::traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, BuiltinTraitSlot, BuiltinTraits,
     CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind,
+    KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ViewportOrientation,
     ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey,
     TraitOverrides, TraitResolver, TraitStore, UiDensity, VerticalSizeClass, ViewportChangeMask,
     BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
@@ -418,24 +418,27 @@ pub fn use_trait_store() -> Option<ReactiveTraitStore> {
     try_consume_context::<TraitScopeContext>().and_then(|ctx| ctx.root_store)
 }
 
+impl TraitScopeContext {
+    fn resolve_trait<K: TraitKey>(&self) -> (K::Value, bool) {
+        if let Some(ref layers) = self.layers {
+            for layer_sig in layers.iter().rev() {
+                if let Some(val) = layer_sig.read().get::<K>() {
+                    return (val, true);
+                }
+            }
+        }
+        if let Some(ref store) = self.root_store {
+            return (store.read_reactive::<K>(), false);
+        }
+        (K::default_value(), false)
+    }
+}
+
 /// Reads trait `K` together with whether it came from an enclosing `<TraitScope>` override
 /// (`true`) versus the root [`ReactiveTraitStore`] or default (`false`). Zero heap allocations.
 pub fn use_trait_with_source<K: TraitKey>() -> (K::Value, bool) {
-    let Some(ctx) = try_consume_context::<TraitScopeContext>() else {
-        return (K::default_value(), false);
-    };
-    if let Some(ref layers) = ctx.layers {
-        for layer_sig in layers.iter().rev() {
-            let layer = layer_sig.read();
-            if let Some(val) = layer.get::<K>() {
-                return (val, true);
-            }
-        }
-    }
-    if let Some(ref store) = ctx.root_store {
-        return (store.read_reactive::<K>(), false);
-    }
-    (K::default_value(), false)
+    try_consume_context::<TraitScopeContext>()
+        .map_or_else(|| (K::default_value(), false), |ctx| ctx.resolve_trait::<K>())
 }
 
 /// Reads trait `K` from the nearest enclosing `<TraitScope>` or root [`ReactiveTraitStore`].
@@ -443,7 +446,8 @@ pub fn use_trait_with_source<K: TraitKey>() -> (K::Value, bool) {
 /// Subscribes strictly to `K`'s single per-trait revision counter when inherited from the root
 /// store, guaranteeing breakpoint-only reactivity and zero heap allocations per read.
 pub fn use_trait<K: TraitKey>() -> K::Value {
-    use_trait_with_source::<K>().0
+    try_consume_context::<TraitScopeContext>()
+        .map_or_else(K::default_value, |ctx| ctx.resolve_trait::<K>().0)
 }
 
 /// Returns the full effective [`TraitEnvironment`] at the current point in the component tree.

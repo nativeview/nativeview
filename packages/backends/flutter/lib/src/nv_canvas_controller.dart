@@ -326,6 +326,51 @@ class NvCanvasController extends ChangeNotifier {
     return consumed;
   }
 
+  /// Advances focus via the runtime's unified `FocusTraversalPolicy` (`nvFocusDirNext` /
+  /// `nvFocusDirPrev`), dispatching `Blur`/`Focus` events and ticking if `SCROLL_INTO_VIEW` moved
+  /// a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces yield Tab
+  /// cleanly to sibling Flutter widgets at the boundary (and clears `_focused` with a `Blur` on
+  /// exit); modals still trap unconditionally. Returns `true` when focus moved or an active modal
+  /// trapped Tab.
+  bool traverseFocus({
+    required bool reverse,
+    int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+  }) {
+    if (isDisposed) {
+      return false;
+    }
+    final dir = reverse ? nvFocusDirPrev : nvFocusDirNext;
+    final ({int target, int flags}) outcome;
+    try {
+      outcome = session.focusTraverse(focusedNodeId, dir, flags: flags);
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+      return false;
+    }
+    if ((outcome.flags & nvFocusTraverseOutScrolled) != 0) {
+      tick();
+    }
+    final next = outcome.target;
+    final trapped = (outcome.flags & nvFocusTraverseOutTrapped) != 0;
+    final prev = focusedNodeId;
+    if (next == 0) {
+      if (!trapped && prev != 0) {
+        _focused = 0;
+        dispatch([RuntimeEvent.focus(prev, focused: false, timestampUs: _nowUs())]);
+      }
+      return trapped;
+    }
+    if (next != prev) {
+      _focused = next;
+      final ts = _nowUs();
+      dispatch([
+        if (prev != 0) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
+        RuntimeEvent.focus(next, timestampUs: ts),
+      ]);
+    }
+    return true;
+  }
+
   /// The press hit at [point]: the runtime's deepest painted node (raw `NodeId`, `0`: nothing
   /// painted; `hit_test_painted`, which honors `pointer-events`, `visibility`, transforms, clips
   /// and paragraph runs), hit-tested once per press and fed to both [topLayerPress] and

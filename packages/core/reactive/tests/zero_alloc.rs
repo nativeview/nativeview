@@ -11,11 +11,13 @@ nativeview_test_support::install_counting_allocator!();
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::task::Waker;
 
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
-    create_effect, flush, use_shared_signal, FlushMode, Memo, ReactiveRuntime, ScopeId,
-    SharedAtomBridge, SharedSignal, Signal, Trigger,
+    create_child_scope, create_effect, create_effect_in_scope, flush, register_drain_hook,
+    use_shared_signal, CopyProp, FlushMode, Memo, ReactiveRuntime, ScopeId, SharedAtomBridge,
+    SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -208,4 +210,124 @@ fn shared_atom_clean_and_dirty_tick_are_zero_alloc() {
     );
 
     bridge.clear_for_drop();
+}
+
+#[test]
+fn poll_work_with_drain_hooks_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let sw = rt.surface_waker();
+    let ticks = Rc::new(Cell::new(0usize));
+    let t_c = Rc::clone(&ticks);
+    rt.run(|| {
+        register_drain_hook(ScopeId::ROOT, move || {
+            t_c.set(t_c.get() + 1);
+        })
+        .expect("drain hook");
+    });
+
+    let waker = Waker::noop();
+    // Warm up once.
+    sw.wake();
+    let _ = rt.poll_work(waker);
+    assert_eq!(ticks.get(), 1);
+
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..50 {
+            sw.wake();
+            let _ = rt.poll_work(waker);
+        }
+    });
+    assert_eq!(ticks.get(), 51);
+    assert_eq!(
+        stats.allocs, 0,
+        "poll_work with drain hooks must perform 0 heap allocations, got {stats:?}"
+    );
+}
+
+#[test]
+fn dispose_scope_steady_state_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    // Warm up free lists and VecDeque capacities with two full scopes first.
+    let s1 = rt.run(|| {
+        let s = create_child_scope(ScopeId::ROOT).expect("s1");
+        let sig = Signal::new_in_scope(s, 1i32);
+        let _m = Memo::new_in_scope(s, move || sig.get() + 1);
+        let _t = Trigger::new_in_scope(s);
+        create_effect_in_scope(s, move || {
+            let _ = sig.get();
+        });
+        register_drain_hook(s, || {}).expect("hook");
+        flush();
+        s
+    });
+    rt.dispose_scope(s1);
+
+    // Prepare the scope to measure disposal of (allocations happen during setup, not disposal).
+    let target = rt.run(|| {
+        let s = create_child_scope(ScopeId::ROOT).expect("target");
+        let sig = Signal::new_in_scope(s, 2i32);
+        let _m = Memo::new_in_scope(s, move || sig.get() + 1);
+        let _t = Trigger::new_in_scope(s);
+        create_effect_in_scope(s, move || {
+            let _ = sig.get();
+        });
+        register_drain_hook(s, || {}).expect("hook");
+        flush();
+        s
+    });
+
+    let (_, stats) = measure_allocs(|| {
+        rt.dispose_scope(target);
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "dispose_scope in steady state (effect + memo + flat signal + trigger + drain hook) must perform 0 heap allocations, got {stats:?}"
+    );
+}
+
+#[test]
+fn vec_set_at_fixed_width_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let vec_sig = rt.run(|| {
+        let v = Signal::new(vec![1i32, 2, 3, 4]);
+        // Warm up once.
+        assert!(v.set_at(1, 20));
+        v
+    });
+
+    let (_, stats) = measure_allocs(|| {
+        rt.run(|| {
+            for i in 0..50i32 {
+                assert!(vec_sig.set_at(1, 100 + i));
+            }
+        });
+    });
+    assert_eq!(rt.run(|| vec_sig.get()), vec![1, 149, 3, 4]);
+    assert_eq!(
+        stats.allocs, 0,
+        "Signal<Vec<i32>>::set_at must perform 0 heap allocations, got {stats:?}"
+    );
+}
+
+#[test]
+fn copy_prop_from_read_signal_flat_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let sig = rt.run(|| Signal::new(77i32));
+
+    let (val, stats) = measure_allocs(|| {
+        rt.run(|| {
+            let mut sum = 0i32;
+            for _ in 0..100 {
+                let rs = sig.read_only();
+                let cp = CopyProp::from_read_signal(rs);
+                sum += cp.get();
+            }
+            sum
+        })
+    });
+    assert_eq!(val, 7700);
+    assert_eq!(
+        stats.allocs, 0,
+        "CopyProp::from_read_signal(Signal::read_only()) + get() must perform 0 heap allocations, got {stats:?}"
+    );
 }

@@ -10,7 +10,7 @@ mod flyout;
 mod types;
 
 pub use types::{
-    AppSceneCommand, AppSceneCommandSink, OsCloseAction, ResolvedStatusAnchor,
+    AppSceneCommand, AppSceneCommandSink, DisplayId, OsCloseAction, ResolvedStatusAnchor,
     StatusItemAnchorResolver,
 };
 

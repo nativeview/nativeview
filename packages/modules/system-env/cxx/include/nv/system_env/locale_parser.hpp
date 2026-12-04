@@ -233,4 +233,13 @@ inline int32_t push_locale_if_changed(
   return nv::hybrid::SystemEnvHostRegistration::pushLocaleChanged(sink, target, loc);
 }
 
+/// Updates a validated positive finite `state.scale_factor` under `state.mu`; returns true if updated.
+template <typename State>
+[[nodiscard]] inline bool update_scale_factor(State& state, double scale_factor) {
+  if (!std::isfinite(scale_factor) || scale_factor <= 0.0) return false;
+  std::lock_guard<std::mutex> lock(state.mu);
+  state.scale_factor = scale_factor;
+  return true;
+}
+
 }  // namespace nv::system_env_cxx

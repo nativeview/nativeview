@@ -21,6 +21,6 @@ if(TARGET nv_desktop_menu_gtk AND TARGET nv_desktop_menu_linux)
 endif()
 
 if(APPLE AND NOT IOS AND TARGET nv_desktop_menu_apple)
-  target_sources(nv_desktop_menu_apple PRIVATE qt/NvQtAppleWindow.mm)
-  set_source_files_properties(qt/NvQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  target_sources(nv_desktop_menu_apple PRIVATE apple/NvQtAppleWindow.mm)
+  set_source_files_properties(apple/NvQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()

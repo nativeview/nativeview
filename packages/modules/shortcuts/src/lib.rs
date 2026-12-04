@@ -8,6 +8,8 @@
 pub mod bindings;
 pub mod keys;
 pub mod registry;
+#[cfg(feature = "runtime")]
+pub mod runtime_interceptor;
 
 pub use bindings::{
     ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, MAX_SHORTCUT_BINDINGS,
@@ -19,6 +21,8 @@ pub use registry::{
     KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
 };
+#[cfg(feature = "runtime")]
+pub use runtime_interceptor::{install_shortcuts_runtime, ShortcutsRuntimeInterceptor};
 
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Res, TableStorage};
 
@@ -83,19 +87,24 @@ impl ActiveShortcuts {
     }
 
     /// Incrementally refreshes active rules from `store` when `changes` touched [`Shortcuts`],
-    /// removed nodes, or defined/released resources.
+    /// removed nodes, defined/released resources, or reparented children while [`Shortcuts`] rows
+    /// exist.
     pub fn sync(&mut self, store: &NodeStore, changes: &ChangeSet) {
         let should_refresh = changes.table(Shortcuts::slot()).is_some()
             || !changes.removed.is_empty()
             || !changes.resources_defined.is_empty()
-            || !changes.resources_released.is_empty();
+            || !changes.resources_released.is_empty()
+            || (!changes.children.is_empty()
+                && store
+                    .table_storage(Shortcuts::slot())
+                    .is_some_and(|s| s.row_count > 0));
         if !should_refresh {
             return;
         }
         self.refresh_from_store(store);
     }
 
-    /// Rebuilds the cached rules directly from all live [`Shortcuts`] rows in `store`.
+    /// Rebuilds the cached rules directly from all connected [`Shortcuts`] rows in `store`.
     pub fn refresh_from_store(&mut self, store: &NodeStore) {
         self.rules.clear();
         let Some(TableStorage {
@@ -105,7 +114,7 @@ impl ActiveShortcuts {
             return;
         };
         for &nid in owners.iter().take(row_count) {
-            if nid.is_null() || !store.is_live(nid) {
+            if nid.is_null() || !store.is_connected(nid) {
                 continue;
             }
             if let Some(row) = store.try_row::<Shortcuts>(nid)

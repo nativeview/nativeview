@@ -86,7 +86,7 @@ fn frame0_nv02_and_state_file_boot_restore_and_responsive_viewport() {
 
     let meta = Frame0Meta {
         table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-        app_build_id: 1,
+        app_build_id: nativeview_engine::AppBuildId(1),
         env_hash: 0,
     };
     let footer = Frame0File::save(&frame0_path, host.store(), meta).expect("save frame0.nv02");

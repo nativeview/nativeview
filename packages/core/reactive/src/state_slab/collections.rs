@@ -18,7 +18,6 @@ impl StateSlab {
         self.meta[i].byte_span = new_span;
         self.headers[i].offset = new_span.off();
         self.headers[i].len = new_span.len();
-        self.meta[i].version = self.meta[i].version.wrapping_add(1);
         true
     }
 
@@ -47,7 +46,6 @@ impl StateSlab {
         self.meta[i].byte_span = Span::EMPTY;
         self.headers[i].offset = 0;
         self.headers[i].len = 0;
-        self.meta[i].version = self.meta[i].version.wrapping_add(1);
         true
     }
 
@@ -147,14 +145,20 @@ impl StateSlab {
         }
         self.scratch_words.clear();
         if let Some(w) = T::FIXED_WORDS {
-            self.scratch_words.extend_from_slice(cur);
-            let start = 1 + index * w;
-            let mut tmp = Vec::with_capacity(w);
-            item.encode_words(&mut tmp);
-            if self.scratch_words[start..start + w] == tmp[..] {
+            if w == 0 {
                 return false;
             }
-            self.scratch_words[start..start + w].copy_from_slice(&tmp);
+            let start = 1 + index * w;
+            self.scratch_words.extend_from_slice(cur);
+            let cur_len = self.scratch_words.len();
+            item.encode_words(&mut self.scratch_words);
+            debug_assert_eq!(self.scratch_words.len() - cur_len, w);
+            if self.scratch_words[start..start + w] == self.scratch_words[cur_len..cur_len + w] {
+                return false;
+            }
+            self.scratch_words
+                .copy_within(cur_len..cur_len + w, start);
+            self.scratch_words.truncate(cur_len);
         } else {
             self.scratch_words.push(count as u32);
             let dir_start = self.scratch_words.len();

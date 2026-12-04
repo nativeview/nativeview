@@ -273,6 +273,11 @@ impl<T, const N: usize> InlineVec<T, N> {
 
 
     #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.inline_len == 0 && self.overflow.is_empty()
+    }
+
+    #[inline]
     pub(crate) fn push(&mut self, value: T) {
         if self.inline_len < N && self.overflow.is_empty() {
             self.inline[self.inline_len] = Some(value);

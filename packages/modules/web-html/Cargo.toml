@@ -15,6 +15,8 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 default = []
 # Enables `NvStreamSlot` / `SuspenseSlot` / `suspense_boundary_attr` Dioxus helpers.
 dioxus = ["dep:nativeview-dioxus", "dep:dioxus-core", "dep:dioxus-core-macro", "dep:dioxus-signals"]
+# Enables `RawHtml`, `StreamSlot`, `StreamBoundaryView`, and direct `Modifier`s on `nativeview_view`.
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-style"]
 
 [dependencies]
 dioxus-core = { workspace = true, optional = true }
@@ -23,7 +25,10 @@ dioxus-signals = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-tables = { workspace = true }
@@ -34,6 +39,10 @@ criterion = { workspace = true }
 [[test]]
 name = "stream_slot_dioxus_tests"
 required-features = ["dioxus"]
+
+[[test]]
+name = "view_web_html_tests"
+required-features = ["view"]
 
 [[bench]]
 name = "web_html_bench"

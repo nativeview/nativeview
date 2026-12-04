@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pluggable & Composable Engine Seams (Rank 2 — Unified Focus Traversal & Runtime Input Pipeline)
+
+- **Unified `FocusTraversalPolicy`, `SpatialFocusPolicy`, and `focus_traverse` C ABI (Slice P2a — `41a373057`)**:
+  - Added single-source focus-traversal ABI constants (`NV_FOCUS_DIR_*`, `NV_FOCUS_TRAVERSE_*`, `NV_FOCUS_TRAVERSE_OUT_*`, `FocusMove`) and `NvRuntimeApi::focus_traverse` across C/C++/Swift/Java/Dart/TS.
+  - Landed zero-alloc `FocusTraversalPolicy` + `TabOrderPolicy` in `nativeview-layout`, composable `SpatialFocusPolicy<Inner>` in `nativeview-tv`, and unified all native hosts (`skia-desktop`, `gtk`, `qt`, `windows`, `apple`, `swiftui`, `android`, `compose`, `flutter`) onto `focus_traverse`, deleting 6 duplicated Tab-order loops.
+- **Runtime `InputChain`, `UNCONSUMED_KEY`, `dispatch_events_ex` C ABI, and `shortcuts` / `tv` Runtime Adapters (Slice P2b)**:
+  - Upgraded `InputChain<T>` (`packages/core/engine`) with explicit `InputPriority` bands (`HIGH`/`NORMAL`/`LOW`), stable `(priority DESC, id ASC)` ordering across re-entrant `run_shared`, and cached `combined_kinds` O(1) fast-exit.
+  - Added `DispatchResult::UNCONSUMED_KEY`, single-source `NV_INPUT_DISPOSITION_*` / `NvInputDisposition`, `NvRuntimeApi::dispatch_events_ex` (with wrappers across `host-cxx`, `swiftui`, `host-java`/`android-shell` JNI, and `host-dart`), `take_unconsumed_key` forwarding across all `RuntimeApp`/`NvApp`/`DesktopApp` adapters, and mechanical enforcement in `arch-invariants`.
+  - Built zero-alloc `SurfaceRuntime` input pipeline (`RuntimeInputCtx`, `InputDispatchOutcome`, `RuntimeBuilder` / `SurfaceRuntime` interceptor & default-action registration) enforcing static `#0 CloseRequestAction` strictly before dynamic `DefaultAction`s `#1..N` and non-recursive synthetic follow-up dispatch.
+  - Shipped `ShortcutsRuntimeInterceptor` (`packages/modules/shortcuts`, gated behind `feature = "runtime"` to preserve `widgets-appex-lean-dag`), `TvRuntimeInput` (`packages/modules/tv`), and `skia-desktop` `EventFlags::IN_TEXT_INPUT` pre-intercept fix + explicit `InputPriority` bands, all backed by `CountingAlloc == 0` tests and Criterion benchmarks.
+
+---
+
 ## Pluggable & Composable Engine Seams (Rank 1 — Physics & Scroll Physics)
 
 - **Shared `nativeview-physics` Core Crate & Solver Deduplication (Slice P1a — `f4c28234b`, `5b85fa2d6`)**:

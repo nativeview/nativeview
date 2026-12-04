@@ -29,6 +29,7 @@ pub mod lru;
 mod node;
 mod resource;
 mod row;
+mod slot_table;
 mod span_pool;
 mod store;
 mod table;
@@ -58,6 +59,7 @@ pub use resource::ingress::{
     validate_str_words, write_bytes_words, write_fixed_str_pack, write_str_words, ValidatedWords,
 };
 pub use row::{DirtyList, RowRef, RowWriter};
+pub use slot_table::NodeSlotTable;
 pub use row::patch::{
     prop_written, RowPatch, RowPatchView, TableOpsIter, TableOpsView, WordMask, WordOp, WordOpKind,
     WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,

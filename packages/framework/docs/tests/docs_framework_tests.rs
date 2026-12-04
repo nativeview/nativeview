@@ -17,7 +17,7 @@ use nativeview_docs::{
 use nativeview_clipboard::ClipboardBackend;
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::ContrastLevel;
-use nativeview_mdx::{CalloutKind, TokenKind};
+use nativeview_mdx::{CalloutKind, MdxTokenKind};
 use nativeview_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
 use nativeview_router::Routable;
 use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
@@ -69,18 +69,18 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     assert!(!docs_theme_config(ThemeMode::Light).resolve(Appearance::DARK).is_dark());
 
     let all_kinds = [
-        TokenKind::Plain,
-        TokenKind::Keyword,
-        TokenKind::TypeName,
-        TokenKind::StringLit,
-        TokenKind::Comment,
-        TokenKind::Number,
-        TokenKind::Function,
-        TokenKind::Macro,
-        TokenKind::Attribute,
-        TokenKind::Punctuation,
-        TokenKind::DiffAdd,
-        TokenKind::DiffDel,
+        MdxTokenKind::Plain,
+        MdxTokenKind::Keyword,
+        MdxTokenKind::TypeName,
+        MdxTokenKind::StringLit,
+        MdxTokenKind::Comment,
+        MdxTokenKind::Number,
+        MdxTokenKind::Function,
+        MdxTokenKind::Macro,
+        MdxTokenKind::Attribute,
+        MdxTokenKind::Punctuation,
+        MdxTokenKind::DiffAdd,
+        MdxTokenKind::DiffDel,
     ];
     // Light elevation reads canvas (tinted) → base (white card).
     assert!(relative_luminance(light.surface.canvas) < relative_luminance(light.surface.base));

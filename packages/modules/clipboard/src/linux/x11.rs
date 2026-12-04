@@ -103,17 +103,7 @@ enum X11Command {
     Shutdown,
 }
 
-struct SharedX11Queue {
-    cmds: Mutex<VecDeque<X11Command>>,
-    wake_write_fd: RawFd,
-}
-
-impl SharedX11Queue {
-    fn push(&self, cmd: X11Command) {
-        self.cmds.lock().unwrap_or_else(|e| e.into_inner()).push_back(cmd);
-        notify_wake_pipe(self.wake_write_fd);
-    }
-}
+type SharedX11Queue = super::WakeQueue<X11Command>;
 
 struct OutgoingIncr {
     property: Atom,
@@ -178,10 +168,7 @@ impl X11Clipboard {
         let max_direct = x11_max_direct_property_bytes(conn.maximum_request_bytes());
         let (wake_read, wake_write) = create_nonblocking_pipe()?;
         let wake_write_fd = wake_write.as_raw_fd();
-        let queue = Arc::new(SharedX11Queue {
-            cmds: Mutex::new(VecDeque::new()),
-            wake_write_fd,
-        });
+        let queue = Arc::new(SharedX11Queue::new(wake_write_fd));
         let worker_queue = Arc::clone(&queue);
 
         let handle = thread::Builder::new()

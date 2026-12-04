@@ -40,7 +40,7 @@ pub struct NodeStore {
     pub(crate) reparented: DirtyList,
     pub(crate) scratch_stack: Vec<NodeId>,
     pub(crate) inline_stack: Vec<(NodeIndex, bool)>,
-    pub(crate) connected_stack: Vec<(NodeIndex, u16)>,
+    pub(crate) connected_stack: Vec<NodeIndex>,
     pub(crate) realization: RealizationOrder,
     pub(crate) realization_mask: TableSet,
     pub(crate) stacking_context_tables: TableSet,

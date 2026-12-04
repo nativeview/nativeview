@@ -183,6 +183,13 @@ public final class NvRuntimeSession {
         return changed != 0
     }
 
+    /// Dispatches host input via `dispatch_events_ex`, returning `(changed, NV_INPUT_DISPOSITION_*)`.
+    @discardableResult public func dispatchEx(_ batch: NvEventBatch) throws -> (changed: Bool, disposition: UInt32) {
+        var changed: UInt32 = 0, disp: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+        try check(api.pointee.dispatch_events_ex(handle, batch, &changed, &disp))
+        return (changed != 0, disp)
+    }
+
     /// Topmost interactive node at `point` (`.null` when none).
     public func hitTest(_ point: CGPoint) throws -> NodeId {
         var raw: UInt32 = 0
@@ -197,11 +204,19 @@ public final class NvRuntimeSession {
         return NodeId(raw: raw)
     }
 
+    /// Queries the surface's installed `FocusTraversalPolicy` for the next focus target in
+    /// `direction` (`NV_FOCUS_DIR_*`) from `current` (`.null` when unfocused).
+    public func focusTraverse(
+        current: NodeId = .null, direction: UInt8, flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NONE)
+    ) throws -> NvFocusTraverseOutcome {
+        var target: UInt32 = 0, outFlags: UInt32 = 0
+        try check(api.pointee.focus_traverse(handle, current.raw, direction, flags, &target, &outFlags))
+        return NvFocusTraverseOutcome(target: NodeId(raw: target), flags: outFlags)
+    }
+
     /// Scrolls `node` by a delta (zero queries) and returns the clamped absolute offset.
-    @discardableResult
-    public func scroll(_ node: NodeId, by delta: CGVector) throws -> CGPoint {
-        var x: Float = 0
-        var y: Float = 0
+    @discardableResult public func scroll(_ node: NodeId, by delta: CGVector) throws -> CGPoint {
+        var x: Float = 0, y: Float = 0
         try check(api.pointee.scroll_by(handle, node.raw, Float(delta.dx), Float(delta.dy), &x, &y))
         return CGPoint(x: CGFloat(x), y: CGFloat(y))
     }

@@ -75,7 +75,7 @@ pub struct Slot {
 
 /// The rendered layout.
 #[derive(Debug)]
-pub struct JniFrameModel {
+pub(crate) struct JniFrameModel {
     pub header: Vec<Slot>,
     pub table_header: Vec<Slot>,
     pub slabs: Vec<Slot>,

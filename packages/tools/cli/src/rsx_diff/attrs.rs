@@ -38,7 +38,7 @@ impl ValueClasses {
 
 /// Property-slot bitmask for overlap detection inside a `TypedStyle` builder chain or between
 /// `nv_style` and standalone numeric attributes on the same element.
-pub(super) mod prop_bits {
+pub(crate) mod prop_bits {
     pub const WIDTH: u64 = 1 << 0;
     pub const HEIGHT: u64 = 1 << 1;
     pub const MIN_WIDTH: u64 = 1 << 2;
@@ -286,8 +286,8 @@ keyword_enum!(ALIGN_ITEMS: AlignItems | FlexAlign = nativeview_tables::tables::A
 keyword_enum!(ALIGN_SELF: AlignSelf = nativeview_tables::tables::AlignSelf {
     Auto, Stretch, FlexStart, Center, FlexEnd, Baseline,
 });
-keyword_enum!(POSITION: PositionMode = nativeview_tables::tables::Position {
-    Static, Relative, Absolute, Sticky,
+keyword_enum!(POSITION: PositionMode | Position = nativeview_tables::tables::Position {
+    Static, Relative, Absolute, Sticky, Fixed,
 });
 keyword_enum!(OVERFLOW: Overflow = nativeview_tables::tables::Overflow {
     Visible, Hidden, Scroll, Auto,

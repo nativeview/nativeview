@@ -143,8 +143,9 @@ impl RepoInventory {
     }
 }
 
+/// Returns `true` when `b` is an ASCII identifier byte (`[A-Za-z0-9_]`).
 #[inline]
-fn is_ident_byte(b: u8) -> bool {
+pub const fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 

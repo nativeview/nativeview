@@ -16,12 +16,24 @@ use crate::negotiate::{
     select_device,
 };
 
+/// Typed handle for an in-memory camera capture session.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct CameraSessionId(pub u32);
+
+impl PartialEq<u32> for CameraSessionId {
+    #[inline]
+    fn eq(&self, other: &u32) -> bool {
+        self.0 == *other
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MemorySessionSnapshot {
-    pub session_id: u32,
+    pub session_id: CameraSessionId,
     pub owner_surface: SurfaceToken,
     pub device_id: String,
-    pub format_id: u32,
+    pub format_id: crate::negotiate::CameraFormatId,
     pub state: CameraSessionState,
     pub active: bool,
     pub enable_hdr: bool,
@@ -155,7 +167,7 @@ pub(crate) fn resolve_session_snapshot(
     } else {
         let neg = negotiate_format(fmts, &config.constraints);
         (
-            neg.format_index.and_then(|i| fmts.get(i)),
+            neg.format_index.and_then(|i| fmts.get(i.0)),
             Some(neg.effective_fps),
         )
     };
@@ -183,10 +195,10 @@ pub(crate) fn resolve_session_snapshot(
         CameraTorchMode::Off
     };
     Ok(MemorySessionSnapshot {
-        session_id,
+        session_id: CameraSessionId(session_id),
         owner_surface: owner_surface.canonicalize(),
         device_id: dev.id.clone(),
-        format_id,
+        format_id: crate::negotiate::CameraFormatId(format_id),
         state: if config.active {
             CameraSessionState::Active
         } else {

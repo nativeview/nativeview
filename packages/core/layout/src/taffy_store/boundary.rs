@@ -263,7 +263,7 @@ impl TaffyStoreLayout {
                 ContainerScope::default()
             };
             let input = rec.to_layout_input();
-            let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len];
+            let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
             let mut view = LayoutView {
                 store,
                 root_index: root.index() as u32,

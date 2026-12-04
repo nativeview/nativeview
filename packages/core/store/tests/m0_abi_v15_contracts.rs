@@ -89,7 +89,7 @@ fn build_dynamic_decl(wire_slot: u8, name: &str, priority_word: u32) -> Vec<u8> 
     nativeview_store::wire::DeclareTableWire {
         key: Key64::of(name),
         schema_hash: Key64::of(&format!("{name}.schema")).0,
-        wire_slot,
+        wire_slot: nativeview_store::TableSlot(wire_slot),
         storage: Storage::Sparse as u8,
         flags: table_flags::PUBLISH_TO_SCENE,
         words: 1,

@@ -55,10 +55,10 @@ impl StoreBackend for CountingBackend {
         Ok(BackendApplyStats {
             op_count: changes.created.len() as u32 + changes.removed.len() as u32,
             mutation_count: changes.created.len() as u32 + changes.removed.len() as u32,
-            decode_us: 0,
-            layout_us: 0,
-            diff_us: 0,
-            mount_us: 0,
+            decode_us: nativeview_abi::DurationUs::ZERO,
+            layout_us: nativeview_abi::DurationUs::ZERO,
+            diff_us: nativeview_abi::DurationUs::ZERO,
+            mount_us: nativeview_abi::DurationUs::ZERO,
         })
     }
 
@@ -109,7 +109,7 @@ fn state_file_atomic_roundtrip_schema_mismatch_corrupt_recovery_and_reset() {
     let out1 = sf.save(b"gen-1-payload").expect("save gen 1");
     assert_eq!(out1.generation, 1);
     assert_eq!(
-        out1.byte_len,
+        out1.byte_len.0,
         STATE_FILE_HEADER_SIZE + b"gen-1-payload".len()
     );
     let out2 = sf.save(b"gen-2-longer-payload").expect("save gen 2");
@@ -286,7 +286,7 @@ fn frame0_file_roundtrip_mismatches_and_corrupt_auto_delete() {
     let store = build_store(32);
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 0xDEAD_BEEF_1234_5678,
+        app_build_id: nativeview_engine::AppBuildId(0xDEAD_BEEF_1234_5678),
         env_hash: 0xCAFE_BABE_0000_0001,
     };
 
@@ -334,7 +334,7 @@ fn frame0_file_roundtrip_mismatches_and_corrupt_auto_delete() {
         Frame0File::boot_into_replica(
             &path,
             Frame0Meta {
-                app_build_id: meta.app_build_id ^ 1,
+                app_build_id: nativeview_engine::AppBuildId(meta.app_build_id.0 ^ 1),
                 ..meta
             },
             &mut replica
@@ -435,7 +435,7 @@ fn frame0_decode_into_presized_store_has_o1_allocations_1k_vs_5k() {
     let store_5k = build_store(5_000);
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 42,
+        app_build_id: nativeview_engine::AppBuildId(42),
         env_hash: 99,
     };
     let bytes_1k = Frame0File::encode(&store_1k, meta).expect("encode 1k");
@@ -490,7 +490,7 @@ fn sign_frame0_payload(payload: &[u8], node_count: u32, meta: Frame0Meta) -> Vec
     out.extend_from_slice(&node_count.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&meta.table_schema_hash.to_le_bytes());
-    out.extend_from_slice(&meta.app_build_id.to_le_bytes());
+    out.extend_from_slice(&meta.app_build_id.0.to_le_bytes());
     out.extend_from_slice(&meta.env_hash.to_le_bytes());
     let hash = nativeview_abi::xxh64(&out[..start + 32], 0x4E56_4546_524D_3032);
     out.extend_from_slice(&hash.to_le_bytes());
@@ -512,7 +512,7 @@ fn minimal_nv02_header(frame: u64, op_count: u32, total_words: u32) -> Vec<u8> {
 fn hostile_frame0_u32_max_node_count_rejected_without_oom() {
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 1,
+        app_build_id: nativeview_engine::AppBuildId(1),
         env_hash: 0,
     };
     // 24-byte minimal valid NV02 keyframe + 40-byte signed footer claiming u32::MAX nodes.
@@ -545,7 +545,7 @@ fn hostile_frame0_u32_max_node_count_rejected_without_oom() {
 fn frame0_rejects_delta_frames_and_node_count_mismatch() {
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 5,
+        app_build_id: nativeview_engine::AppBuildId(5),
         env_hash: 0,
     };
     let delta_hdr = minimal_nv02_header(2, 0, 6);
@@ -613,7 +613,7 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
     let store = build_store(8);
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 9,
+        app_build_id: nativeview_engine::AppBuildId(9),
         env_hash: 0,
     };
     let path = temp_file("backend_err.nv02");

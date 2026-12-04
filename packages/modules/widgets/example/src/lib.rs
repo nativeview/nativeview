@@ -75,14 +75,7 @@ fn build_timeline(
     })
 }
 
-fn contains_ascii_icase(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return true;
-    }
-    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-}
+use nativeview_abi::contains_ignore_ascii_case as contains_ascii_icase;
 
 fn config_options_for_todos(query: &str) -> Result<Vec<WidgetConfigOption>, WidgetError> {
     let all = [

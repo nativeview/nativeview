@@ -7,6 +7,7 @@ use nativeview_engine::HotPatchMsg;
 
 use crate::cargo_env::{self, AppContext};
 use crate::rsx_diff;
+use crate::view_diff;
 
 pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> PathBuf {
     cargo_env::dylib_path_in(target_dir, package, false)
@@ -202,18 +203,19 @@ pub(crate) fn classify_watch_changes(
     if changed_paths.is_empty() {
         return (Vec::new(), Some("unspecified path event".into()));
     }
-    match rsx_cache.classify_batch(changed_paths, next_generation) {
+    match rsx_cache.classify_batch_with(
+        changed_paths,
+        next_generation,
+        view_diff::classify_for_watch,
+    ) {
         Ok(batch) => {
             let mut tier1_patches = Vec::with_capacity(batch.len());
-            for (path, patch, messages) in batch {
-                let file = path.display();
-                for c in &patch.attr_changes {
-                    println!("[tier-1] {file}: {c}");
+            for item in batch {
+                let file = item.path.display();
+                for line in item.logs {
+                    println!("[tier-1] {file}: {line}");
                 }
-                for c in &patch.text_changes {
-                    println!("[tier-1] {file}: {c}");
-                }
-                tier1_patches.push((path, messages));
+                tier1_patches.push((item.path, item.messages));
             }
             (tier1_patches, None)
         }

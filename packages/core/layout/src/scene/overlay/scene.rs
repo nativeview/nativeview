@@ -111,6 +111,12 @@ impl OverlayState {
         self.topmost_modal.map(|i| self.resolved[i as usize].node)
     }
 
+    /// Paint-order index in [`Self::open_overlays`] of the topmost resolved modal, in O(1).
+    #[inline]
+    pub fn topmost_modal_index(&self) -> Option<usize> {
+        self.topmost_modal.map(|i| i as usize)
+    }
+
     /// `true` when a modal is resolved and `id`'s nearest resolved ancestor-or-self overlay is
     /// painted below the topmost modal, or there is none (the background): HTML modal-dialog
     /// `inert`. O(depth) with an O(1) paint position per hop. Non-modal backdrop scrims block
@@ -165,7 +171,7 @@ fn find_anchor_node_linear(store: &NodeStore, anchor_id: &str) -> Option<NodeId>
         owners, row_count, ..
     } = store.table_storage(DebugId::slot())?;
     for &nid in owners.iter().take(row_count) {
-        if nid.is_null() || !store.is_live(nid) {
+        if nid.is_null() || !store.is_connected(nid) {
             continue;
         }
         if store
@@ -185,7 +191,7 @@ pub(crate) fn lookup_anchor_node(
 ) -> Option<NodeId> {
     let hash = xxh64(anchor_id.as_bytes(), 0);
     if let Some(&nid) = anchor_index.get(&hash) {
-        if store.is_live(nid)
+        if store.is_connected(nid)
             && store
                 .try_row::<DebugId>(nid)
                 .is_some_and(|d| d.id() == anchor_id)
@@ -307,7 +313,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         {
             for &nid in dbg_owners.iter().take(dbg_count) {
                 if !nid.is_null()
-                    && store.is_live(nid)
+                    && store.is_connected(nid)
                     && let Some(d) = store.try_row::<DebugId>(nid)
                     && !d.id().is_empty()
                 {

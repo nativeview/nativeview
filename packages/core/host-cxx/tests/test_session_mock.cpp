@@ -208,6 +208,21 @@ void test_scene_reader_and_session_mock() {
   mock_api.load_app_module_symbol = [](NvRuntimeHandle, NvStrSlice, NvStrSlice, uint32_t) -> int32_t {
     return NV_RUNTIME_IO;
   };
+  mock_api.focus_traverse = [](NvRuntimeHandle, uint32_t cur, uint8_t dir, uint32_t flags,
+                               uint32_t* out_target, uint32_t* out_flags) -> int32_t {
+    if (out_target == nullptr) return NV_RUNTIME_INVALID_ARG;
+    *out_target = (cur == 0u && dir == NV_FOCUS_DIR_NEXT) ? 1u : 0u;
+    if (out_flags != nullptr) {
+      *out_flags = (flags & NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW) != 0u ? NV_FOCUS_TRAVERSE_OUT_SCROLLED : 0u;
+    }
+    return NV_RUNTIME_OK;
+  };
+  mock_api.dispatch_events_ex = [](NvRuntimeHandle, NvEventBatch, uint32_t* out_changed,
+                                   uint32_t* out_disposition) -> int32_t {
+    if (out_changed != nullptr) *out_changed = 1u;
+    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);
@@ -299,9 +314,23 @@ void test_scene_reader_and_session_mock() {
     CHECK(sess->complete_host_request(7u, 0, payload) == NV_RUNTIME_OK);
     CHECK(sess->push_host_event(0x1001u, 3u, payload) == NV_RUNTIME_OK);
     CHECK(sess->publish_host_channel(9u, 1u, payload) == NV_RUNTIME_OK);
+    bool ex_changed = false;
+    uint32_t ex_disp = 0u;
+    CHECK(sess->dispatch_events_ex(NvEventBatch{}, &ex_changed, &ex_disp) == NV_RUNTIME_OK);
+    CHECK(ex_changed && ex_disp == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
     CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);
+
+    // Invoke `focus_traverse` wrapper (valid call + scrolled flag + null out_target rejection).
+    uint32_t focus_target = 0u;
+    uint32_t focus_out_flags = 0u;
+    CHECK(sess->focus_traverse(0u, NV_FOCUS_DIR_NEXT, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                               &focus_target, &focus_out_flags) == NV_RUNTIME_OK);
+    CHECK(focus_target == 1u);
+    CHECK(focus_out_flags == NV_FOCUS_TRAVERSE_OUT_SCROLLED);
+    CHECK(sess->focus_traverse(0u, NV_FOCUS_DIR_NEXT, 0u, nullptr, &focus_out_flags) ==
+          NV_RUNTIME_INVALID_ARG);
 
     // Corrupted view MUST release reader lock immediately instead of leaking!
     state.corrupt_view = true;

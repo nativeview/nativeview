@@ -73,9 +73,12 @@ nativeview-backend-skia = { workspace = true, features = ["skia-vulkan"] }
 nativeview-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"] }
 
 [dev-dependencies]
+nativeview-app = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-dioxus = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true }
 nativeview-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }

@@ -9,7 +9,6 @@
 
 #include <nv/host/top_layer_scene.hpp>
 
-#include <algorithm>
 #include <cstdint>
 #include <utility>
 
@@ -48,49 +47,20 @@ QuickNodeView* NvQtQuickItem::Impl::a11y_child(const QuickNodeView& v, size_t in
 }
 
 bool NvQtQuickItem::Impl::step_tab(bool forward) {
-  const host::TopLayerPolicy policy = tree_.top_layer();
-  const size_t first_active = policy.topmost_modal_index();
-  // Allocation-free after warm-up: children are sorted in paint order on the reusable
-  // `tab_kids_` stack (one [begin, end) frame per recursion level), stops go to `tab_stops_`.
-  tab_kids_.clear();
-  tab_stops_.clear();
-  const auto push_children = [this](const QuickNodeView& cur) {
-    const size_t begin = tab_kids_.size();
-    tab_kids_.insert(tab_kids_.end(), cur.children.begin(), cur.children.end());
-    std::sort(tab_kids_.begin() + static_cast<ptrdiff_t>(begin), tab_kids_.end(),
-              [](const QuickNodeView* a, const QuickNodeView* b) { return a->order < b->order; });
-    return std::pair{begin, tab_kids_.size()};
-  };
-  const auto skipped = [](const QuickNodeView& v) { return !v.visible || v.disabled || v.sem.hidden; };
-  const auto collect_tab = [&](auto&& self, QuickNodeView& cur, bool include_self) -> void {
-    if (include_self) {
-      if (skipped(cur)) return;
-      if (is_node_focusable(cur) && !(cur.tab_index.has_value() && *cur.tab_index < 0)) {
-        // Positive `tab_index` first (ascending), then scene order: one key, ties by visit order.
-        const int32_t key = cur.tab_index.has_value() && *cur.tab_index > 0 ? *cur.tab_index : INT32_MAX;
-        tab_stops_.push_back(TabStop{key, static_cast<uint32_t>(tab_stops_.size()), &cur});
-      }
-    }
-    const auto [begin, end] = push_children(cur);
-    for (size_t i = begin; i < end; ++i) self(self, *tab_kids_[i], true);
-    tab_kids_.resize(begin);
-  };
-  const bool top_layer_modal = first_active < top_layers_.size();
-  if (top_layer_modal) {
-    for (size_t i = first_active; i < top_layers_.size(); ++i) collect_tab(collect_tab, *top_layers_[i].view, true);
-  } else {
-    collect_tab(collect_tab, root_, false);
-    for (const TopLayerMount& m : top_layers_) collect_tab(collect_tab, *m.view, true);
+  uint32_t target = 0u;
+  uint32_t out_flags = 0u;
+  const uint8_t dir = forward ? NV_FOCUS_DIR_NEXT : NV_FOCUS_DIR_PREV;
+  if (session().runtime().focus_traverse(focused_, dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &target,
+                                         &out_flags) != NV_RUNTIME_OK) {
+    return false;
   }
-  // The runtime's `topmost_modal` fact (through `TopLayerPolicy`) is the only modal scope.
-  if (tab_stops_.empty()) return top_layer_modal;
-  std::sort(tab_stops_.begin(), tab_stops_.end(),
-            [](const TabStop& a, const TabStop& b) { return a.key != b.key ? a.key < b.key : a.seq < b.seq; });
-  const QuickNodeView* f = find(focused_);
-  const auto at = std::find_if(tab_stops_.begin(), tab_stops_.end(), [f](const TabStop& s) { return s.view == f; });
-  const ptrdiff_t n = static_cast<ptrdiff_t>(tab_stops_.size());
-  const ptrdiff_t i = at == tab_stops_.end() ? (forward ? -1 : 0) : at - tab_stops_.begin();
-  set_focus(tab_stops_[static_cast<size_t>(((i + (forward ? 1 : -1)) % n + n) % n)].view->id);
+  if ((out_flags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+    const auto alive = alive_token();
+    (void)pump();
+    if (!alive->load(std::memory_order_acquire)) return true;
+  }
+  if (target == 0u) return (out_flags & NV_FOCUS_TRAVERSE_OUT_TRAPPED) != 0u;
+  set_focus(target);
   return true;
 }
 

@@ -40,25 +40,7 @@ impl Trigger {
                 core.scopes.is_alive(scope),
                 "cannot create Trigger on disposed scope"
             );
-            let id = if let Some(idx) = core.free_triggers.pop_front() {
-                let t = &mut core.triggers[idx as usize];
-                let generation = t.generation;
-                t.live = true;
-                t.version = t.version.wrapping_add(1).max(1);
-                t.subs.clear();
-                t.owner_scope = scope;
-                TriggerId::new(idx, generation)
-            } else {
-                let idx = u32::try_from(core.triggers.len()).expect("Trigger limit exceeded");
-                core.triggers.push(TriggerSlot {
-                    generation: 1,
-                    live: true,
-                    version: 1,
-                    subs: InlineSubSet::new(),
-                    owner_scope: scope,
-                });
-                TriggerId::new(idx, 1)
-            };
+            let id = Self::alloc_slot(&mut core, scope);
             core.scopes.nodes[scope.index as usize]
                 .owned_triggers
                 .push(id);
@@ -67,6 +49,50 @@ impl Trigger {
                 generation: id.generation,
             }
         })
+    }
+
+    /// Allocates a `Trigger` managed explicitly via [`Self::dispose`] (not pushed onto a scope's
+    /// `owned_triggers` Vec), used by `SharedAtomBridge` so repeated mount/unmount cycles recycle
+    /// slots with zero `ROOT.owned_triggers` growth.
+    pub(crate) fn new_detached() -> Self {
+        with_runtime(|rt| {
+            let mut core = rt.core.borrow_mut();
+            let id = Self::alloc_slot(&mut core, ScopeId::ROOT);
+            Self {
+                index: id.index,
+                generation: id.generation,
+            }
+        })
+    }
+
+    fn alloc_slot(core: &mut crate::runtime::RuntimeCore, owner_scope: ScopeId) -> TriggerId {
+        if let Some(idx) = core.free_triggers.pop_front() {
+            let t = &mut core.triggers[idx as usize];
+            let generation = t.generation;
+            t.live = true;
+            t.version = t.version.wrapping_add(1).max(1);
+            t.subs.clear();
+            t.owner_scope = owner_scope;
+            TriggerId::new(idx, generation)
+        } else {
+            let idx = u32::try_from(core.triggers.len()).expect("Trigger limit exceeded");
+            core.triggers.push(TriggerSlot {
+                generation: 1,
+                live: true,
+                version: 1,
+                subs: InlineSubSet::new(),
+                owner_scope,
+            });
+            TriggerId::new(idx, 1)
+        }
+    }
+
+    /// Explicitly disposes this trigger slot and recycles its index into `free_triggers`.
+    #[inline]
+    pub(crate) fn dispose(self) {
+        let _ = try_with_runtime(|rt| {
+            rt.core.borrow_mut().dispose_trigger_slot(self.trigger_id());
+        });
     }
 
     #[inline]

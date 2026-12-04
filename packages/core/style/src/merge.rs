@@ -1,0 +1,208 @@
+//! Field-granular merging (`TypedStyle::merge`, `merged`, `merge_opt`) and table-presence queries.
+
+use std::sync::Arc;
+
+use nativeview_tables::layout_ext::LayoutExt;
+
+use crate::mask::{
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
+    E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END,
+    E_PAD_INLINE_START, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
+    L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
+    L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
+    L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
+    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+};
+use crate::TypedStyle;
+
+impl TypedStyle {
+    #[inline]
+    pub(crate) const fn any_layout(&self) -> bool {
+        !self.layout_mask.is_empty()
+            || self.flex_wrap.is_some()
+            || (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn any_visual(&self) -> bool {
+        (self.style_mask.bits() & S_VISUAL_BITS) != 0
+            || self.box_shadows.is_some()
+            || self.overflow_axes != 0
+            || self.background_fill.is_some()
+    }
+
+    #[inline]
+    pub(crate) const fn any_typography_non_mask(&self) -> bool {
+        self.font_family.is_some()
+            || self.line_height.is_some()
+            || self.font_weight.is_some()
+            || self.font_style.is_some()
+            || self.text_align.is_some()
+            || self.white_space.is_some()
+            || self.overflow_wrap.is_some()
+            || self.text_decoration.is_some()
+            || self.user_select.is_some()
+    }
+
+    #[inline]
+    pub(crate) const fn any_typography(&self) -> bool {
+        (self.style_mask.bits() & S_TYPO_BITS) != 0 || self.any_typography_non_mask()
+    }
+
+    /// Merges every property set on `other` on top of `self` (last-writer-wins per field).
+    ///
+    /// Rule vectors (`responsive`, `container_rules`, `state_rules`) share via `Arc::clone` when
+    /// `self` has none, and append copy-on-write via `Arc::make_mut` when both sides carry rules.
+    pub fn merge(&mut self, other: &TypedStyle) -> &mut Self {
+        let lm = other.layout_mask.bits();
+        if lm != 0 {
+            let l = &other.layout;
+            if lm & L_WIDTH != 0 { self.layout.width = l.width; }
+            if lm & L_HEIGHT != 0 { self.layout.height = l.height; }
+            if lm & L_MIN_WIDTH != 0 { self.layout.min_width = l.min_width; }
+            if lm & L_MIN_HEIGHT != 0 { self.layout.min_height = l.min_height; }
+            if lm & L_MAX_WIDTH != 0 { self.layout.max_width = l.max_width; }
+            if lm & L_MAX_HEIGHT != 0 { self.layout.max_height = l.max_height; }
+            if lm & L_FLEX_DIR != 0 { self.layout.flex_direction = l.flex_direction; }
+            if lm & L_JUSTIFY != 0 { self.layout.justify_content = l.justify_content; }
+            if lm & L_ALIGN_ITEMS != 0 { self.layout.align_items = l.align_items; }
+            if lm & L_ALIGN_SELF != 0 { self.layout.align_self = l.align_self; }
+            if lm & L_FLEX_GROW != 0 { self.layout.flex_grow = l.flex_grow; }
+            if lm & L_FLEX_SHRINK != 0 { self.layout.flex_shrink = l.flex_shrink; }
+            if lm & L_GAP != 0 { self.layout.gap = l.gap; }
+            if lm & L_PAD_TOP != 0 { self.layout.padding.top = l.padding.top; }
+            if lm & L_PAD_RIGHT != 0 { self.layout.padding.right = l.padding.right; }
+            if lm & L_PAD_BOTTOM != 0 { self.layout.padding.bottom = l.padding.bottom; }
+            if lm & L_PAD_LEFT != 0 { self.layout.padding.left = l.padding.left; }
+            if lm & L_MAR_TOP != 0 { self.layout.margin.top = l.margin.top; }
+            if lm & L_MAR_RIGHT != 0 { self.layout.margin.right = l.margin.right; }
+            if lm & L_MAR_BOTTOM != 0 { self.layout.margin.bottom = l.margin.bottom; }
+            if lm & L_MAR_LEFT != 0 { self.layout.margin.left = l.margin.left; }
+            self.layout_mask |= lm;
+        }
+
+        let sm = other.style_mask.bits();
+        if sm != 0 {
+            let s = &other.style;
+            if sm & S_BG != 0 { self.style.background = s.background; }
+            if sm & S_BORDER_COLOR != 0 { self.style.border_color = s.border_color; }
+            if sm & S_BORDER_WIDTH != 0 { self.style.border_width = s.border_width; }
+            if sm & S_BORDER_RADIUS != 0 { self.style.border_radius = s.border_radius; }
+            if sm & S_OPACITY != 0 { self.style.opacity = s.opacity; }
+            if sm & S_Z_INDEX != 0 { self.style.z_index = s.z_index; }
+            if sm & S_TEXT_COLOR != 0 { self.style.text_color = s.text_color; }
+            if sm & S_FONT_SIZE != 0 { self.style.font_size = s.font_size; }
+            self.style_mask |= sm;
+            self.merge_extension(other, sm);
+        } else if other.extension.is_some() {
+            self.merge_extension(other, 0);
+        }
+
+        if let Some(v) = other.flex_wrap { self.flex_wrap = Some(v); }
+        if let Some(ref v) = other.font_family { self.font_family = Some(v.clone()); }
+        if let Some(v) = other.line_height { self.line_height = Some(v); }
+        if let Some(v) = other.font_weight { self.font_weight = Some(v); }
+        if let Some(v) = other.font_style { self.font_style = Some(v); }
+        if let Some(v) = other.text_align { self.text_align = Some(v); }
+        if let Some(v) = other.white_space { self.white_space = Some(v); }
+        if let Some(v) = other.overflow_wrap { self.overflow_wrap = Some(v); }
+        if let Some(v) = other.text_decoration { self.text_decoration = Some(v); }
+        if let Some(v) = other.user_select { self.user_select = Some(v); }
+        if let Some(ref v) = other.box_shadows { self.box_shadows = Some(Arc::clone(v)); }
+
+        if let Some((ox, oy)) = other.overflow {
+            let other_axes = other.overflow_axes;
+            if other_axes != 0 {
+                let (mut cx, mut cy) = self.overflow.unwrap_or((
+                    nativeview_tables::tables::Overflow::Visible,
+                    nativeview_tables::tables::Overflow::Visible,
+                ));
+                if other_axes & OV_X != 0 { cx = ox; }
+                if other_axes & OV_Y != 0 { cy = oy; }
+                self.overflow = Some((cx, cy));
+                self.overflow_axes |= other_axes;
+            }
+        }
+
+        if let Some(v) = other.overscroll_behavior_x { self.overscroll_behavior_x = Some(v); }
+        if let Some(v) = other.overscroll_behavior_y { self.overscroll_behavior_y = Some(v); }
+        if let Some(v) = other.overflow_anchor { self.overflow_anchor = Some(v); }
+        if let Some(ref other_ext) = other.layout_ext {
+            let em = other.layout_ext_mask.bits();
+            if em != 0 {
+                apply_layout_ext_merge(self.ext_mut(), other_ext, em);
+                self.layout_ext_mask |= em;
+            }
+        }
+        if let Some(v) = other.transform { self.transform = Some(v); }
+        if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
+        if let Some(v) = other.show_on { self.show_on = Some(v); }
+        merge_arc_rules(&mut self.responsive, &other.responsive);
+        merge_arc_rules(&mut self.container_rules, &other.container_rules);
+        if let Some(v) = other.cursor { self.cursor = Some(v); }
+        if let Some(v) = other.capture_mode { self.capture_mode = Some(v); }
+        if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
+        merge_arc_rules(&mut self.state_rules, &other.state_rules);
+        self
+    }
+
+    /// Fluent by-value counterpart to [`Self::merge`].
+    #[inline]
+    pub fn merged(mut self, other: &TypedStyle) -> Self {
+        self.merge(other);
+        self
+    }
+
+    /// Merges `other` on top of `self` when `Some`, returning `self` unchanged on `None`.
+    #[inline]
+    pub fn merge_opt(mut self, other: Option<&TypedStyle>) -> Self {
+        if let Some(o) = other {
+            self.merge(o);
+        }
+        self
+    }
+}
+
+#[inline]
+fn merge_arc_rules<T: Clone>(dst: &mut Option<Arc<Vec<T>>>, src: &Option<Arc<Vec<T>>>) {
+    let Some(src_arc) = src else {
+        return;
+    };
+    if src_arc.is_empty() {
+        return;
+    }
+    match dst {
+        Some(dst_arc) => {
+            Arc::make_mut(dst_arc).extend(src_arc.iter().cloned());
+        }
+        None => {
+            *dst = Some(Arc::clone(src_arc));
+        }
+    }
+}
+
+fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
+    if mask & E_DISPLAY != 0 { dst.display = src.display; }
+    if mask & E_POSITION != 0 { dst.position = src.position; }
+    if mask & E_FLEX_BASIS != 0 { dst.flex_basis = src.flex_basis; }
+    if mask & E_INSET_TOP != 0 { dst.insets.top = src.insets.top; }
+    if mask & E_INSET_RIGHT != 0 { dst.insets.right = src.insets.right; }
+    if mask & E_INSET_BOTTOM != 0 { dst.insets.bottom = src.insets.bottom; }
+    if mask & E_INSET_LEFT != 0 { dst.insets.left = src.insets.left; }
+    if mask & E_ASPECT_RATIO != 0 { dst.aspect_ratio = src.aspect_ratio; }
+    if mask & E_DIRECTION != 0 { dst.direction = src.direction; }
+    if mask & E_PAD_INLINE_START != 0 { dst.padding_inline.start = src.padding_inline.start; }
+    if mask & E_PAD_INLINE_END != 0 { dst.padding_inline.end = src.padding_inline.end; }
+    if mask & E_MAR_INLINE_START != 0 { dst.margin_inline.start = src.margin_inline.start; }
+    if mask & E_MAR_INLINE_END != 0 { dst.margin_inline.end = src.margin_inline.end; }
+    if let Some(ref g) = src.grid {
+        if mask & E_GRID_COLS != 0 { dst.grid_mut().template_columns = g.template_columns.clone(); }
+        if mask & E_GRID_ROWS != 0 { dst.grid_mut().template_rows = g.template_rows.clone(); }
+        if mask & E_COL_GAP != 0 { dst.grid_mut().column_gap = g.column_gap; }
+        if mask & E_ROW_GAP != 0 { dst.grid_mut().row_gap = g.row_gap; }
+    }
+    if mask & E_GRID_COL_ITEM != 0 { dst.grid_item.column = src.grid_item.column; }
+    if mask & E_GRID_ROW_ITEM != 0 { dst.grid_item.row = src.grid_item.row; }
+    if mask & E_CONTAINER_TYPE != 0 { dst.container_type = src.container_type; }
+}

@@ -295,7 +295,7 @@ impl NvWireClientConfig {
 #[cfg(feature = "server")]
 #[derive(Debug, Clone)]
 pub struct NvWireInboundMessage {
-    pub session_id: u32,
+    pub session_id: nativeview_wire_core::WireSessionId,
     pub transport: NvWireTransportKind,
     pub frame: NvWireFrame,
 }

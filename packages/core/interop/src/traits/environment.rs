@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey};
 use super::resolver::TraitResolver;
-use super::types::{ContainerSize, Orientation, SizeClass};
+use super::types::{ContainerSize, SizeClass, ViewportOrientation};
 
 /// Type-erased custom trait entry with dynamic `PartialEq` support.
 #[derive(Clone)]
@@ -224,7 +224,7 @@ impl TraitEnvironment {
         let mut next = self.clone();
         next.builtins.size_class = SizeClass::from_width(width);
         next.builtins.vertical_size_class = SizeClass::from_height(height);
-        next.builtins.orientation = Orientation::from_dimensions(width, height);
+        next.builtins.orientation = ViewportOrientation::from_dimensions(width, height);
         next.builtins.container_size = ContainerSize::new(width, height);
         next
     }
@@ -263,17 +263,21 @@ impl TraitEnvironment {
 ///
 /// Built-in overrides are tracked via a 32-bit bitmask (`O(1)` lookup and merge); custom user
 /// overrides use a persistent copy-on-write `Arc<CustomTraitMap>`.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BuiltinTraitMask(u32);
+
 #[derive(Clone, Default)]
 pub struct TraitOverrides {
     builtins: BuiltinTraits,
-    builtin_mask: u32,
+    builtin_mask: BuiltinTraitMask,
     custom: Option<Arc<CustomTraitMap>>,
 }
 
 impl fmt::Debug for TraitOverrides {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TraitOverrides")
-            .field("builtin_mask", &self.builtin_mask)
+            .field("builtin_mask", &self.builtin_mask.0)
             .field("custom_count", &self.custom.as_ref().map_or(0, |m| m.len()))
             .finish()
     }
@@ -284,9 +288,9 @@ impl PartialEq for TraitOverrides {
         if self.builtin_mask != other.builtin_mask {
             return false;
         }
-        if self.builtin_mask != 0 {
+        if self.builtin_mask.0 != 0 {
             for slot in BuiltinTraitSlot::ALL {
-                if (self.builtin_mask & slot.bit()) != 0
+                if (self.builtin_mask.0 & slot.bit()) != 0
                     && !self.builtins.slot_eq(&other.builtins, slot)
                 {
                     return false;
@@ -325,7 +329,7 @@ impl TraitOverrides {
     pub fn set<K: TraitKey>(&mut self, value: K::Value) {
         if let Some(slot) = K::BUILTIN_SLOT {
             let _ = K::write_builtin(&mut self.builtins, &value);
-            self.builtin_mask |= slot.bit();
+            self.builtin_mask.0 |= slot.bit();
             return;
         }
         let map =
@@ -342,14 +346,14 @@ impl TraitOverrides {
     /// Returns `true` if no traits are overridden.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.builtin_mask == 0 && self.custom.as_ref().is_none_or(|m| m.is_empty())
+        self.builtin_mask.0 == 0 && self.custom.as_ref().is_none_or(|m| m.is_empty())
     }
 
     /// Returns `true` if trait `K` is explicitly overridden in this layer.
     #[inline]
     pub fn contains<K: TraitKey>(&self) -> bool {
         if let Some(slot) = K::BUILTIN_SLOT {
-            return (self.builtin_mask & slot.bit()) != 0;
+            return (self.builtin_mask.0 & slot.bit()) != 0;
         }
         self.custom
             .as_ref()
@@ -360,7 +364,7 @@ impl TraitOverrides {
     #[inline]
     pub fn get<K: TraitKey>(&self) -> Option<K::Value> {
         if let Some(slot) = K::BUILTIN_SLOT {
-            return ((self.builtin_mask & slot.bit()) != 0)
+            return ((self.builtin_mask.0 & slot.bit()) != 0)
                 .then(|| K::read_builtin(&self.builtins))
                 .flatten();
         }
@@ -376,13 +380,13 @@ impl TraitOverrides {
             return child.clone();
         }
         let mut out = self.clone();
-        if child.builtin_mask != 0 {
+        if child.builtin_mask.0 != 0 {
             for slot in BuiltinTraitSlot::ALL {
-                if (child.builtin_mask & slot.bit()) != 0 {
+                if (child.builtin_mask.0 & slot.bit()) != 0 {
                     out.builtins.copy_slot_from(slot, &child.builtins);
                 }
             }
-            out.builtin_mask |= child.builtin_mask;
+            out.builtin_mask.0 |= child.builtin_mask.0;
         }
         if let Some(ref child_custom) = child.custom
             && !child_custom.is_empty()
@@ -403,9 +407,9 @@ impl TraitOverrides {
             return base.clone();
         }
         let mut out = base.clone();
-        if self.builtin_mask != 0 {
+        if self.builtin_mask.0 != 0 {
             for slot in BuiltinTraitSlot::ALL {
-                if (self.builtin_mask & slot.bit()) != 0 {
+                if (self.builtin_mask.0 & slot.bit()) != 0 {
                     out.builtins.copy_slot_from(slot, &self.builtins);
                 }
             }
@@ -425,7 +429,7 @@ impl TraitOverrides {
 
     #[inline]
     pub(crate) fn builtin_mask(&self) -> u32 {
-        self.builtin_mask
+        self.builtin_mask.0
     }
 
     pub(crate) fn custom_type_ids(&self) -> Vec<TypeId> {

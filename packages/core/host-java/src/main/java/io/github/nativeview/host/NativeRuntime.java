@@ -171,8 +171,25 @@ public final class NativeRuntime {
      */
     public static native int dispatchEvents(long handle, ByteBuffer ring, int length, int[] outChanged);
 
+    /**
+     * Dispatches an {@code NV0V} v2 frame via {@code dispatch_events_ex}; writes changed flag to
+     * {@code outChanged[0]} and {@code NvRuntimeAbi.INPUT_DISPOSITION_*} to
+     * {@code outDisposition[0]} (both nullable).
+     */
+    public static native int dispatchEventsEx(
+            long handle, ByteBuffer ring, int length, int[] outChanged, int[] outDisposition);
+
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
+
+    /**
+     * Queries the surface's installed {@code FocusTraversalPolicy} in {@code direction}
+     * ({@code NvRuntimeAbi.FOCUS_DIR_*}) from {@code currentFocused} ({@code 0}: unfocused),
+     * writing the resolved raw {@code NodeId} to {@code outTarget[0]} and
+     * {@code NvRuntimeAbi.FOCUS_TRAVERSE_OUT_*} bits to {@code outFlags[0]} (if non-null).
+     */
+    public static native int focusTraverse(
+            long handle, int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags);
 
     /** Scrolls {@code nodeId} by {@code (dx, dy)}; writes the clamped offset to {@code outXY} when non-null. */
     public static native int scrollBy(long handle, int nodeId, float dx, float dy, float[] outXY);

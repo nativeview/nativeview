@@ -1,7 +1,7 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use std::hint::black_box;
 use nativeview_reactive::{
-    create_effect, flush, slot_key, ConflictPolicy, FlushMode, Memo, ReactiveRuntime, Signal,
+    create_effect, flush, slot_key, FlushMode, Memo, ReactiveRuntime, Signal, SlabConflictPolicy,
     Trigger,
 };
 use std::cell::Cell;
@@ -88,7 +88,7 @@ fn bench_state_slab_dump_restore(c: &mut Criterion) {
             rt2.stage_hot_reload(
                 Some(black_box(&snap)),
                 black_box(&snap),
-                ConflictPolicy::PreferLocal,
+                SlabConflictPolicy::PreferLocal,
             )
             .expect("valid 3-way stage");
             black_box(rt2);

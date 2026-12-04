@@ -120,13 +120,11 @@ class SvgPaintComponent final : public nv::apple::PaintComponent {
   void clear() noexcept override { nodes_.clear(); }
 
   bool has_payload(uint32_t node_id) const noexcept override {
-    const auto it = nodes_.find(node_id);
-    return it != nodes_.end() && !it->second.bytes.empty();
+    return payload_byte_length(node_id) > 0u;
   }
 
   size_t payload_byte_length(uint32_t node_id) const noexcept override {
-    const auto it = nodes_.find(node_id);
-    return it != nodes_.end() ? it->second.bytes.size() : 0u;
+    return nv::apple::payload_byte_length_for(nodes_, node_id);
   }
 
  private:

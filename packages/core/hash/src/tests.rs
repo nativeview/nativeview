@@ -178,3 +178,19 @@ fn xxh64_streaming_matches_oneshot_across_all_chunk_splits() {
         }
     }
 }
+
+#[test]
+fn anchor_key_compute_normalizes_separators_and_never_returns_none() {
+    assert_eq!(AnchorKey::from_raw(0), None);
+    assert!(!AnchorKey::NONE.is_some());
+    assert!(AnchorKey::NONE.is_none());
+
+    let a = AnchorKey::compute("examples/app/src/lib.rs", 2, &[0, 1, 3]);
+    let b = AnchorKey::compute("./examples/app/src/lib.rs", 2, &[0, 1, 3]);
+    let c = AnchorKey::compute(r".\examples\app\src\lib.rs", 2, &[0, 1, 3]);
+    assert!(a.is_some());
+    assert_eq!(AnchorKey::from_raw(a.raw()), Some(a));
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+    assert_ne!(a, AnchorKey::compute("examples/app/src/lib.rs", 2, &[0, 13]));
+}

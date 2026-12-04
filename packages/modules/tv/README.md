@@ -11,8 +11,8 @@ Standalone opt-in TV input module (`packages/modules/tv`, **Capability Module la
 
 ```rust
 use nativeview_tv::{
-    map_web_tv_key, FocusOutcome, NodeId, RemoteInput, SpatialFocusEngine, SpatialFocusNode,
-    SpatialRect, WebKeyInput, WebTvPlatform,
+    map_web_tv_key, FocusOutcome, NodeId, RemoteInput, RemoteTimestampUs, SpatialFocusEngine,
+    SpatialFocusNode, SpatialRect, WebKeyInput, WebTvPlatform,
 };
 
 let mut engine = SpatialFocusEngine::new();
@@ -25,7 +25,7 @@ for i in 0..3 {
 let platform = WebTvPlatform::from_user_agent("Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5)");
 let right = WebKeyInput { key: "ArrowRight", code: "ArrowRight", key_code: 39, ..Default::default() };
 let action = map_web_tv_key(platform, &right).expect("D-Pad key");
-let outcome = engine.handle_input(RemoteInput { action, repeat: false, timestamp_us: 0 });
+let outcome = engine.handle_input(RemoteInput { action, repeat: false, timestamp_us: RemoteTimestampUs(0) });
 assert_eq!(outcome, FocusOutcome::Moved(NodeId::new(1, 0)));
 
 let back = WebKeyInput { key: "Unidentified", key_code: 10009, ..Default::default() };

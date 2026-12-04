@@ -29,12 +29,49 @@ const COPY_PROP_STORED: u8 = 0;
 const COPY_PROP_LOCAL: u8 = 1;
 const COPY_PROP_MEMO: u8 = 2;
 const COPY_PROP_DERIVED: u8 = 3;
+const COPY_PROP_FLAT: u8 = 4;
+const COPY_PROP_FIELD: u8 = 5;
+
+const COPY_PROP_TAG_SHIFT: u32 = 29;
+const COPY_PROP_INDEX_MASK: u32 = (1u32 << COPY_PROP_TAG_SHIFT) - 1;
+
+/// Packed `(kind_tag, slot_index)` word shared by [`ReadSignal`], [`WriteSignal`], and [`CopyProp`].
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TaggedSlotIndex(pub(crate) u32);
+
+#[inline(always)]
+const fn pack_copy_prop(tag: u8, index: u32) -> TaggedSlotIndex {
+    debug_assert!((tag as u32) <= 7);
+    debug_assert!(index <= COPY_PROP_INDEX_MASK);
+    TaggedSlotIndex(((tag as u32) << COPY_PROP_TAG_SHIFT) | (index & COPY_PROP_INDEX_MASK))
+}
+
+#[inline(always)]
+const fn unpack_copy_prop(raw: TaggedSlotIndex) -> (u8, u32) {
+    (
+        (raw.0 >> COPY_PROP_TAG_SHIFT) as u8,
+        raw.0 & COPY_PROP_INDEX_MASK,
+    )
+}
+
+#[inline]
+pub(crate) fn fmt_display_with<T: fmt::Display, E>(
+    f: &mut fmt::Formatter<'_>,
+    try_with: impl FnOnce(&mut dyn FnMut(&T)) -> Result<(), E>,
+) -> fmt::Result {
+    let mut res = Ok(());
+    let _ = try_with(&mut |v| {
+        res = fmt::Display::fmt(v, f);
+    });
+    res
+}
 
 /// 8-byte `Copy` unified read handle reading from `Signal<T>`, `LocalSignal<T>`, `Memo<T>`,
 /// or `FieldSignal<T>`.
 #[repr(C)]
 pub struct ReadSignal<T: 'static> {
-    pub(crate) tagged_index: u32,
+    pub(crate) tagged_index: TaggedSlotIndex,
     pub(crate) generation: u32,
     pub(crate) _marker: PhantomData<fn() -> T>,
 }
@@ -55,7 +92,7 @@ impl<T: 'static> PartialEq for ReadSignal<T> {
 impl<T: 'static> Eq for ReadSignal<T> {}
 impl<T: 'static> fmt::Debug for ReadSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         write!(f, "ReadSignal(k{kind}:{idx}@{})", self.generation)
     }
 }
@@ -78,7 +115,7 @@ impl<T: 'static> From<Memo<T>> for ReadSignal<T> {
     #[inline]
     fn from(memo: Memo<T>) -> Self {
         ReadSignal {
-            tagged_index: pack_tagged(READ_KIND_MEMO, memo.index),
+            tagged_index: TaggedSlotIndex(pack_tagged(READ_KIND_MEMO, memo.index)),
             generation: memo.generation,
             _marker: PhantomData,
         }
@@ -89,7 +126,7 @@ impl<T: 'static> From<FieldSignal<T>> for ReadSignal<T> {
     #[inline]
     fn from(field: FieldSignal<T>) -> Self {
         ReadSignal {
-            tagged_index: pack_tagged(READ_KIND_FIELD, field.index),
+            tagged_index: TaggedSlotIndex(pack_tagged(READ_KIND_FIELD, field.index)),
             generation: field.generation,
             _marker: PhantomData,
         }
@@ -99,13 +136,12 @@ impl<T: 'static> From<FieldSignal<T>> for ReadSignal<T> {
 impl<T: 'static> ReadSignal<T> {
     #[inline]
     pub fn is_alive(self) -> bool {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
             READ_KIND_FLAT => try_with_runtime(|rt| {
-                rt.core
-                    .borrow()
-                    .state_slab
-                    .is_alive(SlotId::new(idx, self.generation))
+                rt.state_slab
+                    .try_borrow()
+                    .is_ok_and(|s| s.is_alive(SlotId::new(idx, self.generation)))
             })
             .unwrap_or(false),
             READ_KIND_LOCAL => LocalSignal::<T> {
@@ -126,20 +162,31 @@ impl<T: 'static> ReadSignal<T> {
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
         let caller = Location::caller();
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
             READ_KIND_FLAT => try_with_runtime(|rt| {
                 let id = SlotId::new(idx, self.generation);
-                if !rt.core.borrow().state_slab.is_alive(id) {
-                    return Err(ReactiveError::Disposed);
+                {
+                    let slab = rt
+                        .state_slab
+                        .try_borrow()
+                        .map_err(|_| ReactiveError::BorrowConflict)?;
+                    if !slab.is_alive(id) {
+                        return Err(ReactiveError::Disposed);
+                    }
                 }
                 rt.maybe_track_read(DepId::Flat(id), caller);
-                let val = rt
-                    .core
-                    .borrow()
-                    .state_slab
-                    .try_materialize::<T>(id)
-                    .ok_or(ReactiveError::TypeMismatch)?;
+                let val = {
+                    let slab = rt
+                        .state_slab
+                        .try_borrow()
+                        .map_err(|_| ReactiveError::BorrowConflict)?;
+                    if !slab.is_alive(id) {
+                        return Err(ReactiveError::Disposed);
+                    }
+                    slab.try_materialize::<T>(id)
+                        .ok_or(ReactiveError::TypeMismatch)?
+                };
                 Ok(f(&val))
             })?,
             READ_KIND_LOCAL => LocalSignal::<T> {
@@ -192,18 +239,14 @@ impl<T: 'static> ReadSignal<T> {
 
 impl<T: fmt::Display + 'static> fmt::Display for ReadSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut res = Ok(());
-        let _ = self.try_with(|v: &T| {
-            res = fmt::Display::fmt(v, f);
-        });
-        res
+        fmt_display_with(f, |cb| self.try_with(cb))
     }
 }
 
 /// 8-byte `Copy` unified write handle writing to `Signal<T>` or `LocalSignal<T>`.
 #[repr(C)]
 pub struct WriteSignal<T: 'static> {
-    pub(crate) tagged_index: u32,
+    pub(crate) tagged_index: TaggedSlotIndex,
     pub(crate) generation: u32,
     pub(crate) _marker: PhantomData<fn(T)>,
 }
@@ -224,21 +267,34 @@ impl<T: 'static> PartialEq for WriteSignal<T> {
 impl<T: 'static> Eq for WriteSignal<T> {}
 impl<T: 'static> fmt::Debug for WriteSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         write!(f, "WriteSignal(k{kind}:{idx}@{})", self.generation)
+    }
+}
+
+impl<T: FlatStateOwned> From<Signal<T>> for WriteSignal<T> {
+    #[inline]
+    fn from(sig: Signal<T>) -> Self {
+        sig.write_only()
+    }
+}
+
+impl<T: 'static> From<LocalSignal<T>> for WriteSignal<T> {
+    #[inline]
+    fn from(sig: LocalSignal<T>) -> Self {
+        sig.write_only()
     }
 }
 
 impl<T: 'static> WriteSignal<T> {
     #[inline]
     pub fn is_alive(self) -> bool {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
             WRITE_KIND_FLAT => try_with_runtime(|rt| {
-                rt.core
-                    .borrow()
-                    .state_slab
-                    .is_alive(SlotId::new(idx, self.generation))
+                rt.state_slab
+                    .try_borrow()
+                    .is_ok_and(|s| s.is_alive(SlotId::new(idx, self.generation)))
             })
             .unwrap_or(false),
             WRITE_KIND_LOCAL => LocalSignal::<T> {
@@ -257,29 +313,31 @@ impl<T: 'static> WriteSignal<T> {
     }
 
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
             WRITE_KIND_FLAT => try_with_runtime(|rt| {
                 let id = SlotId::new(idx, self.generation);
-                let changed = {
-                    let mut core = rt.core.borrow_mut();
-                    match core.state_slab.try_write_erased(id, next) {
-                        Ok(changed) => {
-                            if changed {
-                                core.push_dirty_from_dep(DepId::Flat(id));
-                            }
-                            changed
-                        }
-                        Err(val) => {
-                            drop(val);
-                            return Err(ReactiveError::Disposed);
-                        }
-                    }
+                let write_res = {
+                    let mut slab = rt
+                        .state_slab
+                        .try_borrow_mut()
+                        .map_err(|_| ReactiveError::BorrowConflict)?;
+                    slab.try_write_erased(id, next)
                 };
-                if changed {
-                    rt.maybe_auto_flush();
+                match write_res {
+                    Ok(changed) => {
+                        if changed {
+                            rt.core.borrow_mut().bump_flat_dep_and_push(id);
+                            rt.maybe_auto_flush();
+                        }
+                        Ok(())
+                    }
+                    Err((val, err)) => {
+                        // Drop user value strictly outside all RefCell borrows!
+                        drop(val);
+                        Err(err)
+                    }
                 }
-                Ok(())
             })?,
             WRITE_KIND_LOCAL => LocalSignal::<T> {
                 index: idx,
@@ -290,13 +348,51 @@ impl<T: 'static> WriteSignal<T> {
             _ => Err(ReactiveError::Disposed),
         }
     }
+
+    /// Updates the underlying signal in place (no-op if disposed).
+    #[inline]
+    pub fn update(self, f: impl FnOnce(&mut T)) {
+        let _ = self.try_write(f);
+    }
+
+    /// Fallibly mutates the underlying signal via `f` (never holds runtime borrows across `f` for
+    /// flat signals; uses exclusive `WriteBorrowGuard` for `LocalSignal`).
+    pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
+        let (kind, idx) = unpack_tagged(self.tagged_index.0);
+        match kind {
+            WRITE_KIND_FLAT => {
+                let mut val = try_with_runtime(|rt| {
+                    let id = SlotId::new(idx, self.generation);
+                    let slab = rt
+                        .state_slab
+                        .try_borrow()
+                        .map_err(|_| ReactiveError::BorrowConflict)?;
+                    if !slab.is_alive(id) {
+                        return Err(ReactiveError::Disposed);
+                    }
+                    slab.try_materialize::<T>(id)
+                        .ok_or(ReactiveError::TypeMismatch)
+                })??;
+                let out = f(&mut val);
+                self.try_set(val)?;
+                Ok(out)
+            }
+            WRITE_KIND_LOCAL => LocalSignal::<T> {
+                index: idx,
+                generation: self.generation,
+                _marker: PhantomData,
+            }
+            .try_write(f),
+            _ => Err(ReactiveError::Disposed),
+        }
+    }
 }
 
 /// 8-byte `Copy` prop handle wrapping `StoredValue<T>`, `LocalSignal<T>`, `Memo<T>`, or a
 /// scope-owned derived closure `Fn() -> T`.
 #[repr(C)]
 pub struct CopyProp<T: 'static> {
-    tagged_index: u32,
+    tagged_index: TaggedSlotIndex,
     generation: u32,
     _marker: PhantomData<fn() -> T>,
 }
@@ -317,7 +413,7 @@ impl<T: 'static> PartialEq for CopyProp<T> {
 impl<T: 'static> Eq for CopyProp<T> {}
 impl<T: 'static> fmt::Debug for CopyProp<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (k, idx) = unpack_tagged(self.tagged_index);
+        let (k, idx) = unpack_copy_prop(self.tagged_index);
         write!(f, "CopyProp(k{k}:{idx}@{})", self.generation)
     }
 }
@@ -327,16 +423,24 @@ impl<T: 'static> CopyProp<T> {
     pub fn from_static(value: T) -> Self {
         let sv = StoredValue::new(value);
         Self {
-            tagged_index: pack_tagged(COPY_PROP_STORED, sv.index),
+            tagged_index: pack_copy_prop(COPY_PROP_STORED, sv.index),
             generation: sv.generation,
             _marker: PhantomData,
         }
     }
 
     #[inline]
+    pub fn from_signal(sig: Signal<T>) -> Self
+    where
+        T: FlatStateOwned,
+    {
+        Self::from_read_signal(sig.read_only())
+    }
+
+    #[inline]
     pub fn from_local(sig: LocalSignal<T>) -> Self {
         Self {
-            tagged_index: pack_tagged(COPY_PROP_LOCAL, sig.index),
+            tagged_index: pack_copy_prop(COPY_PROP_LOCAL, sig.index),
             generation: sig.generation,
             _marker: PhantomData,
         }
@@ -345,30 +449,28 @@ impl<T: 'static> CopyProp<T> {
     #[inline]
     pub fn from_memo(memo: Memo<T>) -> Self {
         Self {
-            tagged_index: pack_tagged(COPY_PROP_MEMO, memo.index),
+            tagged_index: pack_copy_prop(COPY_PROP_MEMO, memo.index),
             generation: memo.generation,
             _marker: PhantomData,
         }
     }
 
+    /// Zero-allocation conversion from any [`ReadSignal<T>`] (`Signal`, `LocalSignal`, `Memo`,
+    /// or `FieldSignal`) directly into an 8-byte `CopyProp<T>`.
     #[inline]
-    pub fn from_read_signal(sig: ReadSignal<T>) -> Self
-    where
-        T: Clone,
-    {
-        let (kind, idx) = unpack_tagged(sig.tagged_index);
-        match kind {
-            READ_KIND_LOCAL => Self {
-                tagged_index: pack_tagged(COPY_PROP_LOCAL, idx),
-                generation: sig.generation,
-                _marker: PhantomData,
-            },
-            READ_KIND_MEMO => Self {
-                tagged_index: pack_tagged(COPY_PROP_MEMO, idx),
-                generation: sig.generation,
-                _marker: PhantomData,
-            },
-            _ => Self::from_derived(move || sig.get()),
+    pub fn from_read_signal(sig: ReadSignal<T>) -> Self {
+        let (kind, idx) = unpack_tagged(sig.tagged_index.0);
+        let tag = match kind {
+            READ_KIND_FLAT => COPY_PROP_FLAT,
+            READ_KIND_LOCAL => COPY_PROP_LOCAL,
+            READ_KIND_MEMO => COPY_PROP_MEMO,
+            READ_KIND_FIELD => COPY_PROP_FIELD,
+            _ => COPY_PROP_FLAT,
+        };
+        Self {
+            tagged_index: pack_copy_prop(tag, idx),
+            generation: sig.generation,
+            _marker: PhantomData,
         }
     }
 
@@ -403,7 +505,7 @@ impl<T: 'static> CopyProp<T> {
                 .owned_derived_props
                 .push(id);
             Self {
-                tagged_index: pack_tagged(COPY_PROP_DERIVED, id.index),
+                tagged_index: pack_copy_prop(COPY_PROP_DERIVED, id.index),
                 generation: id.generation,
                 _marker: PhantomData,
             }
@@ -413,10 +515,16 @@ impl<T: 'static> CopyProp<T> {
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let (kind, idx) = unpack_tagged(self.tagged_index);
+        let (kind, idx) = unpack_copy_prop(self.tagged_index);
         match kind {
             COPY_PROP_STORED => StoredValue::<T> {
                 index: idx,
+                generation: self.generation,
+                _marker: PhantomData,
+            }
+            .try_with(f),
+            COPY_PROP_FLAT => ReadSignal::<T> {
+                tagged_index: TaggedSlotIndex(pack_tagged(READ_KIND_FLAT, idx)),
                 generation: self.generation,
                 _marker: PhantomData,
             }
@@ -428,6 +536,9 @@ impl<T: 'static> CopyProp<T> {
             }
             .try_with(f),
             COPY_PROP_MEMO => Memo::<T>::from_raw(MemoId::new(idx, self.generation)).try_with(f),
+            COPY_PROP_FIELD => {
+                FieldSignal::<T>::from_raw(FieldId::new(idx, self.generation)).try_with(f)
+            }
             COPY_PROP_DERIVED => {
                 let func: Rc<dyn Fn() -> T> = try_with_runtime(|rt| {
                     let core = rt.core.borrow();
@@ -471,10 +582,6 @@ impl<T: 'static> CopyProp<T> {
 
 impl<T: fmt::Display + 'static> fmt::Display for CopyProp<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut res = Ok(());
-        let _ = self.try_with(|v: &T| {
-            res = fmt::Display::fmt(v, f);
-        });
-        res
+        fmt_display_with(f, |cb| self.try_with(cb))
     }
 }

@@ -135,3 +135,39 @@ pub trait ScrollPhysicsEngine: Send {
   3. Full engine interchangeability via a completely independent custom `ScrollPhysicsEngine` implementation (e.g. RK4 / spring-damper integrator) plugged into `LaidOutScene` / `SkiaBackend`.
   4. `nativeview-runtime` and `HeadlessBackend` run cleanly with zero-cost `InstantScrollPhysics` default.
   5. `cargo run --locked -p nativeview-cli -- codegen abi --check`, `progress check`, `[INV:publish-closure-clean]`, and `arch-invariants` green.
+
+---
+
+## 5. Rank 2 Specification: Unified `FocusTraversalPolicy` & Runtime `InputChain`
+
+Rank 2 lands in two slices (`P2a` + `P2b`), eliminating 6× duplicated host Tab walks and unlocking module-driven input interception / post-dispatch default actions across all native hosts with `CountingAlloc == 0`.
+
+### Slice P2a — Unified `FocusTraversalPolicy`, `SpatialFocusPolicy`, and `NvRuntimeApi::focus_traverse`
+
+- **Single-Source Focus ABI (`packages/core/abi/src/runtime/focus.rs`, `vtable.rs`)**:
+  - `NV_FOCUS_DIR_{NEXT,PREV,UP,DOWN,LEFT,RIGHT,FIRST,LAST}`, `NV_FOCUS_TRAVERSE_{NONE,NO_WRAP,SCROLL_INTO_VIEW,MASK}`, `NV_FOCUS_TRAVERSE_OUT_{TRAPPED,SCROLLED,WRAPPED}`, and typed `#[repr(u8)] FocusMove`.
+  - Appended owner-thread C ABI slot `NvRuntimeApi::focus_traverse` (emitted across C/C++/Swift/Java/Dart/TS).
+- **Core Seam (`packages/core/layout/src/scene/focus_traversal/`)**:
+  - `FocusTraversalPolicy` trait (`Send`), zero-sized default `TabOrderPolicy`, and reusable `FocusTraversalScratch` on `LaidOutScene`.
+  - Single pruned active-scope DFS handling global positive `tab_index` stable sorting, CSS `visibility: hidden` inheritance with `visibility: visible` restoration, `display: none` / closed-overlay / disabled pruning, unconditional modal trapping (ignoring `NO_WRAP`), and optional `SCROLL_INTO_VIEW`.
+- **TV Spatial Decorator (`packages/modules/tv/src/spatial_policy.rs`)**:
+  - `SpatialFocusPolicy<Inner = TabOrderPolicy>` delegates sequential moves (`Next`/`Prev`/`First`/`Last`) to `Inner` and routes directional moves (`Up`/`Down`/`Left`/`Right`) through `SpatialFocusEngine` with per-node group/neighbor overrides (`SpatialFocusOverrides`) and `on_scene_commit` pruning.
+- **All-Platform Host Adoption**: `skia` / `skia-desktop`, `host-cxx` + `gtk` / `qt` / `windows`, `apple` / `swiftui`, `host-java` / `android-shell` / `android` / `compose`, and `host-dart` / `flutter` all route Tab traversal through `focus_traverse`, deleting duplicated host Tab-order loops.
+
+### Slice P2b — Runtime `InputChain`, `UNCONSUMED_KEY`, `dispatch_events_ex`, and Module Adapters
+
+- **Zero-Alloc Priority `InputChain` (`packages/core/engine/src/ext/input/`)**:
+  - Explicit `InputPriority(i16)` bands (`HIGH = 100`, `NORMAL = 0`, `LOW = -100`) maintaining stable `(priority DESC, id ASC)` slot ordering across `push_with_priority`, `remove`, and re-entrant `run_shared` (`take_next` / `restore`).
+  - Cached union `combined_kinds: InputKinds` (`kinds_mask()`) enabling O(1) fast-exit before touching slots.
+- **Unconsumed-Key & Disposition C ABI (`packages/core/abi`, `engine`, `dioxus`, `arch-invariants`)**:
+  - `NV_DISPATCH_RESULT_UNCONSUMED_KEY = 1 << 2` (`DispatchResult::UNCONSUMED_KEY`, `from_parts`, `is_unconsumed_key`).
+  - Single-source `NV_INPUT_DISPOSITION_{PASS_THROUGH,CONSUMED,CONSUMED_PREVENT_DEFAULT}` + typed `NvInputDisposition` and appended owner-thread C ABI slot `NvRuntimeApi::dispatch_events_ex(handle, batch, out_changed, out_disposition)`.
+  - Default `take_unconsumed_key(&mut self) -> bool { false }` on `RuntimeApp`, `NvApp`, and `DesktopApp`, forwarded through `ReactiveRuntimeApp`, `ReactiveSurfaceApp`, `ReactiveMultiSurfaceNvApp`, `DioxusRuntimeApp`, `DioxusSurfaceApp`, `DioxusMultiSurfaceNvApp`, `HotAppInstance`, `HotAppSlot`, `NvAppAdapter`, `CAbiAppAdapter`, `RuntimeAppDesktopBridge`, and `export_nv_app!`, mechanically enforced by `check_close_request_forwarding` (`[INV:close-request-single-path]`).
+- **Zero-Alloc `SurfaceRuntime` Input Pipeline (`packages/core/runtime/src/input/{mod.rs,dispatch.rs}`)**:
+  - Reuses `for<'a> InputInterceptor<RuntimeInputCtx<'a>>` and `for<'a> DefaultAction<RuntimeInputCtx<'a>>` directly (`[INV:extension-point-has-consumers]`).
+  - Four-stage funnel: (1) pointer norm annotation, (2) O(1) mask-gated zero-copy pass-through pre-dispatch interceptors, (3) app dispatch + static `#0 CloseRequestAction` ALWAYS ahead of dynamic `DefaultAction`s `#1..N` (`[INV:close-request-single-path]`), and (4) single non-recursive synthetic follow-up dispatch (`synthetic_out`). Pass-through `cx.prevent_default = true` promotes `out_disposition` to `ConsumedPreventDefault`.
+  - Thin `dispatch_events_ex` wrappers exposed in `host-cxx`, `swiftui`, `host-java` + `android-shell` JNI, and `host-dart`.
+- **Production Module Consumers & `skia-desktop` Fix**:
+  - `nativeview-shortcuts` (`feature = "runtime"` so `nativeview-ui` / `widgets-appex-lean-dag` keep zero `taffy` dependency): `ShortcutsRuntimeInterceptor` synced on `(store.instance_id(), store.commit_epoch())` changes, returning pass-through with `cx.prevent_default = true`.
+  - `nativeview-tv`: `TvRuntimeInput` implementing both `InputInterceptor` (D-pad spatial focus + synthetic `Blur`/`Focus`, `Select`/`Enter` synthetic `Press`, respecting `IN_TEXT_INPUT` / `COMPOSING`) and `DefaultAction` (post-`#0` `Back` / `Escape` fallback).
+  - `skia-desktop`: sets `EventFlags::IN_TEXT_INPUT` before `intercept_key_down`, assigns explicit `InputPriority` bands to built-in key interceptors, and exposes `push_key_interceptor_with_priority`.

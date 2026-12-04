@@ -583,3 +583,66 @@ fn overlay_tracks_transformed_scrolled_anchor_handles_missing_detach_and_explici
     assert!(scene.resolved_overlay(ov).is_none());
     let _ = anchor;
 }
+
+#[test]
+fn detached_debug_id_does_not_shadow_connected_overlay_anchor() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    // Create a detached live node carrying the same DebugId BEFORE the connected anchor.
+    let (detached_anchor, connected_anchor, overlay) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0))
+            .flex_direction(FlexDirection::Column);
+
+        let det = tx.create();
+        tx.edit::<Layout>(det)
+            .width(Length::points(40.0))
+            .height(Length::points(20.0));
+        tx.edit::<DebugId>(det).id("shared-anchor");
+
+        let conn = tx.create();
+        tx.edit::<Layout>(conn)
+            .width(Length::points(120.0))
+            .height(Length::points(30.0));
+        tx.edit::<DebugId>(conn).id("shared-anchor");
+
+        let ov = tx.create();
+        tx.edit::<Layout>(ov)
+            .width(Length::points(80.0))
+            .height(Length::points(40.0));
+        tx.edit::<Overlay>(ov)
+            .layer(OverlayLayer::Popover)
+            .options(OverlayFlags::OPEN)
+            .placement(OverlayPlacement::BottomStart)
+            .anchor_id("shared-anchor");
+
+        tx.set_children(NodeId::ROOT, &[conn, ov]);
+        tx.commit_into(&mut changes);
+        (det, conn, ov)
+    };
+    assert!(store.is_live(detached_anchor) && !store.is_connected(detached_anchor));
+    assert!(store.is_connected(connected_anchor));
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    let ro = scene.resolved_overlay(overlay).expect("overlay resolved");
+    assert_eq!(
+        ro.anchor, connected_anchor,
+        "detached DebugId must not shadow connected overlay anchor"
+    );
+
+    // Detaching the connected anchor leaves no connected anchor, so overlay falls back to unanchored.
+    {
+        let mut tx = store.tx();
+        tx.detach_child(connected_anchor);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let ro = scene.resolved_overlay(overlay).expect("overlay still open");
+    assert_eq!(ro.anchor, NodeId::NULL, "overlay must not bind to detached DebugId");
+}

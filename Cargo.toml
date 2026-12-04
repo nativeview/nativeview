@@ -15,11 +15,17 @@ members = [
     "packages/core/resources",
     "packages/core/runtime",
     "packages/core/reactive",
+    "packages/core/style",
+    "packages/core/hot-reload",
+    "packages/core/view-syntax",
+    "packages/core/view-macros",
+    "packages/core/view",
+    "packages/core/app",
     "packages/core/dioxus-macros",
     "packages/core/dioxus",
     "packages/core/hybrid-spec",
     "packages/core/hybrid-macros",
-    "packages/core/module-build",
+    "packages/tools/module-build",
     "packages/core/codegen",
     "packages/core/interop",
     "packages/core/host-services",
@@ -137,6 +143,7 @@ members = [
     "packages/modules/widgets",
     "packages/modules/widgets/dioxus",
     "packages/modules/widgets/macros",
+    "packages/modules/widgets/view",
     "packages/modules/widgets/web",
     "examples/embed-card",
     "examples/kitchen-sink",
@@ -189,11 +196,17 @@ nativeview-physics = { version = "0.1.0", path = "packages/core/physics" }
 nativeview-resources = { version = "0.1.0", path = "packages/core/resources" }
 nativeview-runtime = { version = "0.1.0", path = "packages/core/runtime" }
 nativeview-reactive = { version = "0.1.0", path = "packages/core/reactive" }
+nativeview-style = { version = "0.1.0", path = "packages/core/style" }
+nativeview-hot-reload = { version = "0.1.0", path = "packages/core/hot-reload" }
+nativeview-view-syntax = { version = "0.1.0", path = "packages/core/view-syntax" }
+nativeview-view-macros = { version = "0.1.0", path = "packages/core/view-macros" }
+nativeview-view = { version = "0.1.0", path = "packages/core/view" }
+nativeview-app = { version = "0.1.0", path = "packages/core/app" }
 nativeview-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nativeview-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nativeview-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }
 nativeview-hybrid-macros = { version = "0.1.0", path = "packages/core/hybrid-macros" }
-nativeview-module-build = { version = "0.1.0", path = "packages/core/module-build" }
+nativeview-module-build = { version = "0.1.0", path = "packages/tools/module-build" }
 nativeview-codegen = { version = "0.1.0", path = "packages/core/codegen" }
 nativeview-interop = { version = "0.1.0", path = "packages/core/interop" }
 nativeview-host-services = { version = "0.1.0", path = "packages/core/host-services" }
@@ -300,6 +313,7 @@ nativeview-webview-web = { path = "packages/modules/webview/web" }
 nativeview-widgets = { path = "packages/modules/widgets" }
 nativeview-widgets-dioxus = { path = "packages/modules/widgets/dioxus" }
 nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
+nativeview-widgets-view = { path = "packages/modules/widgets/view" }
 nativeview-widgets-web = { path = "packages/modules/widgets/web" }
 nativeview-example-kitchen-sink = { path = "examples/kitchen-sink", default-features = false }
 nativeview-studio-workspace = { path = "examples/studio-workspace", default-features = false }

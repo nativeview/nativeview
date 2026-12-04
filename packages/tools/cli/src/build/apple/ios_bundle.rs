@@ -173,14 +173,7 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args
 }
 
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return true;
-    }
-    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-}
+use nativeview_abi::contains_ignore_ascii_case;
 
 fn parse_ios_runtime_version(runtime: &str) -> (u32, u32, u32) {
     let Some(pos) = runtime.find("iOS-") else {

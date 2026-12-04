@@ -2,12 +2,13 @@
 //! FlatRes<R>), verbatim dump + compaction >25%, schema evolution, 3-way hot-reload merge,
 //! StateFile integration, and use_local_from / Rehydrate.
 
-use nativeview_abi::Key64;
+use nativeview_abi::{xxh64, Key64};
 use nativeview_engine::StateFile;
 use nativeview_reactive::{
     create_child_scope, dispose_scope, flush, slot_key, use_local_from, use_rehydrated,
-    ConflictPolicy, FlatRes, FlatSlice, FlatStr, FlatVec, ReactiveRuntime, Rehydrate, ScopeId,
-    Signal, SnapshotError, SNAPSHOT_HEADER_BYTES,
+    FlatRes, FlatSlice, FlatState, FlatStr, FlatVec, ReactiveRuntime, Rehydrate, SlabConflictPolicy,
+    ScopeId, Signal, SlotHeader, SnapshotError, MAX_ZST_VEC_LEN, SLOT_LIVE, SLOT_PERSIST,
+    SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
 
@@ -244,10 +245,10 @@ fn pre_mount_three_way_hot_reload_merge_and_frame_zero_clear() {
         (base, archived)
     });
 
-    // New code version remounts with `ConflictPolicy::PreferLocal`:
+    // New code version remounts with `SlabConflictPolicy::PreferLocal`:
     let rt_new = ReactiveRuntime::new();
     rt_new
-        .stage_hot_reload(Some(&base_snap), &archived_snap, ConflictPolicy::PreferLocal)
+        .stage_hot_reload(Some(&base_snap), &archived_snap, SlabConflictPolicy::PreferLocal)
         .expect("stage hot reload");
     assert!(rt_new.with_state_slab(|s| s.has_pending_hot_reload()));
 
@@ -299,4 +300,238 @@ fn use_local_from_and_rehydrate_reconstruct_ephemeral_handles_from_restored_slab
         assert_eq!(sum_handle.with(|s| s.total), 100);
         assert_eq!(len_handle.get(), 8);
     });
+}
+
+#[test]
+fn persisted_and_chained_persist_hydrate_from_snapshots_and_hot_reload() {
+    let rt_src = ReactiveRuntime::new();
+    let (base_snap, archived_snap) = rt_src.run(|| {
+        let c = Signal::persisted("counter", 1i32);
+        let g = Signal::new(String::from("base-greeting")).persist("greeting");
+        let base = rt_src.dump_all_state();
+        c.set(42);
+        g.set_str("saved-greeting");
+        let archived = rt_src.dump_all_state();
+        (base, archived)
+    });
+
+    // 1. Cold snapshot hydration via `Signal::persisted` and `Signal::persisted_in_scope`.
+    let rt_cold1 = ReactiveRuntime::new();
+    rt_cold1.load_state_snapshot(&archived_snap).expect("load");
+    let rep1 = rt_cold1.run(|| {
+        let child = create_child_scope(ScopeId::ROOT).expect("child");
+        let c = Signal::persisted("counter", 0i32);
+        let g = Signal::persisted_in_scope(child, "greeting", String::from("default"));
+        assert_eq!(c.get(), 42);
+        g.with_view(|s| assert_eq!(s, "saved-greeting"));
+        flush();
+        rt_cold1.with_state_slab(|s| s.hydration_report())
+    });
+    assert_eq!(rep1.adopted, 2);
+    assert_eq!(rep1.defaults_used, 0);
+
+    // 2. Cold snapshot hydration via chained `Signal::new(...).persist(...)` rolls back spurious defaults_used.
+    let rt_cold2 = ReactiveRuntime::new();
+    rt_cold2.load_state_snapshot(&archived_snap).expect("load");
+    let rep2 = rt_cold2.run(|| {
+        let c = Signal::new(0i32).persist("counter");
+        let g = Signal::new(String::from("default")).persist("greeting");
+        assert_eq!(c.get(), 42);
+        g.with_view(|s| assert_eq!(s, "saved-greeting"));
+        flush();
+        rt_cold2.with_state_slab(|s| s.hydration_report())
+    });
+    assert_eq!(rep2.adopted, 2);
+    assert_eq!(rep2.defaults_used, 0);
+
+    // 3. Hot-reload 3-way merge works identically for both constructors.
+    let rt_hr = ReactiveRuntime::new();
+    rt_hr
+        .stage_hot_reload(Some(&base_snap), &archived_snap, SlabConflictPolicy::PreferLocal)
+        .expect("stage");
+    let rep_hr = rt_hr.run(|| {
+        let c = Signal::persisted("counter", 1i32);
+        let g = Signal::new(String::from("code-conflict")).persist("greeting");
+        assert_eq!(c.get(), 42);
+        g.with_view(|s| assert_eq!(s, "saved-greeting"));
+        flush();
+        rt_hr.with_state_slab(|s| s.hydration_report())
+    });
+    assert_eq!(rep_hr.adopted, 1);
+    assert_eq!(rep_hr.conflicts_local, 1);
+    assert_eq!(rep_hr.defaults_used, 0);
+}
+
+#[test]
+fn dump_all_skips_compaction_for_unfragmented_small_signals_and_compacts_real_fragmentation() {
+    let rt = ReactiveRuntime::new();
+    rt.run(|| {
+        let mut live = Vec::new();
+        for i in 0..16i32 {
+            live.push(Signal::new(i));
+        }
+        let _ = rt.dump_all_state();
+        let _ = rt.dump_all_state();
+        assert_eq!(
+            rt.with_state_slab(|s| s.compaction_count()),
+            0,
+            "unfragmented small fixed-width signals must never trigger spurious compaction"
+        );
+
+        let temp = create_child_scope(ScopeId::ROOT).expect("temp");
+        for i in 0..12i32 {
+            let _ = Signal::new_in_scope(temp, i);
+        }
+        dispose_scope(temp);
+        // 12 / 28 (~43%) allocated span capacity is dead -> must compact once!
+        let _ = rt.dump_all_state();
+        assert_eq!(rt.with_state_slab(|s| s.compaction_count()), 1);
+        // Subsequent dump_all must NOT compact again!
+        let _ = rt.dump_all_state();
+        assert_eq!(rt.with_state_slab(|s| s.compaction_count()), 1);
+        assert_eq!(live[15].get(), 15);
+    });
+}
+
+fn build_crafted_word_snapshot(key: u64, type_tag: u64, words: &[u32]) -> Vec<u8> {
+    let hdr = SlotHeader {
+        key,
+        type_tag,
+        offset: 0,
+        len: words.len() as u32,
+        flags: SLOT_LIVE | SLOT_PERSIST,
+    };
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&hdr.key.to_le_bytes());
+    payload.extend_from_slice(&hdr.type_tag.to_le_bytes());
+    payload.extend_from_slice(&hdr.offset.to_le_bytes());
+    payload.extend_from_slice(&hdr.len.to_le_bytes());
+    payload.extend_from_slice(&hdr.flags.to_le_bytes());
+    for &w in words {
+        payload.extend_from_slice(&w.to_le_bytes());
+    }
+    let checksum = xxh64(&payload, 0);
+    let mut out = Vec::with_capacity(SNAPSHOT_HEADER_BYTES + payload.len());
+    out.extend_from_slice(&SNAPSHOT_MAGIC);
+    out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(words.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+#[test]
+fn crafted_snapshot_rejects_zst_vec_dos_and_aliased_var_width_vec_directories() {
+    // 1. ZST Vec<()>: count = u32::MAX (and MAX_ZST_VEC_LEN + 1) must be rejected without OOM!
+    for bad_count in [u32::MAX, (MAX_ZST_VEC_LEN as u32) + 1] {
+        let snap = build_crafted_word_snapshot(
+            slot_key("zst"),
+            <Vec<()> as FlatState>::TYPE_TAG,
+            &[bad_count],
+        );
+        let rt = ReactiveRuntime::new();
+        rt.load_state_snapshot(&snap).expect("valid checksum");
+        let report = rt.run(|| {
+            let sig = Signal::persisted("zst", vec![(), ()]);
+            assert_eq!(sig.len(), 2, "must fall back to default on ZST DoS payload");
+            flush();
+            rt.with_state_slab(|s| s.hydration_report())
+        });
+        assert_eq!(report.validation_failures, 1);
+    }
+
+    // 2. Variable-width Vec<String> with aliased directory entries all pointing to the same offset!
+    let mut one_str = Vec::new();
+    String::from("boom").encode_words(&mut one_str);
+    let count = 8u32;
+    let header_end = 1 + count * 2;
+    let mut aliased = vec![count];
+    for _ in 0..count {
+        aliased.push(header_end);
+        aliased.push(one_str.len() as u32);
+    }
+    aliased.extend_from_slice(&one_str);
+
+    let snap_aliased = build_crafted_word_snapshot(
+        slot_key("aliased"),
+        <Vec<String> as FlatState>::TYPE_TAG,
+        &aliased,
+    );
+    let rt2 = ReactiveRuntime::new();
+    rt2.load_state_snapshot(&snap_aliased)
+        .expect("valid checksum");
+    let rep2 = rt2.run(|| {
+        let sig = Signal::persisted("aliased", vec![String::from("safe")]);
+        assert_eq!(sig.get(), vec![String::from("safe")]);
+        flush();
+        rt2.with_state_slab(|s| s.hydration_report())
+    });
+    assert_eq!(rep2.validation_failures, 1);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FailingResource {
+    should_fail: bool,
+    val: u32,
+}
+
+impl FlatResource for FailingResource {
+    const KIND: Key64 = Key64(0xABCD_1234_5678_9002);
+    type View<'a> = u32;
+
+    fn write_words(&self, out: &mut Vec<u32>) -> bool {
+        if self.should_fail {
+            out.push(0xDEAD_BEEF);
+            return false;
+        }
+        out.push(self.val);
+        true
+    }
+
+    fn validate(words: &[u32]) -> bool {
+        words.len() == 1
+    }
+
+    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a> {
+        words[0]
+    }
+}
+
+#[test]
+fn failing_flat_res_encode_panics_without_corrupting_existing_slot() {
+    #[cfg(panic = "unwind")]
+    {
+        let rt = ReactiveRuntime::new();
+        rt.run(|| {
+            let sig = Signal::new_flat(FlatRes::new(FailingResource {
+                should_fail: false,
+                val: 77,
+            }));
+            sig.with_view(|v| assert_eq!(v, 77));
+
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sig.set(FlatRes::new(FailingResource {
+                    should_fail: true,
+                    val: 99,
+                }));
+            }));
+            assert!(res.is_err(), "failed FlatRes::write_words must not silently succeed");
+            sig.with_view(|v| assert_eq!(v, 77, "existing slab slot must remain uncorrupted"));
+
+            let vec_sig = Signal::new_flat(vec![FlatRes::new(FailingResource {
+                should_fail: false,
+                val: 11,
+            })]);
+            let res_vec = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                vec_sig.push(FlatRes::new(FailingResource {
+                    should_fail: true,
+                    val: 22,
+                }));
+            }));
+            assert!(res_vec.is_err());
+            vec_sig.with_view(|s| assert_eq!(s.get(0), Some(11)));
+        });
+    }
 }

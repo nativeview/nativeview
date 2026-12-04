@@ -266,4 +266,37 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(store.componentRevision, compBefore)
         XCTAssertNotNil(store.layeredCache, "paint-only repaint wake must preserve layeredCache")
     }
+
+    func testTabTraversalHonorsNoWrapBlurOnExitAndModalTrap() {
+        let env = makeSceneWithOverlay(flags: 0, layer: 1)
+        let ctrl = env.controller
+        let n1 = env.bgInput.raw
+        let n2 = env.overlayInput.raw
+
+        // Step 1: Tab advances focus from 0 -> n1 with default NO_WRAP | SCROLL_INTO_VIEW.
+        MockRuntime.shared.focusTraverseHandler = { cur, dir, flags in
+            XCTAssertEqual(flags, UInt32(NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW))
+            if cur == 0, dir == UInt8(NV_FOCUS_DIR_NEXT) { return (n1, 0) }
+            if cur == n1, dir == UInt8(NV_FOCUS_DIR_NEXT) { return (n2, 0) }
+            return (0, 0)
+        }
+        XCTAssertTrue(ctrl.handleTabKey(reverse: false))
+        XCTAssertEqual(ctrl.focusedNodeId, n1)
+        XCTAssertTrue(ctrl.handleTabKey(reverse: false))
+        XCTAssertEqual(ctrl.focusedNodeId, n2)
+
+        // Step 2: Reaching boundary outside modal returns false, blurs n2, and clears focusedNodeId.
+        let mark = MockRuntime.shared.dispatched.count
+        XCTAssertFalse(ctrl.handleTabKey(reverse: false))
+        XCTAssertEqual(ctrl.focusedNodeId, 0)
+        let exitEvents = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
+        XCTAssertEqual(exitEvents.map(\.kind), [.blur])
+        XCTAssertEqual(exitEvents.map(\.nodeId), [n2])
+
+        // Step 3: Inside a modal with no focusables (target == 0, TRAPPED), Tab is consumed.
+        MockRuntime.shared.focusTraverseHandler = { _, _, _ in
+            (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        XCTAssertTrue(ctrl.handleTabKey(reverse: false))
+    }
 }

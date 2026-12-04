@@ -295,10 +295,11 @@ fn check_crate_source_escapes_and_benches(
 
     // 3. Check `[[bench]]` targets (both declared build targets and `benches/*.rs`) for imports of `publish = false` crates.
     let mut bench_files: BTreeSet<String> = idx.rs_files_under(&format!("{crate_dir}/benches")).into_iter().collect();
+    let ws_root = idx.graph.workspace().root().as_std_path();
     for target in pkg.build_targets() {
         if matches!(target.id(), BuildTargetId::Benchmark(_)) {
             let p = target.path().as_str().replace('\\', "/");
-            let rel = crate::rel_path(&idx.root, Path::new(&p));
+            let rel = crate::rel_path(ws_root, Path::new(&p));
             bench_files.insert(rel);
         }
     }

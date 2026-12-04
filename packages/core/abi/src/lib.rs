@@ -47,7 +47,10 @@ pub use event::{
 };
 pub use memory_pressure::MemoryPressureLevel;
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
-pub use num::finite_non_neg_f32;
+pub use num::{
+    alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
+    starts_with_ignore_ascii_case,
+};
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;
 pub use nativeview_hash::{const_id, xxh64, Key64, Xxh64Hasher};
@@ -63,8 +66,8 @@ pub use ffi::{
     slab_ptr, DecodeError, DispatchResult, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
     NvGestureDisposition, NvGetInterfaceFn, NvIntrinsicSize, NvLayoutApi, NvSizeConstraints,
     NvSurfaceApi, NV_ABI_MAGIC, NV_ABI_VERSION, NV_CORE_ABI_SCHEMA_HASH,
-    NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_IFACE_COMPONENT,
-    NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
+    NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_DISPATCH_RESULT_UNCONSUMED_KEY,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
 pub use host::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,
@@ -84,6 +87,13 @@ pub use host::{
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
 pub use runtime::{
+    FocusMove, NV_FOCUS_DIR_DOWN, NV_FOCUS_DIR_FIRST, NV_FOCUS_DIR_LAST, NV_FOCUS_DIR_LEFT,
+    NV_FOCUS_DIR_NEXT, NV_FOCUS_DIR_PREV, NV_FOCUS_DIR_RIGHT, NV_FOCUS_DIR_UP,
+    NV_FOCUS_TRAVERSE_MASK, NV_FOCUS_TRAVERSE_NONE, NV_FOCUS_TRAVERSE_NO_WRAP,
+    NV_FOCUS_TRAVERSE_OUT_SCROLLED, NV_FOCUS_TRAVERSE_OUT_TRAPPED, NV_FOCUS_TRAVERSE_OUT_WRAPPED,
+    NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+    NvInputDisposition, NV_INPUT_DISPOSITION_CONSUMED,
+    NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
     NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
     NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
@@ -175,7 +185,7 @@ pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection
 #[cfg(feature = "wire")]
 pub use value::{
     encode_bin_value, encode_bin_value_to_vec, BinArrayIter, BinArrayWriter, BinMapIter,
-    BinMapWriter, BinValueView, BinWriter, NvValueTree,
+    BinMapWriter, BinValueView, BinWriter, NvValueTree, EMPTY_BIN_MAP,
 };
 pub use value::{
     NvArrayRef, NvMapEntry, NvMapRef, NvPropsRef, NvStrSlice, NvValue, NvValueArray,

@@ -20,6 +20,7 @@ use super::ws::DevWsHub;
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {
+    pub workspace_root: PathBuf,
     pub watch_roots: Vec<PathBuf>,
     pub web_asset_paths: Vec<PathBuf>,
     pub excluded_dirs: Vec<PathBuf>,
@@ -47,6 +48,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     FWebSync: Fn(),
 {
     let WatchLoopState {
+        workspace_root,
         watch_roots,
         web_asset_paths,
         excluded_dirs,
@@ -62,7 +64,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } = state;
 
     let mut has_built_once = initial_ok;
-    let mut rsx_cache = rsx_diff::RsxWatchCache::new();
+    let mut rsx_cache = rsx_diff::RsxWatchCache::with_workspace_root(workspace_root);
     if has_built_once {
         rsx_cache.adopt_snapshot(initial_snapshot);
     } else {

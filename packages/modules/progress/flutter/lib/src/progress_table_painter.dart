@@ -86,13 +86,7 @@ final class NvProgressTablePainter extends NvTablePainter {
   /// Whether a live repaint timer is currently armed (for deterministic unit tests).
   bool get hasPendingTick => _ticker?.isScheduled ?? false;
 
-  BigInt _currentEpochS() {
-    final fn = _nowEpochSeconds;
-    if (fn != null) {
-      return BigInt.from(fn());
-    }
-    return BigInt.from(DateTime.now().millisecondsSinceEpoch ~/ 1000);
-  }
+  BigInt _currentEpochS() => nvCurrentEpochS(_nowEpochSeconds);
 
   TableReader? _typographyTable(SceneReader s) {
     if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {
@@ -104,11 +98,7 @@ final class NvProgressTablePainter extends NvTablePainter {
     return _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
   }
 
-  int _inheritedTextColor(SceneReader s, int index) {
-    final typo = _typographyTable(s);
-    final row = s.inheritedRowOf(typo, index, TypographyTable.color);
-    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nvDefaultTextColor;
-  }
+  int _inheritedTextColor(SceneReader s, int index) => nvInheritedTextColor(s, _typographyTable(s), index);
 
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {

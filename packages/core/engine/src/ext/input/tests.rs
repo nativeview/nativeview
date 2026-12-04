@@ -167,6 +167,208 @@ impl PointerGeometry for Boxes {
 }
 
 #[test]
+fn priority_ordering_is_descending_with_stable_fifo_ties_and_mask_updates() {
+    let log = Log::default();
+    let mut chain = InterceptorChain::<u32>::new();
+    assert_eq!(chain.kinds_mask(), InputKinds::EMPTY);
+
+    let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+    let id_low_1 = chain.push_with_priority(KEYS, InputPriority::LOW, probe("low-1", Disposition::PassThrough, &log));
+    let id_norm_1 = chain.push(KEYS, probe("norm-1", Disposition::PassThrough, &log));
+    let id_high_1 = chain.push_with_priority(KEYS, InputPriority::HIGH, probe("high-1", Disposition::PassThrough, &log));
+    let id_norm_2 = chain.push_with_priority(KEYS, InputPriority::NORMAL, probe("norm-2", Disposition::PassThrough, &log));
+    let id_high_2 = chain.push_with_priority(KEYS, InputPriority::HIGH, probe("high-2", Disposition::PassThrough, &log));
+    let id_custom = chain.push_with_priority(KEYS, InputPriority(50), probe("mid-50", Disposition::PassThrough, &log));
+    let id_ptr = chain.push_with_priority(pointer, InputPriority::HIGH, probe("ptr", Disposition::Consumed, &log));
+    assert!(id_low_1 < id_norm_1 && id_norm_1 < id_high_1 && id_high_1 < id_norm_2);
+    assert_eq!(chain.kinds_mask(), KEYS.union(pointer));
+
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let mut calls = 0;
+    assert_eq!(chain.intercept(&ev, &mut calls), Disposition::PassThrough);
+    assert_eq!(*log.borrow(), ["high-1", "high-2", "mid-50", "norm-1", "norm-2", "low-1"]);
+    assert_eq!(calls, 6);
+
+    // Removing the only pointer slot clears the pointer bit from `kinds_mask()`.
+    assert!(matches!(chain.remove(id_ptr), Some(Some(_))));
+    assert_eq!(chain.kinds_mask(), KEYS);
+    assert!(matches!(chain.remove(id_high_1), Some(Some(_))));
+    assert!(matches!(chain.remove(id_high_2), Some(Some(_))));
+    assert!(matches!(chain.remove(id_custom), Some(Some(_))));
+    assert!(matches!(chain.remove(id_norm_1), Some(Some(_))));
+    assert!(matches!(chain.remove(id_norm_2), Some(Some(_))));
+    assert!(matches!(chain.remove(id_low_1), Some(Some(_))));
+    assert!(chain.is_empty());
+    assert_eq!(chain.kinds_mask(), InputKinds::EMPTY);
+}
+
+#[test]
+fn combined_mask_fast_exits_without_touching_slots() {
+    struct PanicIfCalled;
+    impl InputInterceptor<u32> for PanicIfCalled {
+        fn intercept(&mut self, _: &ValidatedEvent<'_>, _: &mut u32) -> Disposition {
+            panic!("non-matching kind must fast-exit via combined_kinds");
+        }
+    }
+    let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+    let mut chain = InterceptorChain::<u32>::new();
+    chain.push_with_priority(pointer, InputPriority::HIGH, Box::new(PanicIfCalled));
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);
+
+    let shared = RefCell::new(chain);
+    assert_eq!(InterceptorChain::intercept_shared(&shared, &ev, &mut 0), Disposition::PassThrough);
+}
+
+#[test]
+fn shared_dispatch_preserves_mixed_priority_positions_across_reentrancy() {
+    struct MixedReentrant {
+        chain: Rc<RefCell<InterceptorChain<u32>>>,
+        log: Log,
+        inserted: bool,
+    }
+    impl InputInterceptor<u32> for MixedReentrant {
+        fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+            self.log.borrow_mut().push("norm-reentrant");
+            if !self.inserted {
+                self.inserted = true;
+                // Insert a HIGH hook (before us) and a LOW hook (after us) while running.
+                self.chain.borrow_mut().push_with_priority(
+                    KEYS,
+                    InputPriority::HIGH,
+                    probe("added-high", Disposition::PassThrough, &self.log),
+                );
+                self.chain.borrow_mut().push_with_priority(
+                    KEYS,
+                    InputPriority::LOW,
+                    probe("added-low", Disposition::PassThrough, &self.log),
+                );
+                // Nested dispatch must see the newly added HIGH hook first, skip us (currently running),
+                // and run the LOW hooks.
+                let nested = InterceptorChain::intercept_shared(&self.chain, ev, cx);
+                assert_eq!(nested, Disposition::PassThrough);
+            }
+            Disposition::PassThrough
+        }
+    }
+
+    let log = Log::default();
+    let chain = Rc::new(RefCell::new(InterceptorChain::<u32>::new()));
+    chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::LOW,
+        probe("orig-low", Disposition::PassThrough, &log),
+    );
+    chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::NORMAL,
+        Box::new(MixedReentrant {
+            chain: Rc::clone(&chain),
+            log: Rc::clone(&log),
+            inserted: false,
+        }),
+    );
+    chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::HIGH,
+        probe("orig-high", Disposition::PassThrough, &log),
+    );
+
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let mut calls = 0;
+    assert_eq!(InterceptorChain::intercept_shared(&chain, &ev, &mut calls), Disposition::PassThrough);
+    // Outer runs: orig-high -> norm-reentrant (nested: orig-high, added-high, orig-low, added-low) -> orig-low -> added-low.
+    assert_eq!(
+        *log.borrow(),
+        [
+            "orig-high",
+            "norm-reentrant",
+            "orig-high",
+            "added-high",
+            "orig-low",
+            "added-low",
+            "orig-low",
+            "added-low",
+        ]
+    );
+
+    // Second pass verifies `norm-reentrant` was restored into its exact (NORMAL, id) position!
+    log.borrow_mut().clear();
+    assert_eq!(InterceptorChain::intercept_shared(&chain, &ev, &mut calls), Disposition::PassThrough);
+    assert_eq!(
+        *log.borrow(),
+        ["orig-high", "added-high", "norm-reentrant", "orig-low", "added-low"]
+    );
+}
+
+#[test]
+fn shared_dispatch_self_and_peer_removal_keeps_kinds_mask_consistent() {
+    let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+    let log = Log::default();
+    let chain = Rc::new(RefCell::new(InterceptorChain::<u32>::new()));
+
+    let peer_id = chain.borrow_mut().push_with_priority(
+        pointer,
+        InputPriority::LOW,
+        probe("peer-ptr", Disposition::Consumed, &log),
+    );
+    let low_key_id = chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::LOW,
+        probe("low-key", Disposition::PassThrough, &log),
+    );
+
+    struct SelfAndPeerRemover {
+        chain: Rc<RefCell<InterceptorChain<u32>>>,
+        self_id: Rc<RefCell<Option<InputHookId>>>,
+        peer_id: InputHookId,
+        log: Log,
+    }
+    impl InputInterceptor<u32> for SelfAndPeerRemover {
+        fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+            self.log.borrow_mut().push("remover");
+            let my_id = self.self_id.borrow().expect("self id initialized");
+            assert!(self.chain.borrow_mut().remove(my_id).is_some());
+            assert!(self.chain.borrow_mut().remove(self.peer_id).is_some());
+            // Nested dispatch sees `low-key` only (remover removed itself, peer_id was removed).
+            let _ = InterceptorChain::intercept_shared(&self.chain, ev, cx);
+            Disposition::PassThrough
+        }
+    }
+
+    let self_id_cell = Rc::new(RefCell::new(None));
+    let remover_id = chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::NORMAL,
+        Box::new(SelfAndPeerRemover {
+            chain: Rc::clone(&chain),
+            self_id: Rc::clone(&self_id_cell),
+            peer_id,
+            log: Rc::clone(&log),
+        }),
+    );
+    *self_id_cell.borrow_mut() = Some(remover_id);
+    assert_eq!(chain.borrow().kinds_mask(), KEYS.union(pointer));
+
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let mut calls = 0;
+    assert_eq!(
+        InterceptorChain::intercept_shared(&chain, &ev, &mut calls),
+        Disposition::PassThrough
+    );
+    assert_eq!(*log.borrow(), ["remover", "low-key", "low-key"]);
+    // Pointer peer and self were both removed: `kinds_mask()` must now contain only `KEYS`.
+    assert_eq!(chain.borrow().kinds_mask(), KEYS);
+    assert_eq!(chain.borrow().len(), 1);
+    assert!(chain.borrow_mut().remove(low_key_id).is_some());
+    assert_eq!(chain.borrow().kinds_mask(), InputKinds::EMPTY);
+}
+
+#[test]
 fn local_norm_reads_the_geometry_box() {
     assert_eq!(local_norm(&Boxes, NodeId::ROOT, 60.0, 45.0), Some((0.5, 0.5)));
     assert_eq!(local_norm(&Boxes, NodeId::ROOT, 210.0, 20.0), Some((2.0, 0.0)), "outside drags extrapolate");

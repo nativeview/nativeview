@@ -4,8 +4,8 @@
 //! scene for `SurfaceRuntime` hosts, live Skia visual rects in the desktop shell, DOM rects on
 //! the Web); events that already carry a norm are left untouched.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, NodeId};
-use nativeview_store::NodeStore;
+use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, InteractionEvent, LayoutEvent, NodeId};
+use nativeview_store::{NodeStore, NvTable};
 use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode};
 
 use super::PointerGeometry;
@@ -81,9 +81,8 @@ pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
         let needs_norm = !ev.flags().contains(EventFlags::TARGET_LOCAL_NORM);
         let owner = pointer_norm_owner(store, ev.node());
         let needs_layout = kind == InteractionEvent::PointerDown
-            && store
-                .try_row::<Layout>(owner)
-                .is_some_and(|l| l.listeners().contains(LayoutEvent::Layout));
+            && EventSet::<LayoutEvent>::from_raw(store.node_events_mask(Layout::slot(), owner))
+                .contains(LayoutEvent::Layout);
         if !needs_norm && !needs_layout {
             index += 1;
             continue;

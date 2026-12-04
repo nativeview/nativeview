@@ -1,7 +1,7 @@
 //! Deterministic in-memory [`VideoBackend`](crate::VideoBackend) for tests, SSR, and headless harnesses.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::sync::Mutex;
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
@@ -18,18 +18,21 @@ use crate::VideoEvent;
 
 #[inline]
 fn matches_surface(owner: SurfaceToken, caller: SurfaceToken) -> bool {
-    let caller = caller.canonicalize();
-    caller.is_null() || owner.is_null() || owner == caller
+    owner.matches_caller(caller)
 }
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct VideoSessionId(pub u32);
 
 /// Snapshot of a single session managed by [`MemoryVideo`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryVideoSession {
-    pub session_id: u32,
+    pub session_id: VideoSessionId,
     pub owner_surface: SurfaceToken,
     pub source_uri: String,
     pub autoplay: bool,
-    pub progress_interval_ms: u32,
+    pub progress_interval_ms: nativeview_abi::DurationMs,
     pub snapshot: VideoPlaybackSnapshot,
 }
 
@@ -182,7 +185,7 @@ impl MemoryVideo {
             };
             s.snapshot.position_ms = position_ms;
             s.snapshot.buffered_ms = buffered_ms;
-            if s.progress_interval_ms == 0 {
+            if s.progress_interval_ms.0 == 0 {
                 return Ok(false);
             }
             let owner = s.owner_surface;
@@ -283,12 +286,7 @@ impl MemoryVideo {
     }
 
     fn alloc_session_id(&self) -> u32 {
-        loop {
-            let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-            if id != 0 {
-                return id;
-            }
-        }
+        nativeview_abi::alloc_nonzero_u32(&self.next_session_id)
     }
 }
 
@@ -324,11 +322,11 @@ impl VideoBackend for MemoryVideo {
         let owner_surface = surface.canonicalize();
         let session_id = self.alloc_session_id();
         let session = MemoryVideoSession {
-            session_id,
+            session_id: VideoSessionId(session_id),
             owner_surface,
             source_uri,
             autoplay: config.autoplay,
-            progress_interval_ms: config.progress_interval_ms,
+            progress_interval_ms: nativeview_abi::DurationMs(config.progress_interval_ms),
             snapshot: VideoPlaybackSnapshot {
                 position_ms: 0,
                 duration_ms: 0,
@@ -604,7 +602,7 @@ impl VideoBackend for MemoryVideo {
         if !matches_surface(s.owner_surface, surface) {
             return Err(NvModStatus::NotFound);
         }
-        s.progress_interval_ms = interval_ms;
+        s.progress_interval_ms = nativeview_abi::DurationMs(interval_ms);
         Ok(())
     }
 

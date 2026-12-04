@@ -69,18 +69,8 @@ public struct NvSvgPathView: View {
             }
             let resolved = paint.resolve(tint: model.tint)
             guard resolved.a != 0 else { return nil }
-            return Self.srgbColor(resolved)
+            return resolved.swiftUIColor
         }
-    }
-
-    private static func srgbColor(_ rgba: Rgba) -> Color {
-        Color(
-            .sRGB,
-            red: Double(rgba.r) / 255.0,
-            green: Double(rgba.g) / 255.0,
-            blue: Double(rgba.b) / 255.0,
-            opacity: Double(rgba.a) / 255.0
-        )
     }
 
     /// Builds a SwiftUI `Path` for `commands` mapped from `viewBox` into `rect` via `xMidYMid meet`.

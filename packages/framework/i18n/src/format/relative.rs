@@ -9,6 +9,7 @@ use crate::locale::LocaleId;
 use crate::plural::{PluralCategory, PluralKind, PluralOperands, builtin_plural_category};
 
 /// Unit for relative-time formatting.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelativeUnit {
     Second,
@@ -36,15 +37,7 @@ impl RelativeUnit {
 
     #[cfg(feature = "builtin-fallback")]
     const fn index(self) -> usize {
-        match self {
-            Self::Second => 0,
-            Self::Minute => 1,
-            Self::Hour => 2,
-            Self::Day => 3,
-            Self::Week => 4,
-            Self::Month => 5,
-            Self::Year => 6,
-        }
+        self as usize
     }
 }
 

@@ -123,7 +123,7 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
 ) -> bool {
     !active_el.is_same_node(Some(host_el))
         && is_dom_focusable(active_el)
-        && store.is_live(id)
+        && store.is_connected(id)
         && (r.registry().owns_children(store, id)
             || r.plugin_inner_html(id).is_some()
             || host_el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR))

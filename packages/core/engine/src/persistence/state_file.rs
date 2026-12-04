@@ -37,10 +37,15 @@ pub struct StateRecoveryStats {
     pub generation: u64,
 }
 
+/// Encoded state-file byte length returned by [`StateFile::save`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct StateByteLen(pub usize);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateSaveOutcome {
     pub generation: u64,
-    pub byte_len: usize,
+    pub byte_len: StateByteLen,
     pub payload_checksum: u64,
 }
 
@@ -244,7 +249,7 @@ impl StateFile {
         self.generation = self.generation.saturating_add(1);
         Ok(StateSaveOutcome {
             generation: self.generation,
-            byte_len,
+            byte_len: StateByteLen(byte_len),
             payload_checksum,
         })
     }

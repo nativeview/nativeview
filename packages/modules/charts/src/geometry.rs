@@ -34,12 +34,7 @@ pub fn compute_chart_frame(spec: &ChartSpec, width: f32, height: f32) -> ChartFr
         };
     }
 
-    let has_legend = spec.show_legend
-        && !spec.series.is_empty()
-        && matches!(
-            spec.kind,
-            ChartKind::Bar | ChartKind::StackedBar | ChartKind::Line | ChartKind::Area
-        );
+    let has_legend = spec.show_legend && !spec.series.is_empty() && spec.kind.is_cartesian();
     let top = if has_legend { 28.0 } else { 12.0 };
     let legend_y = has_legend.then_some(14.0);
 

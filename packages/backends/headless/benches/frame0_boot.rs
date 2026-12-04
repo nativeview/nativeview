@@ -123,7 +123,7 @@ mod native {
         let store = build_realistic_1k_tree();
         let meta = Frame0Meta {
             table_schema_hash: core_tables_schema_hash(),
-            app_build_id: 0x0001_0002_0003_0004,
+            app_build_id: nativeview_engine::AppBuildId(0x0001_0002_0003_0004),
             env_hash: 0x0005_0006_0007_0008,
         };
         let path = std::env::temp_dir().join(format!(

@@ -9,6 +9,7 @@
 mod close_request;
 mod commit;
 mod focus_recovery;
+mod focus_traversal;
 mod hit;
 mod interaction;
 mod light;
@@ -41,13 +42,17 @@ use crate::{
 
 pub use close_request::CloseRequestAction;
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
+pub use focus_traversal::{
+    FocusTraversalCtx, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraversalScratch,
+    FocusTraverseFlags, FocusTraverseOutFlags, TabOrderPolicy,
+};
 pub use pointer_geometry::SceneGeometry;
 pub use interaction::InteractionChange;
 pub use hit::helpers::paragraph_content_insets;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
-pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
+pub use scroll::{ScrollChainOutcome, ScrollOffsets, push_unique_node, scroll_axes_allow};
 pub use scroll::engine::{
     InstantScrollPhysics, ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
     ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
@@ -89,6 +94,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) commit_changed_epoch: u32,
     pub(crate) commit_changed_override: Option<bool>,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
+    pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
+    pub(crate) focus_scratch: FocusTraversalScratch,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
 }
 
@@ -149,6 +156,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_epoch: 0,
             commit_changed_override: None,
             focus_dfs_scratch: Vec::new(),
+            focus_policy: Box::new(TabOrderPolicy),
+            focus_scratch: FocusTraversalScratch::default(),
             last_focus_transition: None,
         }
     }
@@ -221,6 +230,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_epoch: 0,
             commit_changed_override: None,
             focus_dfs_scratch: self.focus_dfs_scratch,
+            focus_policy: self.focus_policy,
+            focus_scratch: self.focus_scratch,
             last_focus_transition: self.last_focus_transition,
         }
     }
@@ -380,6 +391,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.commit_changed_epoch = 0;
         self.commit_changed_override = None;
         self.focus_dfs_scratch.clear();
+        self.focus_scratch.clear();
         self.last_focus_transition = None;
     }
 

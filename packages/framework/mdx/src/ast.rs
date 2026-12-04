@@ -104,7 +104,7 @@ pub struct TocHeading {
 
 /// Column alignment in a GFM table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TableAlign {
+pub enum MdxTableAlign {
     None,
     Left,
     Center,
@@ -316,7 +316,7 @@ pub enum Block {
         line: usize,
     },
     Table {
-        alignments: Vec<TableAlign>,
+        alignments: Vec<MdxTableAlign>,
         headers: Vec<Vec<Inline>>,
         rows: Vec<Vec<Vec<Inline>>>,
         line: usize,

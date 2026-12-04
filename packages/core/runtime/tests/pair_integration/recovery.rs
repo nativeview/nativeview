@@ -99,7 +99,7 @@ fn corrupt_nv02_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     // Because `broadcast_command_delta` invalidated the server's stale Frame-1 keyframe, the
     // producer explicitly replies to `req1` with a fresh targeted snapshot (no stale rollback!).
     assert!(server
-        .send_scene_keyframe_to_peer(req1.session_id, 3, &frame1)
+        .send_scene_keyframe_to_peer(req1.session_id.0, 3, &frame1)
         .unwrap());
     assert!(wait_until(Duration::from_secs(2), || {
         let _ = rt.tick(0.016).unwrap();
@@ -251,7 +251,7 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     // Send targeted recovery keyframe -> scene recovers cleanly!
     let recovery = encode_scene("OVERFLOW_RECOVERED");
     assert!(server
-        .send_scene_keyframe_to_peer(req.session_id, 400, &recovery)
+        .send_scene_keyframe_to_peer(req.session_id.0, 400, &recovery)
         .unwrap());
     assert!(wait_until(Duration::from_secs(3), || {
         let _ = rt.tick(0.016).unwrap();

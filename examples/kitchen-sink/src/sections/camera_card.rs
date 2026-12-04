@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_camera::{
     CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
     CameraPhotoQualityPrioritization, CameraPosition, CameraPreviewTable, CameraResizeMode,
@@ -43,12 +43,12 @@ fn next_mirror(mode: CameraMirrorMode) -> CameraMirrorMode {
     }
 }
 
-fn revoke_blob_url(url: &str) {
-    #[cfg(feature = "web")]
-    nativeview_camera_web::revoke_object_url(url);
-    #[cfg(not(feature = "web"))]
-    let _ = url;
-}
+#[cfg(feature = "web")]
+use nativeview_camera_web::revoke_object_url as revoke_blob_url;
+
+#[cfg(not(feature = "web"))]
+#[inline]
+fn revoke_blob_url(_url: &str) {}
 
 fn replace_tracked_url(slot: &Mutex<Option<String>>, next: Option<String>) {
     let prev = {
@@ -64,10 +64,7 @@ fn with_camera_client<R>(
     host: &DirectHostHandle,
     f: impl FnOnce(&DirectCameraClient) -> R,
 ) -> Option<R> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays alive while bound by the active host runtime.
-    let client = unsafe { DirectCameraClient::from_env(env, Arc::clone(host.local_async())) }?;
-    Some(f(&client))
+    host.with_client(DirectCameraClient::from_env, f)
 }
 
 #[component]
@@ -213,7 +210,7 @@ pub fn CameraShowcaseCard() -> Element {
                     .height_px(240.0)
                     .radius(12.0)
                     .overflow(Overflow::Hidden)
-                    .bg(ColorRgba::rgba(14, 18, 26, 255))
+                    .bg(theme.surface.sunken)
                     .border(1.0, theme.border.default),
                 view {
                     test_id: "ks-camera-preview",
@@ -230,14 +227,14 @@ pub fn CameraShowcaseCard() -> Element {
                         .z_index(2)
                         .padding_xy(10.0, 5.0)
                         .radius(999.0)
-                        .bg(ColorRgba::rgba(12, 16, 24, 196))
-                        .border(1.0, ColorRgba::rgba(255, 255, 255, 56)),
+                        .bg(theme.surface.overlay)
+                        .border(1.0, theme.border.subtle),
                     text {
                         nv_style: TypedStyle::new()
                             .font_size(cap_sz)
                             .line_height_ratio(cap_lh)
                             .font_weight(700)
-                            .color(ColorRgba::WHITE),
+                            .color(theme.text.primary),
                         "{overlay_label}"
                     }
                 }

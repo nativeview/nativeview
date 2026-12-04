@@ -120,6 +120,12 @@ pub trait NvApp: Sized + 'static {
         false
     }
 
+    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed by app
+    /// listeners (eligible for post-dispatch runtime `DefaultAction`s).
+    fn take_unconsumed_key(&mut self) -> bool {
+        false
+    }
+
     /// Polls the app's async tasks (timers, fetches) against `waker`, which a task woken later
     /// fires to request a frame. Returns `true` when work became ready and a render must follow.
     fn poll_work(&mut self, _waker: &core::task::Waker) -> bool {
@@ -272,7 +278,12 @@ macro_rules! export_nv_app {
                         return 0;
                     };
                     let dirty = app.dispatch_events(events);
-                    DispatchResult::new(dirty, app.take_close_request()).bits()
+                    DispatchResult::from_parts(
+                        dirty,
+                        app.take_close_request(),
+                        app.take_unconsumed_key(),
+                    )
+                    .bits()
                 })
             }
 

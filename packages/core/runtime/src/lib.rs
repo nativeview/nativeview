@@ -10,11 +10,11 @@ pub mod app;
 mod app_files;
 pub mod builder;
 pub mod c_api;
-mod close_request;
 mod delta;
 pub mod direct;
 mod hooks;
 pub mod host_router;
+pub mod input;
 mod lock;
 pub mod module;
 mod pair;
@@ -42,6 +42,13 @@ pub use direct::{
 };
 pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
+pub use input::{
+    disposition_to_abi, InputDispatchOutcome, RuntimeDefaultAction, RuntimeInputCtx,
+    RuntimeInputInterceptor,
+};
+pub use nativeview_engine::ext::input::{
+    DefaultAction, Disposition, InputHookId, InputInterceptor, InputKinds, InputPriority, KEY_DOWN,
+};
 pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::replica::PairReplicaClient;

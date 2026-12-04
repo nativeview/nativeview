@@ -239,3 +239,18 @@ fn empty_containers_own_no_arena_block() {
         Ok(&bytes[..])
     );
 }
+
+#[test]
+fn empty_bin_map_matches_writer_and_from_validated() {
+    let mut w = BinWriter::new();
+    w.map(|_| {});
+    let encoded = w.finish().expect("encode empty map");
+    assert_eq!(encoded.as_slice(), &EMPTY_BIN_MAP);
+
+    let parsed = BinValueView::parse(&EMPTY_BIN_MAP).expect("parse EMPTY_BIN_MAP");
+    let fast = BinValueView::from_validated(&EMPTY_BIN_MAP);
+    assert_eq!(parsed, fast);
+    assert_eq!(fast.tag(), NvValueTag::Map);
+    assert_eq!(fast.map_len(), Some(0));
+    assert!(fast.map_get("missing").is_none());
+}

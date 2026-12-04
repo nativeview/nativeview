@@ -13,7 +13,7 @@ use nativeview_docs::{
 };
 use nativeview_interop::ContrastLevel;
 use nativeview_mdx::{
-    compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SiteSource, TokenKind,
+    compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SiteSource, MdxTokenKind,
 };
 use nativeview_system_env::{ColorScheme, ThemeSnapshot};
 use nativeview_ui::{Appearance, ThemeMode};
@@ -62,18 +62,18 @@ fn theme_resolution_syntax_tokens_and_callout_tones_are_zero_alloc() {
         },
     ];
     let token_kinds = [
-        TokenKind::Plain,
-        TokenKind::Keyword,
-        TokenKind::TypeName,
-        TokenKind::StringLit,
-        TokenKind::Comment,
-        TokenKind::Number,
-        TokenKind::Function,
-        TokenKind::Macro,
-        TokenKind::Attribute,
-        TokenKind::Punctuation,
-        TokenKind::DiffAdd,
-        TokenKind::DiffDel,
+        MdxTokenKind::Plain,
+        MdxTokenKind::Keyword,
+        MdxTokenKind::TypeName,
+        MdxTokenKind::StringLit,
+        MdxTokenKind::Comment,
+        MdxTokenKind::Number,
+        MdxTokenKind::Function,
+        MdxTokenKind::Macro,
+        MdxTokenKind::Attribute,
+        MdxTokenKind::Punctuation,
+        MdxTokenKind::DiffAdd,
+        MdxTokenKind::DiffDel,
     ];
     let callout_kinds = [
         CalloutKind::Tip,

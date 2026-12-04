@@ -14,7 +14,7 @@ use crate::effect::FlushResult;
 use crate::executor::{SurfaceWakeInner, SurfaceWaker, WaitForWork};
 use crate::ids::{DepId, ReactiveError, ScopeId};
 use crate::scope::dispose_scope_inner;
-use crate::state_slab::{ConflictPolicy, HydrationReport, SnapshotError, StateSlab};
+use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, StateSlab};
 
 pub(crate) use core::{
     CallbackSlot, DerivedPropSlot, LocalEntry, ObserverFrame, RuntimeCore, StoredEntry, TriggerSlot,
@@ -42,6 +42,7 @@ pub struct UntrackedReadWarning {
 
 pub(crate) struct RuntimeInner {
     pub(crate) core: RefCell<RuntimeCore>,
+    pub(crate) state_slab: RefCell<StateSlab>,
     pub(crate) current_scope: Cell<ScopeId>,
     pub(crate) untrack_depth: Cell<u32>,
     pub(crate) batch_depth: Cell<u32>,
@@ -84,7 +85,7 @@ impl RuntimeInner {
         if self.flush_mode.get() == FlushMode::Auto && self.batch_depth.get() == 0 {
             let is_flushing = self.core.borrow().is_flushing;
             if !is_flushing {
-                let _ = crate::effect::flush_inner(self);
+                let _ = crate::effect::flush_inner(self, None);
             }
         }
     }
@@ -149,6 +150,7 @@ impl ReactiveRuntime {
         Self {
             inner: Rc::new(RuntimeInner {
                 core: RefCell::new(RuntimeCore::new()),
+                state_slab: RefCell::new(StateSlab::new()),
                 current_scope: Cell::new(ScopeId::ROOT),
                 untrack_depth: Cell::new(0),
                 batch_depth: Cell::new(0),
@@ -210,7 +212,32 @@ impl ReactiveRuntime {
     /// hooks, and clears any staged Frame-0 hot-reload state.
     pub fn flush(&self) -> FlushResult {
         let _guard = self.enter();
-        crate::effect::flush_inner(&self.inner)
+        crate::effect::flush_inner(&self.inner, None)
+    }
+
+    /// Runs synchronous two-wave ping-pong effect flushing while forwarding `payload` (e.g.
+    /// `&mut Transaction` from `core/view`) to payload-receiving effects without TLS `RefCell`s.
+    pub fn flush_with_payload(&self, payload: &mut dyn Any) -> FlushResult {
+        let _guard = self.enter();
+        crate::effect::flush_inner(&self.inner, Some(payload))
+    }
+
+    /// Number of currently live `Trigger` slots (diagnostic helper).
+    #[inline]
+    pub fn live_trigger_count(&self) -> usize {
+        self.inner
+            .core
+            .borrow()
+            .triggers
+            .iter()
+            .filter(|t| t.live)
+            .count()
+    }
+
+    /// Total allocated `Trigger` slot table length including recycled slots (diagnostic helper).
+    #[inline]
+    pub fn trigger_slot_count(&self) -> usize {
+        self.inner.core.borrow().triggers.len()
     }
 
     /// Polls one snapshot of ready scoped tasks and drain hooks without opening a `NodeStore`
@@ -242,15 +269,15 @@ impl ReactiveRuntime {
     /// Borrows the runtime's flat [`StateSlab`] immutably.
     #[inline]
     pub fn with_state_slab<R>(&self, f: impl FnOnce(&StateSlab) -> R) -> R {
-        let core = self.inner.core.borrow();
-        f(&core.state_slab)
+        let slab = self.inner.state_slab.borrow();
+        f(&slab)
     }
 
     /// Borrows the runtime's flat [`StateSlab`] mutably.
     #[inline]
     pub fn with_state_slab_mut<R>(&self, f: impl FnOnce(&mut StateSlab) -> R) -> R {
-        let mut core = self.inner.core.borrow_mut();
-        f(&mut core.state_slab)
+        let mut slab = self.inner.state_slab.borrow_mut();
+        f(&mut slab)
     }
 
     /// Dumps every live flat signal slot verbatim (+ compaction if fragmentation > 25%).
@@ -258,9 +285,19 @@ impl ReactiveRuntime {
         self.with_state_slab_mut(StateSlab::dump_all)
     }
 
+    /// Dumps every live flat signal slot verbatim into `out`, reusing buffer capacity.
+    pub fn dump_all_state_into(&self, out: &mut Vec<u8>) {
+        self.with_state_slab_mut(|s| s.dump_all_into(out));
+    }
+
     /// Dumps all non-volatile flat signal slots for cold disk persistence.
     pub fn dump_persisted_state(&self) -> Vec<u8> {
         self.with_state_slab_mut(StateSlab::dump_persisted)
+    }
+
+    /// Dumps all non-volatile flat signal slots into `out`, reusing buffer capacity.
+    pub fn dump_persisted_state_into(&self, out: &mut Vec<u8>) {
+        self.with_state_slab_mut(|s| s.dump_persisted_into(out));
     }
 
     /// Validates and stages a snapshot for zero-copy mount-time adoption.
@@ -268,12 +305,34 @@ impl ReactiveRuntime {
         self.with_state_slab_mut(|s| s.load_snapshot(raw))
     }
 
+    /// Validates `raw` and hydrates matching already-mounted live `StateSlab` slots in place by
+    /// `(key, type_tag)`, notifying reactive subscribers for every slot whose payload changed.
+    pub fn hydrate_live_state_snapshot(&self, raw: &[u8]) -> Result<HydrationReport, SnapshotError> {
+        let mut changed = Vec::new();
+        let report = self
+            .inner
+            .state_slab
+            .borrow_mut()
+            .hydrate_live_snapshot(raw, &mut changed)?;
+        if !changed.is_empty() {
+            {
+                let mut core = self.inner.core.borrow_mut();
+                for slot_id in changed {
+                    core.bump_flat_dep_and_push(slot_id);
+                }
+            }
+            let _guard = self.enter();
+            self.inner.maybe_auto_flush();
+        }
+        Ok(report)
+    }
+
     /// Stages a pre-mount 3-way hot-reload merge (cleared strictly after Frame-0 `flush()`).
     pub fn stage_hot_reload(
         &self,
         base: Option<&[u8]>,
         archived: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         self.with_state_slab_mut(|s| s.stage_hot_reload(base, archived, policy))
     }
@@ -321,9 +380,11 @@ pub struct EnterGuard {
 impl Drop for EnterGuard {
     fn drop(&mut self) {
         let prev = self.prev.take();
-        let _ = CURRENT_RUNTIME.try_with(|cell| {
-            *cell.borrow_mut() = prev;
-        });
+        let old = CURRENT_RUNTIME
+            .try_with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
+            .ok()
+            .flatten();
+        drop(old);
     }
 }
 
@@ -450,6 +511,10 @@ pub fn current_surface_waker() -> SurfaceWaker {
 #[inline]
 pub fn on_post_mount(f: impl FnOnce() + 'static) {
     with_runtime(|rt| {
-        rt.core.borrow_mut().post_mount_hooks.push(Box::new(f));
+        let scope = rt.current_scope.get();
+        rt.core
+            .borrow_mut()
+            .post_mount_hooks
+            .push((scope, Box::new(f)));
     });
 }

@@ -2,7 +2,7 @@
 //! hold-to-repeat, fed by any poller (`navigator.getGamepads()`, SDL, GameController).
 
 use crate::action::{FocusDirection, RemoteAction};
-use crate::spatial_focus::RemoteInput;
+use crate::spatial_focus::{RemoteInput, RemoteTimestampUs};
 
 /// Delay before a held button starts auto-repeating.
 pub const GAMEPAD_HOLD_DELAY_US: u64 = 400_000;
@@ -94,13 +94,17 @@ const MAPPED_MASK: u32 = {
     mask
 };
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RepeatTimestampUs(u64);
+
 /// Edge-detecting, hold-to-repeat state for one gamepad. Zero heap.
 #[derive(Debug, Clone, Default)]
 pub struct GamepadRepeater {
     held: u32,
     /// D-Pad bits currently pressed by the left stick (hysteresis state).
     stick: u32,
-    next_repeat_us: [u64; TRACKED_BUTTONS],
+    next_repeat_us: [RepeatTimestampUs; TRACKED_BUTTONS],
 }
 
 impl GamepadRepeater {
@@ -108,7 +112,7 @@ impl GamepadRepeater {
         Self {
             held: 0,
             stick: 0,
-            next_repeat_us: [0; TRACKED_BUTTONS],
+            next_repeat_us: [RepeatTimestampUs(0); TRACKED_BUTTONS],
         }
     }
 
@@ -128,20 +132,20 @@ impl GamepadRepeater {
             bits &= bits - 1;
             let slot = index as usize;
             let fresh = self.held & (1 << index) == 0;
-            let repeat_due = !fresh && now_us >= self.next_repeat_us[slot];
+            let repeat_due = !fresh && now_us >= self.next_repeat_us[slot].0;
             if !(fresh || repeat_due) {
                 continue;
             }
-            self.next_repeat_us[slot] = now_us.saturating_add(if fresh {
+            self.next_repeat_us[slot] = RepeatTimestampUs(now_us.saturating_add(if fresh {
                 GAMEPAD_HOLD_DELAY_US
             } else {
                 GAMEPAD_REPEAT_INTERVAL_US
-            });
+            }));
             if let Some(action) = standard_gamepad_button(index) {
                 emit(RemoteInput {
                     action,
                     repeat: !fresh,
-                    timestamp_us: now_us,
+                    timestamp_us: RemoteTimestampUs(now_us),
                 });
             }
         }

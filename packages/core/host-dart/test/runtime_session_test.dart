@@ -252,6 +252,33 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   c.that(ideal.width > 0 && ideal.height > 0, 'ideal measureSurface returns positive size');
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => attached.measureSurface(minW: -1), 'negative minW rejected');
 
+  // 1b. `focusTraverse`: traverses live kitchen-sink focusables and rejects invalid direction.
+  final firstFocus = attached.focusTraverse(0, nvFocusDirFirst);
+  c.that(firstFocus.target != 0, 'focusTraverse(First) finds a focusable in kitchen sink');
+  final nextFocus = attached.focusTraverse(firstFocus.target, nvFocusDirNext, flags: nvFocusTraverseNoWrap);
+  c.that(nextFocus.target != firstFocus.target, 'focusTraverse(Next) advances from First');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => attached.focusTraverse(0, 99), 'invalid focus direction rejected');
+
+  // 1c. `dispatchEventsEx` & `dispatchEventBatchEx`: live runtime disposition + changed propagation.
+  final emptyEx = attached.dispatchEventsEx(const []);
+  c.eq(emptyEx.changed, false, 'dispatchEventsEx([]) reports unchanged');
+  c.eq(emptyEx.disposition, nvInputDispositionPassThrough, 'dispatchEventsEx([]) reports PASS_THROUGH');
+  final keyEx = attached.dispatchEventsEx([
+    RuntimeEvent.key(NvInteractionEvent.keyDown, rootNodeId, 'a', 'KeyA', timestampUs: 1),
+  ]);
+  c.that(
+      keyEx.disposition == nvInputDispositionPassThrough ||
+          keyEx.disposition == nvInputDispositionConsumed ||
+          keyEx.disposition == nvInputDispositionConsumedPreventDefault,
+      'dispatchEventsEx returns a valid NV_INPUT_DISPOSITION_* code (${keyEx.disposition})');
+  final focusBatch = EventBatch.encode(
+    [RuntimeEvent.focus(firstFocus.target, timestampUs: 2)],
+    defaultSurfaceId: attached.surfaceId,
+  );
+  final focusEx = attached.dispatchEventBatchEx(focusBatch);
+  c.eq(focusEx.changed, true, 'dispatchEventBatchEx focus move marks scene changed');
+  c.eq(focusEx.disposition, nvInputDispositionPassThrough, 'passive focus move reports PASS_THROUGH');
+
   // 2. `setIntrinsicSizeInvalidatedListener`: register, re-register, and clear cleanly.
   attached.setIntrinsicSizeInvalidatedListener(() {});
   attached.setIntrinsicSizeInvalidatedListener(() {});

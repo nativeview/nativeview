@@ -728,3 +728,93 @@ fn commit_structural_transitions_and_scrollable_auto_size_overlay_match_oracle()
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before + 1);
     assert_matches_full_resync(&mut backend, &store, "commit opacity+width");
 }
+
+#[test]
+fn detached_live_display_contents_and_paint_edits_skip_stacking_rebuilds() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (card, det_wrap, det_child) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(120.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(card).background(Rgba::rgb(30, 64, 175));
+
+        let det_wrap = tx.create();
+        tx.edit::<Layout>(det_wrap).display(Display::Contents);
+        let det_child = tx.create();
+        tx.edit::<Layout>(det_child)
+            .width(Length::points(80.0))
+            .height(Length::points(30.0));
+        tx.edit::<Visual>(det_child).background(Rgba::rgb(220, 38, 38));
+        tx.set_children(det_wrap, &[det_child]);
+
+        tx.set_children(NodeId::ROOT, &[card, det_wrap]);
+        tx.commit_into(&mut changes);
+        (card, det_wrap, det_child)
+    };
+
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 300.0, height: 200.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("init");
+
+    // Detach `det_wrap` while keeping `det_wrap` (display: contents) and `det_child` alive.
+    {
+        let mut tx = store.tx();
+        tx.detach_child(det_wrap);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("detach");
+    assert!(store.is_live(det_wrap) && !store.is_connected(det_wrap));
+    assert!(store.is_live(det_child) && !store.is_connected(det_child));
+
+    let stats_before = backend.scene().stats();
+
+    // Paint-only edits on detached `display: contents` + its child must NOT rebuild stacking or emit chunks.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(det_wrap).background(Rgba::rgb(16, 185, 129));
+        tx.edit::<Typography>(det_wrap).color(Rgba::rgb(250, 204, 21));
+        tx.edit::<Visual>(det_child).background(Rgba::rgb(245, 158, 11));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("detached paint commit");
+    let stats_after = backend.scene().stats();
+    assert_eq!(
+        stats_after.stacking_rebuilds, stats_before.stacking_rebuilds,
+        "detached live display:contents paint edit must not trigger stacking rebuild"
+    );
+    assert_eq!(
+        stats_after.layout_tree_syncs, stats_before.layout_tree_syncs,
+        "detached live paint edit must not trigger full layout/tree sync"
+    );
+    assert_eq!(
+        stats_after.chunks_emitted, stats_before.chunks_emitted,
+        "detached live paint edit must emit 0 chunks"
+    );
+    assert_matches_full_resync(&mut backend, &store, "detached display:contents paint edit");
+
+    // Mixed commit (connected card paint + detached display:contents paint): only connected card emits, 0 stacking rebuilds.
+    let stats_before = backend.scene().stats();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(card).background(Rgba::rgb(59, 130, 246));
+        tx.edit::<Visual>(det_wrap).background(Rgba::rgb(99, 102, 241));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("mixed paint commit");
+    let stats_after = backend.scene().stats();
+    assert_eq!(stats_after.stacking_rebuilds, stats_before.stacking_rebuilds);
+    assert_eq!(stats_after.layout_tree_syncs, stats_before.layout_tree_syncs);
+    assert_eq!(stats_after.chunks_emitted, stats_before.chunks_emitted + 1);
+    assert_matches_full_resync(&mut backend, &store, "mixed connected + detached paint edit");
+}

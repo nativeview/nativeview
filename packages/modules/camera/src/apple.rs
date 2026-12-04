@@ -358,10 +358,14 @@ impl AppleCameraCore {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RecordedDurationMs(pub u64);
+
 /// Summary returned when [`AppleCameraRecorder::stop`] finalizes an MP4 file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppleRecordedMeta {
-    pub duration_ms: u64,
+    pub duration_ms: RecordedDurationMs,
     pub bytes_written: u64,
     pub width: u32,
     pub height: u32,
@@ -491,7 +495,7 @@ impl AppleCameraRecorder {
         let status = NvModStatus::from_i32(rc);
         if status.is_ok() {
             Ok(AppleRecordedMeta {
-                duration_ms,
+                duration_ms: RecordedDurationMs(duration_ms),
                 bytes_written,
                 width,
                 height,

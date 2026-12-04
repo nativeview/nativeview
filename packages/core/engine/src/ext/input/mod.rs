@@ -9,8 +9,9 @@
 //! - [`PointerGeometry`] (X3): the box a pointer norm is relative to (laid-out scene, Skia visual
 //!   rects, Web DOM rects); [`annotate_pointer_norms`] fills `TARGET_LOCAL_NORM` with it.
 //!
-//! Hooks live in an [`InputChain`]: registration order is priority, each entry carries an
-//! [`InputKinds`] mask, an empty chain costs one branch and dispatch never allocates.
+//! Hooks live in an [`InputChain`]: ordered stably by `(`[`InputPriority`] DESC, registration
+//! order ASC)`, each entry carries an [`InputKinds`] mask (cached as a chain-wide union), an
+//! empty chain or non-matching kind costs one branch, and dispatch never allocates.
 
 mod chain;
 mod pointer;
@@ -21,7 +22,7 @@ use nativeview_abi::{EventSet, InteractionEvent, NodeId, ValidatedEvent};
 
 use crate::LayoutRect;
 
-pub use chain::{InputChain, InputHookId};
+pub use chain::{InputChain, InputHookId, InputPriority};
 pub use pointer::{annotate_pointer_norms, local_norm, needs_pointer_norms, pointer_norm_owner};
 
 /// What a hook did with an event.

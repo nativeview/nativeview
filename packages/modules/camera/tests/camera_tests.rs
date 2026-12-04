@@ -126,8 +126,8 @@ fn negotiate_format_empty_and_budget_android_legacy_never_panics() {
             c_stab(CameraStabilizationMode::Cinematic),
         ],
     );
-    assert_eq!(res.format_index, Some(0));
-    assert_eq!(res.format_id, Some(1));
+    assert_eq!(res.format_index.map(|v| v.0), Some(0));
+    assert_eq!(res.format_id.map(|v| v.0), Some(1));
     assert_eq!(res.effective_fps, 30.0);
     assert!(!res.video_hdr);
     assert_eq!(res.effective_stabilization, CameraStabilizationMode::Off);
@@ -179,7 +179,7 @@ fn negotiate_format_iphone_pro_48mp_10bit_hlg_and_uvc_aspect_matrix() {
             c_fps(60.0),
         ],
     );
-    assert_eq!(res_48mp.format_id, Some(20));
+    assert_eq!(res_48mp.format_id.map(|v| v.0), Some(20));
     assert!(res_48mp.video_hdr);
     assert_eq!(
         res_48mp.effective_stabilization,
@@ -189,7 +189,7 @@ fn negotiate_format_iphone_pro_48mp_10bit_hlg_and_uvc_aspect_matrix() {
 
     // Priority order matters: 240fps first -> picks format 10 even if 4K is second!
     let res_slomo = negotiate_format(&iphone_pro, &[c_fps(240.0), c_video(3840, 2160)]);
-    assert_eq!(res_slomo.format_id, Some(10));
+    assert_eq!(res_slomo.format_id.map(|v| v.0), Some(10));
     assert_eq!(res_slomo.effective_fps, 240.0);
     assert_eq!(res_slomo.warnings.len(), 1);
     assert_eq!(
@@ -203,11 +203,11 @@ fn negotiate_format_iphone_pro_48mp_10bit_hlg_and_uvc_aspect_matrix() {
         fmt(2, (1920, 1080), (1920, 1080), (5.0, 30.0), CameraPixelFormatKind::Bgra8),
     ];
     assert_eq!(
-        negotiate_format(&uvc, &[c_video(1600, 1200)]).format_id,
+        negotiate_format(&uvc, &[c_video(1600, 1200)]).format_id.map(|v| v.0),
         Some(1)
     );
     assert_eq!(
-        negotiate_format(&uvc, &[c_video(1920, 1080)]).format_id,
+        negotiate_format(&uvc, &[c_video(1920, 1080)]).format_id.map(|v| v.0),
         Some(2)
     );
 }
@@ -853,8 +853,8 @@ fn negotiate_nan_inf_duplicate_priority_and_normalized_aspect_tests() {
         fmt(3, (1920, 1080), (1920, 1080), (60.0, 30.0), CameraPixelFormatKind::Nv12),
         fmt(4, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12),
     ];
-    assert_eq!(negotiate_format(&weird, &[]).format_id, Some(4));
-    assert_eq!(negotiate_format(&weird, &[c_fps(60.0)]).format_id, Some(4));
+    assert_eq!(negotiate_format(&weird, &[]).format_id.map(|v| v.0), Some(4));
+    assert_eq!(negotiate_format(&weird, &[c_fps(60.0)]).format_id.map(|v| v.0), Some(4));
 
     // Duplicate constraints: highest-priority (first) valid constraint wins for every kind.
     let full = vec![CameraFormatInfo {
@@ -900,7 +900,7 @@ fn negotiate_nan_inf_duplicate_priority_and_normalized_aspect_tests() {
         fmt(2, (140, 100), (140, 100), (15.0, 30.0), CameraPixelFormatKind::Nv12),
     ];
     assert_eq!(
-        negotiate_format(&aspect_candidates, &[c_video(100, 100)]).format_id,
+        negotiate_format(&aspect_candidates, &[c_video(100, 100)]).format_id.map(|v| v.0),
         Some(2)
     );
 }
@@ -1140,7 +1140,7 @@ fn supported_photo_dimensions_negotiation_max_photo_dims_and_prioritization() {
         ..fmt(2, (4032, 3024), (3840, 2160), (24.0, 60.0), CameraPixelFormatKind::P010)
     };
     let neg = negotiate_format(&[f2.clone(), f1.clone()], &[c_photo(3024, 2268)]);
-    assert_eq!(neg.format_id, Some(1));
+    assert_eq!(neg.format_id.map(|v| v.0), Some(1));
     assert!(neg.warnings.is_empty(), "exact tier match must emit 0 warnings");
 
     // 2. resolve_max_photo_dimensions snaps down to largest fitting tier, falls back to min tier, or max tier.

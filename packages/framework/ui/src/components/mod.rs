@@ -66,7 +66,7 @@ pub use error_boundary::{
     ErrorContext, ErrorFallback, UiError, UiErrorReport,
 };
 pub use form_view::{
-    use_form_context, Form, FormField, FormHiddenField, FormMethod, FormSubmitButton,
+    use_form_context, Form, FormField, FormHiddenField, FormSubmitButton, FormSubmitMethod,
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};

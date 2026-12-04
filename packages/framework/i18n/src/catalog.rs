@@ -11,7 +11,7 @@ use crate::format::{
     CalendarDate, CalendarTime, DateStyle, LocaleMetadata, NumberFormatOptions, RelativeUnit,
     TimeStyle, Weekday,
 };
-use crate::locale::{IconMirrorPolicy, LocaleId, TextDirection};
+use crate::locale::{IconMirrorPolicy, LocaleDirection, LocaleId};
 use crate::message::{ArgLookup, format_message_with_backend, parse_message};
 use crate::plural::{PluralCategory, PluralKind, PluralOperands};
 use crate::pseudo::{PseudoLocaleOptions, PseudoLocalizer};
@@ -202,9 +202,9 @@ impl<B: I18nBackend> Translator<B> {
         self.locale.is_rtl()
     }
 
-    /// Returns the active [`TextDirection`].
+    /// Returns the active [`LocaleDirection`].
     #[inline]
-    pub fn text_direction(&self) -> TextDirection {
+    pub fn text_direction(&self) -> LocaleDirection {
         self.locale.text_direction()
     }
 

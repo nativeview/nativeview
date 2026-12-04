@@ -1,14 +1,17 @@
 //! [`DesktopApp`] adapters for apps that are not a loaded `cdylib`: a paired remote session
 //! ([`PairReplicaClient`]) and any in-process [`RuntimeApp`] ([`RuntimeAppDesktopBridge`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, HotPatchMsg, RuntimeApp, WakeBridge};
+use nativeview_view::{ReactiveSurface, View};
 use nv_runtime::PairReplicaClient;
 use nativeview_store::wire::WireEncoder;
 
+use crate::host_bridge::{DesktopHostBridge, MinimalDesktopHostBridge};
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
 
 impl DesktopApp for PairReplicaClient {
@@ -153,6 +156,10 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
         self.app.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.app.take_unconsumed_key()
+    }
+
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         let Ok(msg) = HotPatchMsg::from_bytes(patch) else {
             return false;
@@ -237,5 +244,153 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
             session,
             host_services,
         ))
+    }
+}
+
+/// Type alias for hosting a [`ReactiveRuntimeApp`] in-process inside [`DesktopSession`] /
+/// [`DesktopWindowHost`] via [`RuntimeAppDesktopBridge`].
+pub type ReactiveSkiaApp = RuntimeAppDesktopBridge<ReactiveRuntimeApp>;
+
+impl ReactiveSkiaApp {
+    /// Wraps an existing [`ReactiveSurface`] in a [`ReactiveSkiaApp`] adapter.
+    pub fn from_reactive_surface(surface: ReactiveSurface) -> Self { Self::new(ReactiveRuntimeApp::new(surface)) }
+
+    /// Builds a [`ReactiveSkiaApp`] adapter directly from a root [`View`] factory.
+    pub fn from_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static) -> Self {
+        Self::new(ReactiveRuntimeApp::from_view(sid, root))
+    }
+}
+
+/// Runs an in-process reactive [`View`] in a live Skia desktop window using [`MinimalDesktopHostBridge`].
+pub fn run_reactive_app<V: View + 'static>(options: DesktopPreviewOptions, root: impl FnOnce() -> V + 'static) -> Result<(), DesktopHostError> {
+    run_reactive_app_with_bridge(options, MinimalDesktopHostBridge::new(), root)
+}
+
+/// Runs an in-process reactive [`View`] in a live Skia desktop window using `host_bridge`.
+pub fn run_reactive_app_with_bridge<V: View + 'static>(options: DesktopPreviewOptions, host_bridge: Arc<dyn DesktopHostBridge>, root: impl FnOnce() -> V + 'static) -> Result<(), DesktopHostError> {
+    DesktopWindowHost::new_runtime_app_with_bridge(ReactiveRuntimeApp::from_view(options.surface_id, root), options, host_bridge)?.run()
+}
+
+/// Headlessly renders one frame of an in-process reactive [`View`] using `host_bridge` and writes PNG or `P6` PPM.
+pub fn render_reactive_headless_screenshot_with_bridge<V: View + 'static>(options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>, root: impl FnOnce() -> V + 'static) -> Result<(), DesktopHostError> {
+    let mut host = DesktopWindowHost::new_runtime_app_with_bridge(ReactiveRuntimeApp::from_view(options.surface_id, root), options, host_bridge)?;
+    host.session_mut().write_screenshot(&screenshot_path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::task::{Poll, Waker};
+
+    use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
+    use nativeview_engine::Viewport;
+    use nativeview_reactive::{spawn, LocalSignal};
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{Node, Text};
+
+    use super::*;
+    use crate::DesktopSession;
+
+    #[test]
+    fn reactive_skia_app_renders_handles_events_and_wakes_from_background_thread() {
+        #[derive(Clone, Default)]
+        struct Gate {
+            ready: Arc<AtomicBool>,
+            waker: Arc<Mutex<Option<Waker>>>,
+        }
+
+        let gate = Gate::default();
+        let gate_view = gate.clone();
+
+        let mut app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || {
+            let count = LocalSignal::new(0u32);
+            let status = LocalSignal::new("PENDING".to_owned());
+            let g = gate_view.clone();
+            spawn(async move {
+                core::future::poll_fn(|cx| {
+                    if g.ready.load(Ordering::Acquire) {
+                        Poll::Ready(())
+                    } else {
+                        *g.waker.lock().unwrap() = Some(cx.waker().clone());
+                        if g.ready.load(Ordering::Acquire) {
+                            Poll::Ready(())
+                        } else {
+                            Poll::Pending
+                        }
+                    }
+                })
+                .await;
+                status.set("DONE".to_owned());
+            });
+            Node::new()
+                .child(Text(move || format!("count={} status={}", count.get(), status.get())).test_id("lbl"))
+                .child(
+                    Node::new()
+                        .test_id("btn")
+                        .on_press(move |_| count.with_mut(|v| *v += 1))
+                        .child(Text("+1")),
+                )
+        });
+
+        let wake_hits = Arc::new(AtomicUsize::new(0));
+        let hits_cb = Arc::clone(&wake_hits);
+        app.install_wake_callback(Arc::new(move || {
+            hits_cb.fetch_add(1, Ordering::SeqCst);
+        }));
+
+        let mut session = DesktopSession::new(
+            app,
+            SurfaceId::ROOT,
+            Viewport {
+                width: 320.0,
+                height: 200.0,
+                scale_factor: 1.0,
+            },
+            ColorRgba::BLACK,
+            false,
+        );
+        session.render_and_rasterize().unwrap();
+        while session.app_mut().poll_async_work() {
+            session.render_and_rasterize().unwrap();
+        }
+        assert!(session.replica().store().live_nodes().count() > 1);
+
+        // Press event increments reactive signal and emits updated NV02 frame.
+        let btn = session.app().app().surface().store().get_by_test_id("btn").unwrap();
+        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        batch.push_press(SurfaceId::ROOT, btn, TimestampUs::ZERO, 2.0, 2.0);
+        assert!(session.app_mut().dispatch_events(batch.as_validated()));
+        let bytes_before_press = session.last_frame_bytes().to_vec();
+        session.render_and_rasterize().unwrap();
+        assert_ne!(session.last_frame_bytes(), bytes_before_press.as_slice());
+
+        // Background thread async wake triggers wake callback and updates frame.
+        let before_wake = wake_hits.load(Ordering::SeqCst);
+        let bg_gate = gate.clone();
+        std::thread::spawn(move || {
+            bg_gate.ready.store(true, Ordering::Release);
+            if let Some(w) = bg_gate.waker.lock().unwrap().take() {
+                w.wake();
+            }
+        })
+        .join()
+        .unwrap();
+
+        assert!(wake_hits.load(Ordering::SeqCst) > before_wake);
+        assert!(session.app_mut().poll_async_work());
+        let bytes_before_wake = session.last_frame_bytes().to_vec();
+        session.render_and_rasterize().unwrap();
+        assert_ne!(session.last_frame_bytes(), bytes_before_wake.as_slice());
+        assert!(!session.app_mut().poll_async_work());
+
+        // Verify `DesktopWindowHost::new_runtime_app` constructs cleanly with `ReactiveRuntimeApp`.
+        let host = DesktopWindowHost::new_runtime_app(
+            ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().child(Text("host-ok"))),
+            DesktopPreviewOptions::default(),
+        )
+        .expect("DesktopWindowHost::new_runtime_app for ReactiveRuntimeApp");
+        assert_eq!(host.window_count(), 0);
     }
 }

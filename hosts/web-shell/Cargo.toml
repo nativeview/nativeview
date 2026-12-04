@@ -100,6 +100,8 @@ nativeview-motion-web = { workspace = true }
 nativeview-web-html = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-app = { workspace = true }
+nativeview-view = { workspace = true }
 nativeview-dioxus = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }

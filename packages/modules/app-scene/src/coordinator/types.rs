@@ -8,12 +8,17 @@ use nativeview_interop::{BarEdge, SurfacePresentation};
 
 use crate::spec::{AppPresence, SceneState, ScreenRect, SurfaceOpenSpec};
 
+/// Typed OS display identifier for [`ResolvedStatusAnchor`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct DisplayId(pub u32);
+
 /// Resolved status-item anchor (`rect` in top-left logical coords, `bar_edge`, `display_id`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedStatusAnchor {
     pub rect: ScreenRect,
     pub bar_edge: BarEdge,
-    pub display_id: u32,
+    pub display_id: DisplayId,
 }
 
 /// Callback resolving a `desktop-menu` `tray_id` to its live screen-space anchor rectangle.

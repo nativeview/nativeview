@@ -13,7 +13,8 @@ use nativeview_abi::{
 use nativeview_interop::traits::{
     dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
     use_trait_store, use_trait_with_source, ColorScheme, ContainerSize, KeyboardInsets,
-    Orientation, ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    ViewportOrientation,
     TraitStore,
 };
 use nativeview_reactive::{
@@ -71,7 +72,10 @@ fn reactive_trait_store_breakpoint_reactivity_and_lexical_scopes() {
         assert!(mask2.size_class_changed);
         assert!(mask2.orientation_changed);
         assert_eq!(size_class_runs.get(), sc_after_init + 1);
-        assert_eq!(use_trait::<Orientation>(), Orientation::Landscape);
+        assert_eq!(
+            use_trait::<ViewportOrientation>(),
+            ViewportOrientation::Landscape
+        );
 
         // Lexical TraitScopeContext override shadows ColorScheme ONLY in child scope!
         let child = create_child_scope(ScopeId::ROOT).expect("child");
@@ -177,4 +181,55 @@ fn dispatch_window_inset_events_and_zero_alloc_trait_updates() {
         stats.allocs, 0,
         "ReactiveTraitStore window inset dispatch + Effect flush must perform 0 allocs, got {stats:?}"
     );
+}
+
+#[test]
+fn update_viewport_and_apply_overrides_batch_multi_trait_effects_in_auto_mode() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let store = ReactiveTraitStore::new_root(TraitStore::default());
+        provide_root_trait_store(store.clone());
+
+        // Start in Compact + Portrait.
+        store.update_viewport(400.0, 800.0);
+
+        let viewport_runs = Rc::new(Cell::new(0usize));
+        let vr = Rc::clone(&viewport_runs);
+        create_effect(move || {
+            let _ = use_trait::<SizeClass>();
+            let _ = use_trait::<ViewportOrientation>();
+            vr.set(vr.get() + 1);
+        });
+        assert_eq!(viewport_runs.get(), 1);
+
+        // Simultaneously flip BOTH SizeClass (Compact -> Regular) AND Orientation (Portrait -> Landscape)!
+        let mask = store.update_viewport(900.0, 500.0);
+        assert!(mask.size_class_changed);
+        assert!(mask.orientation_changed);
+        assert_eq!(
+            viewport_runs.get(),
+            2,
+            "update_viewport must batch multi-trait notifications so dual observer runs strictly once"
+        );
+
+        // Dual observer for `set` (specific trait + use_environment) must run strictly once.
+        let set_runs = Rc::new(Cell::new(0usize));
+        let sr = Rc::clone(&set_runs);
+        create_effect(move || {
+            let _ = use_trait::<ColorScheme>();
+            let _ = use_environment();
+            sr.set(sr.get() + 1);
+        });
+        assert_eq!(set_runs.get(), 1);
+        assert!(store.set::<ColorScheme>(ColorScheme::Dark));
+        assert_eq!(set_runs.get(), 2);
+
+        // Multi-trait `apply_overrides` must batch notifications so dual observer runs strictly once.
+        let mut overrides = TraitOverrides::new();
+        overrides.set::<ColorScheme>(ColorScheme::Light);
+        overrides.set::<SizeClass>(SizeClass::Expanded);
+        store.apply_overrides(&overrides);
+        assert_eq!(set_runs.get(), 3);
+        assert_eq!(viewport_runs.get(), 3);
+    });
 }

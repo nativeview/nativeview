@@ -389,6 +389,21 @@ class RuntimeSession {
     return st;
   }
 
+  /// Dispatches `batch` through runtime interceptors, attached app, and default actions, writing
+  /// `out_changed` and aggregate `NV_INPUT_DISPOSITION_*` to `out_disposition` (both nullable).
+  [[nodiscard]] NvRuntimeStatus dispatch_events_ex(NvEventBatch batch,
+                                                    bool* out_changed = nullptr,
+                                                    uint32_t* out_disposition = nullptr) noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    uint32_t changed = 0u;
+    uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    const auto st = static_cast<NvRuntimeStatus>(
+        api_->dispatch_events_ex(handle_, batch, &changed, &disp));
+    if (out_changed != nullptr) *out_changed = (changed != 0u);
+    if (out_disposition != nullptr) *out_disposition = disp;
+    return st;
+  }
+
   [[nodiscard]] NvRuntimeStatus hit_test(float x, float y, uint32_t* out_node_id) const noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(api_->hit_test(handle_, x, y, out_node_id));
@@ -405,6 +420,16 @@ class RuntimeSession {
                                            float* out_y = nullptr) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(api_->scroll_by(handle_, node_id, dx, dy, out_x, out_y));
+  }
+
+  /// Computes the next focus target in `direction` (`NV_FOCUS_DIR_*`) from `current_focused`
+  /// (`0` when unfocused) under the surface's installed `FocusTraversalPolicy`.
+  [[nodiscard]] NvRuntimeStatus focus_traverse(uint32_t current_focused, uint8_t direction,
+                                                uint32_t flags, uint32_t* out_target,
+                                                uint32_t* out_flags = nullptr) noexcept {
+    if (!valid() || out_target == nullptr) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(
+        api_->focus_traverse(handle_, current_focused, direction, flags, out_target, out_flags));
   }
 
   /// Scrolls `node_id` to the absolute offset `(x, y)` (non-finite: keep that axis), clamped by the

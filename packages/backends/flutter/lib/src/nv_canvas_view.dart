@@ -105,10 +105,21 @@ class _NvCanvasViewState extends State<NvCanvasView> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final c = widget.controller;
+    if (event.logicalKey == LogicalKeyboardKey.tab && event is! KeyUpEvent) {
+      final kb = HardwareKeyboard.instance;
+      if (kb.isControlPressed || kb.isAltPressed || kb.isMetaPressed) {
+        return KeyEventResult.ignored;
+      }
+      final handled = c.traverseFocus(
+        reverse: kb.isShiftPressed,
+        flags: nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+      );
+      return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
     if (event.logicalKey != LogicalKeyboardKey.escape) {
       return KeyEventResult.ignored;
     }
-    final c = widget.controller;
     final consumed = c.forwardCloseKey(closeKeyEscape,
         code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
     return consumed ? KeyEventResult.handled : KeyEventResult.ignored;

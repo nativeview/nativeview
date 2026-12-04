@@ -60,6 +60,57 @@ pub const fn finite_non_neg_f32(v: f32) -> f32 {
         0.0
     }
 }
+
+/// Stack-formats a decimal `u32` into `buf` without heap allocation.
+#[must_use]
+#[inline]
+pub fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
+    if v == 0 {
+        buf[9] = b'0';
+        return core::str::from_utf8(&buf[9..]).unwrap_or("0");
+    }
+    let mut pos = buf.len();
+    while v > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    core::str::from_utf8(&buf[pos..]).unwrap_or("0")
+}
+
+/// ASCII case-insensitive prefix test without allocation.
+#[must_use]
+#[inline]
+pub fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+/// ASCII case-insensitive substring test without allocation.
+#[must_use]
+#[inline]
+pub fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+/// Allocates the next non-zero `u32` identifier from an atomic counter (skipping wrap-around `0`).
+#[must_use]
+#[inline]
+pub fn alloc_nonzero_u32(counter: &core::sync::atomic::AtomicU32) -> u32 {
+    loop {
+        let id = counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
 const SCALE: f64 = 1000.0;
 /// Largest scaled magnitude: integers up to 2^53 are exact in binary64 (and in JS numbers).
 const MAX_SCALED: f64 = 9_007_199_254_740_992.0;

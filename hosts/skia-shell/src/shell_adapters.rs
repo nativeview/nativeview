@@ -8,7 +8,7 @@ use std::sync::Arc;
 use nativeview_abi::{EventFlags, NodeId};
 use nativeview_app_scene::{
     AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
-    FlyoutSizing as ModFlyoutSizing, SceneState, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
+    FlyoutSizing as ModFlyoutSizing, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
     SurfaceOpenSpec, SurfaceRole,
 };
 use nativeview_backend_skia::PaintLayer;
@@ -25,12 +25,18 @@ use nativeview_store::{ChangeSet, NodeStore};
 
 pub(crate) fn screen_to_window_rect(r: ScreenRect) -> WindowRect { WindowRect::new(r.x, r.y, r.width, r.height) }
 
+const PRESENCE_PAIRS: [(ModAppPresence, AppPresence); 3] = [
+    (ModAppPresence::Standard, AppPresence::Standard),
+    (ModAppPresence::Accessory, AppPresence::Accessory),
+    (ModAppPresence::Adaptive, AppPresence::Adaptive),
+];
+
 pub(crate) fn map_presence_from_mod(p: ModAppPresence) -> AppPresence {
-    match p { ModAppPresence::Standard => AppPresence::Standard, ModAppPresence::Accessory => AppPresence::Accessory, ModAppPresence::Adaptive => AppPresence::Adaptive }
+    PRESENCE_PAIRS.iter().find(|&&(m, _)| m == p).map_or(AppPresence::Standard, |&(_, a)| a)
 }
 
 pub(crate) fn map_presence_to_mod(p: AppPresence) -> ModAppPresence {
-    match p { AppPresence::Standard => ModAppPresence::Standard, AppPresence::Accessory => ModAppPresence::Accessory, AppPresence::Adaptive => ModAppPresence::Adaptive }
+    PRESENCE_PAIRS.iter().find(|&&(_, a)| a == p).map_or(ModAppPresence::Standard, |&(m, _)| m)
 }
 
 const MATERIAL_PAIRS: [(ModSurfaceMaterial, SurfaceMaterial); 4] = [
@@ -50,11 +56,14 @@ fn map_material_from_mod(m: ModSurfaceMaterial) -> SurfaceMaterial {
 }
 
 pub(crate) fn map_bar_edge(edge: nativeview_desktop_menu::BarEdge) -> BarEdge {
-    match edge {
-        nativeview_desktop_menu::BarEdge::Unknown => BarEdge::Unknown, nativeview_desktop_menu::BarEdge::Top => BarEdge::Top,
-        nativeview_desktop_menu::BarEdge::Bottom => BarEdge::Bottom, nativeview_desktop_menu::BarEdge::Left => BarEdge::Left,
-        nativeview_desktop_menu::BarEdge::Right => BarEdge::Right,
-    }
+    const EDGES: [(nativeview_desktop_menu::BarEdge, BarEdge); 5] = [
+        (nativeview_desktop_menu::BarEdge::Unknown, BarEdge::Unknown),
+        (nativeview_desktop_menu::BarEdge::Top, BarEdge::Top),
+        (nativeview_desktop_menu::BarEdge::Bottom, BarEdge::Bottom),
+        (nativeview_desktop_menu::BarEdge::Left, BarEdge::Left),
+        (nativeview_desktop_menu::BarEdge::Right, BarEdge::Right),
+    ];
+    EDGES.iter().find(|&&(m, _)| m == edge).map_or(BarEdge::Unknown, |&(_, e)| e)
 }
 
 fn map_open_spec(spec: SurfaceOpenSpec) -> SurfaceOpenRequest {
@@ -108,13 +117,13 @@ pub(crate) fn map_app_scene_command(cmd: AppSceneCommand) -> DesktopSceneCommand
         }
         AppSceneCommand::SetSceneState { surface_id, state } => DesktopSceneCommand::SetSceneState {
             surface_id,
-            state: match state {
-                SceneState::Normal => WindowState::Normal,
-                SceneState::Minimized => WindowState::Minimized,
-                SceneState::Maximized => WindowState::Maximized,
-                SceneState::Fullscreen => WindowState::Fullscreen,
-                SceneState::Hibernated => WindowState::Hibernated,
-            },
+            state: [
+                WindowState::Normal,
+                WindowState::Minimized,
+                WindowState::Maximized,
+                WindowState::Fullscreen,
+                WindowState::Hibernated,
+            ][state as usize],
         },
         AppSceneCommand::ReanchorFlyout { surface_id, bounds } => {
             DesktopSceneCommand::ReanchorFlyout { surface_id, bounds: screen_to_window_rect(bounds) }

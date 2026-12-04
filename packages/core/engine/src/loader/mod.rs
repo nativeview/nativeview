@@ -75,6 +75,8 @@ pub struct HotAppInstance {
     generation: u64,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
+    /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
+    unconsumed_key: bool,
 }
 
 impl HotAppInstance {
@@ -151,6 +153,7 @@ impl HotAppInstance {
             surface_id,
             generation: module.generation(),
             close_request: false,
+            unconsumed_key: false,
         })
     }
 
@@ -192,12 +195,18 @@ impl HotAppInstance {
         let raw = unsafe { (self.surface.dispatch_events)(self.handle, events.as_raw_batch()) };
         let result = DispatchResult::from_bits_truncate(raw);
         self.close_request = result.is_close_request();
+        self.unconsumed_key = result.is_unconsumed_key();
         result.is_dirty()
     }
 
     /// Takes the close request of the last [`Self::dispatch_events`].
     pub fn take_close_request(&mut self) -> bool {
         std::mem::take(&mut self.close_request)
+    }
+
+    /// Takes whether the last [`Self::dispatch_events`] left a `KeyDown` unconsumed.
+    pub fn take_unconsumed_key(&mut self) -> bool {
+        std::mem::take(&mut self.unconsumed_key)
     }
 
     pub fn measure(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {

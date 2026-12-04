@@ -556,7 +556,7 @@ impl StoreBackend for WebBackend {
         self.finish_hydration(store, hydration);
 
         if let Some(slot) = self.overlay_layer.as_deref_mut() {
-            let commit_us = stats.mount_us.max(stats.layout_us);
+            let commit_us = stats.mount_us.0.max(stats.layout_us.0);
             let keep = slot.0.on_commit(DomOverlayCommitCtx {
                 store,
                 changes,

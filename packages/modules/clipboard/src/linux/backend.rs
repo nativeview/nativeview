@@ -41,6 +41,26 @@ pub(crate) fn notify_wake_pipe(fd: RawFd) {
     }
 }
 
+/// Thread-safe command queue paired with a non-blocking wake pipe descriptor.
+pub(crate) struct WakeQueue<T> {
+    pub(crate) cmds: Mutex<std::collections::VecDeque<T>>,
+    wake_write_fd: RawFd,
+}
+
+impl<T> WakeQueue<T> {
+    pub(crate) fn new(wake_write_fd: RawFd) -> Self {
+        Self {
+            cmds: Mutex::new(std::collections::VecDeque::new()),
+            wake_write_fd,
+        }
+    }
+
+    pub(crate) fn push(&self, cmd: T) {
+        self.cmds.lock().unwrap_or_else(|e| e.into_inner()).push_back(cmd);
+        notify_wake_pipe(self.wake_write_fd);
+    }
+}
+
 pub(crate) fn complete_reply<T>(slot: ReplySlot<T>, val: T) {
     let (lock, cv) = &*slot;
     *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(val);

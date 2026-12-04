@@ -64,7 +64,7 @@ fn headless_commit_layout_hit_test_scene_view_and_frame0_export() {
     // Frame-0 NV02 export round-trips cleanly into a cold replica with live layout.
     let meta = Frame0Meta {
         table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-        app_build_id: 1,
+        app_build_id: nativeview_engine::AppBuildId(1),
         env_hash: 0,
     };
     let frame0_bytes = Frame0File::encode(&store, meta).unwrap();

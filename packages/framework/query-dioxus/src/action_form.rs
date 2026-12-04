@@ -15,7 +15,7 @@ use nativeview_rpc::{
     Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
     RpcError,
 };
-use nativeview_ui::{Form, FormController, FormMethod, FormSubmitPayload};
+use nativeview_ui::{Form, FormController, FormSubmitMethod, FormSubmitPayload};
 
 use crate::action_hooks::use_action;
 
@@ -80,7 +80,7 @@ where
         Form {
             id: id,
             test_id: test_id,
-            method: FormMethod::Post,
+            method: FormSubmitMethod::Post,
             action: Some(action),
             novalidate: true,
             persist_key: persist_key,

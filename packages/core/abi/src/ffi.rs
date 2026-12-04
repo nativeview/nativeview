@@ -35,6 +35,9 @@ nativeview_abi_macros::abi_consts! {
     /// `Escape` / `GoBack` key down no listener consumed); the runtime routes it to the topmost
     /// open overlay that owns close requests.
     pub const NV_DISPATCH_RESULT_CLOSE_REQUEST: u32 = 1 << 1;
+    /// `NvSurfaceApi::dispatch_events` result bit: the batch carried a `KeyDown` no app listener
+    /// consumed, making it eligible for post-dispatch runtime `DefaultAction`s.
+    pub const NV_DISPATCH_RESULT_UNCONSUMED_KEY: u32 = 1 << 2;
 }
 
 crate::define_bitflags! {
@@ -45,16 +48,25 @@ crate::define_bitflags! {
         const DIRTY = NV_DISPATCH_RESULT_DIRTY;
         /// Unconsumed close request ([INV:close-request-single-path]).
         const CLOSE_REQUEST = NV_DISPATCH_RESULT_CLOSE_REQUEST;
+        /// Unconsumed `KeyDown` eligible for post-dispatch `DefaultAction`s.
+        const UNCONSUMED_KEY = NV_DISPATCH_RESULT_UNCONSUMED_KEY;
     }
 }
 
 impl DispatchResult {
-    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome.
+    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome (`dirty`, `close_request`).
     #[inline]
     pub const fn new(dirty: bool, close_request: bool) -> Self {
+        Self::from_parts(dirty, close_request, false)
+    }
+
+    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome including `unconsumed_key`.
+    #[inline]
+    pub const fn from_parts(dirty: bool, close_request: bool, unconsumed_key: bool) -> Self {
         Self(
             ((dirty as u32) * NV_DISPATCH_RESULT_DIRTY)
-                | ((close_request as u32) * NV_DISPATCH_RESULT_CLOSE_REQUEST),
+                | ((close_request as u32) * NV_DISPATCH_RESULT_CLOSE_REQUEST)
+                | ((unconsumed_key as u32) * NV_DISPATCH_RESULT_UNCONSUMED_KEY),
         )
     }
 
@@ -66,6 +78,11 @@ impl DispatchResult {
     #[inline]
     pub const fn is_close_request(self) -> bool {
         self.contains(Self::CLOSE_REQUEST)
+    }
+
+    #[inline]
+    pub const fn is_unconsumed_key(self) -> bool {
+        self.contains(Self::UNCONSUMED_KEY)
     }
 }
 

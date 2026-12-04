@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <span>
+#include <unordered_set>
 #include <vector>
 #endif
 
@@ -131,6 +132,80 @@ class NativeViewComponent : public ComponentPlugin {
   virtual bool blur_view(NvPlatformView *_Nonnull view) { (void)view; return false; }
   /// Returns `true` when `view` currently holds platform focus.
   [[nodiscard]] virtual bool is_view_focused(NvPlatformView *_Nonnull view) const { (void)view; return false; }
+};
+
+/// Returns `it->second.bytes.size()` when `node_id` is cached in `nodes`, else `0`.
+template <typename NodeMap>
+[[nodiscard]] inline size_t payload_byte_length_for(const NodeMap &nodes, uint32_t node_id) noexcept {
+  const auto it = nodes.find(node_id);
+  return it != nodes.end() ? it->second.bytes.size() : 0u;
+}
+
+/// Coalesced 1 Hz main-queue repaint timer shared by live time-varying Apple paint plugins.
+class LiveNodeTicker final {
+ public:
+  LiveNodeTicker() = default;
+  ~LiveNodeTicker() {
+    *alive_ = false;
+    cancel();
+  }
+  LiveNodeTicker(const LiveNodeTicker &) = delete;
+  LiveNodeTicker &operator=(const LiveNodeTicker &) = delete;
+
+  void set_invalidate(NvAppleInvalidateNode _Nullable cb) noexcept {
+    if (cb != nil) invalidate_node_ = [cb copy];
+  }
+  void set_live(uint32_t nid, bool live) {
+    if (live) live_nodes_.insert(nid); else live_nodes_.erase(nid);
+  }
+  void erase(uint32_t nid) noexcept { live_nodes_.erase(nid); }
+  void clear() noexcept {
+    live_nodes_.clear();
+    cancel();
+  }
+  template <typename NodeMap>
+  void prune_against(const NodeMap &nodes, bool enabled) noexcept {
+    std::erase_if(live_nodes_, [&](uint32_t nid) { return nodes.find(nid) == nodes.end(); });
+    sync(enabled);
+  }
+  void sync(bool enabled) noexcept {
+    if (!enabled || live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel();
+      return;
+    }
+    if (timer_ != nil) return;
+    timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (timer_ == nil) return;
+    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
+    std::shared_ptr<bool> alive = alive_;
+    LiveNodeTicker *self = this;
+    dispatch_source_set_event_handler(timer_, ^{
+      if (!*alive) return;
+      self->on_tick();
+    });
+    dispatch_resume(timer_);
+  }
+
+ private:
+  void cancel() noexcept {
+    if (timer_ != nil) {
+      dispatch_source_cancel(timer_);
+      timer_ = nil;
+    }
+  }
+  void on_tick() noexcept {
+    if (live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel();
+      return;
+    }
+    NvAppleInvalidateNode cb = invalidate_node_;
+    for (const uint32_t nid : live_nodes_) cb(nid);
+  }
+
+  std::unordered_set<uint32_t> live_nodes_;
+  NvAppleInvalidateNode invalidate_node_ = nil;
+  dispatch_source_t timer_ = nil;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 }  // namespace nv::apple

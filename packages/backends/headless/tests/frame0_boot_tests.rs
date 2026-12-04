@@ -145,7 +145,7 @@ fn frame0_boot_table_layout_parity_and_responsive_viewports() {
 
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 0x0102_0304_0506_0708,
+        app_build_id: nativeview_engine::AppBuildId(0x0102_0304_0506_0708),
         env_hash: 0x1112_1314_1516_1718,
     };
     let path = temp_frame0_path("parity");
@@ -241,7 +241,7 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
     let store_20k = build_flat_n_nodes(20_000);
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: 7,
+        app_build_id: nativeview_engine::AppBuildId(7),
         env_hash: 11,
     };
     let path_1k = temp_frame0_path("alloc_1k");

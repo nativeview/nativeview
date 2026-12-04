@@ -19,18 +19,25 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_abi::{
-        EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE,
-        SurfaceId, TimestampUs, ValidatedEvents,
+        EventBatchBuf, EventFlags, EventSet, FocusMove, FrameId, InteractionEvent,
+        NV_POINTER_TYPE_MOUSE, SurfaceId, TimestampUs, ValidatedEvent, ValidatedEvents,
     };
+    use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds};
     use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
-    use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+    use nativeview_layout::FocusTraverseFlags;
+    use nativeview_shortcuts::{
+        install_shortcuts_runtime, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings,
+        ShortcutSpec, Shortcuts,
+    };
     use nativeview_store::wire::WireEncoder;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
     use nativeview_tables::tables::{
-        Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode,
-        register_core_tables,
+        register_core_tables, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
+        OverlayLayer, PointerCaptureMode,
     };
     use nativeview_test_support::count_allocs;
+    use nativeview_tv::{SpatialFocusPolicy, TvRuntimeInput};
+    use nv_runtime::{RuntimeBuilder, RuntimeInputCtx, SurfaceRuntime};
 
     const TRACK: NodeId = NodeId::new(2, 0);
     const THUMB: NodeId = NodeId::new(3, 0);
@@ -131,6 +138,211 @@ mod native {
         let mut escape = EventBatchBuf::new();
         escape.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "Escape", "Escape", EventFlags::EMPTY, 27);
         case(c, &mut rt, "escape_close_request", &escape);
+
+        // O(1) non-matching mask fast-path: PointerDown interceptor skipped on 64 KeyDown events.
+        struct NoopPointer;
+        impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for NoopPointer {
+            fn intercept(&mut self, _: &ValidatedEvent<'_>, _: &mut RuntimeInputCtx<'a>) -> Disposition {
+                Disposition::PassThrough
+            }
+        }
+        let mut rt_mask = runtime();
+        let ptr_mask = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+        rt_mask
+            .add_input_interceptor(ptr_mask, Box::new(NoopPointer))
+            .expect("add pointer interceptor");
+        case(c, &mut rt_mask, "non_matching_mask_fast_path", &keys);
+
+        // ShortcutsRuntimeInterceptor pass-through with prevent_default = true.
+        let mut sc_store = NodeStore::new();
+        let mut sc_changes = ChangeSet::default();
+        {
+            let mut tx = sc_store.tx();
+            let provider = tx.create();
+            tx.set_children(NodeId::ROOT, &[provider]);
+            tx.edit::<Shortcuts>(provider).bindings(Some(&ShortcutBindings::new(vec![
+                ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
+                    .allow_in_text_input()
+                    .pack(),
+            ])));
+            tx.commit_into(&mut sc_changes);
+        }
+        struct DirectBenchApp {
+            store: NodeStore,
+            changes: ChangeSet,
+            dirty: bool,
+            unconsumed: bool,
+        }
+        impl RuntimeApp for DirectBenchApp {
+            fn render_frame(&mut self, _: FrameId) -> AppFrame<'_> {
+                if !std::mem::take(&mut self.dirty) {
+                    return AppFrame::Clean;
+                }
+                AppFrame::Direct { changes: &self.changes }
+            }
+            fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+                self.unconsumed = !events.is_empty();
+                black_box(events.len());
+                false
+            }
+            fn take_unconsumed_key(&mut self) -> bool {
+                std::mem::take(&mut self.unconsumed)
+            }
+            fn direct_store(&self) -> Option<&NodeStore> {
+                Some(&self.store)
+            }
+            fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+                Some(&mut self.store)
+            }
+        }
+        let mut rt_sc = RuntimeBuilder::new()
+            .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+            .app(Box::new(DirectBenchApp {
+                store: sc_store,
+                changes: sc_changes,
+                dirty: true,
+                unconsumed: false,
+            }))
+            .build();
+        let _ = install_shortcuts_runtime(&mut rt_sc, PlatformKeyStyle::Apple)
+            .expect("install shortcuts");
+        let _ = rt_sc.tick(0.0).expect("shortcuts tick");
+        let mut cmd_k = EventBatchBuf::new();
+        cmd_k.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "k", "KeyK", EventFlags::MOD_META, 75);
+        assert_eq!(
+            rt_sc
+                .dispatch_events_with_outcome(cmd_k.as_validated())
+                .expect("shortcuts pre-check")
+                .disposition,
+            nv_runtime::Disposition::ConsumedPreventDefault,
+            "shortcuts_pass_through bench must actually match and request prevent_default"
+        );
+        case(c, &mut rt_sc, "shortcuts_pass_through", &cmd_k);
+
+        // TvRuntimeInput + SpatialFocusPolicy D-pad consumption + focus_traverse benchmarks.
+        let build_grid = |spatial: bool| -> (SurfaceRuntime, NodeId) {
+            let mut store = NodeStore::new();
+            let mut changes = ChangeSet::default();
+            let first = {
+                let mut tx = store.tx();
+                let mut rows = Vec::new();
+                let mut first = NodeId::NULL;
+                for _ in 0..4 {
+                    let row = tx.create();
+                    tx.edit::<Layout>(row)
+                        .flex_direction(FlexDirection::Row)
+                        .width(Length::points(480.0))
+                        .height(Length::points(60.0));
+                    let mut cols = Vec::new();
+                    for _ in 0..4 {
+                        let cell = tx.create();
+                        if first.is_null() {
+                            first = cell;
+                        }
+                        tx.edit::<Layout>(cell)
+                            .width(Length::points(100.0))
+                            .height(Length::points(48.0));
+                        tx.edit::<Interaction>(cell)
+                            .focusable(true)
+                            .listeners(EventSet::one(InteractionEvent::Press));
+                        cols.push(cell);
+                    }
+                    tx.set_children(row, &cols);
+                    rows.push(row);
+                }
+                tx.set_children(NodeId::ROOT, &rows);
+                tx.commit_into(&mut changes);
+                first
+            };
+            let mut builder = RuntimeBuilder::new()
+                .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+                .app(Box::new(DirectBenchApp {
+                    store,
+                    changes,
+                    dirty: true,
+                    unconsumed: false,
+                }));
+            if spatial {
+                builder = builder.focus_traversal_policy(Box::new(SpatialFocusPolicy::new()));
+            }
+            let mut rt = builder.build();
+            let _ = rt.tick(0.0).expect("grid tick");
+            (rt, first)
+        };
+
+        let (mut rt_tv, first_tv) = build_grid(true);
+        let _ = TvRuntimeInput::install(&mut rt_tv, |_| true).expect("install tv");
+        let mut focus_init = EventBatchBuf::new();
+        focus_init.push_focus_with_flags(SurfaceId::ROOT, first_tv, ts, EventFlags::FOCUS_VISIBLE);
+        let _ = rt_tv
+            .dispatch_events_with_outcome(focus_init.as_validated())
+            .expect("focus init");
+        let mut dpad_right = EventBatchBuf::new();
+        dpad_right.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
+        let mut dpad_left = EventBatchBuf::new();
+        dpad_left.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);
+        let out_r = rt_tv
+            .dispatch_events_with_outcome(dpad_right.as_validated())
+            .expect("tv right pre-check");
+        assert_eq!(out_r.disposition, nv_runtime::Disposition::ConsumedPreventDefault);
+        let moved_to = rt_tv.focused_node().expect("focused after right");
+        assert_ne!(moved_to, Some(first_tv), "tv_dpad_consume bench must actually move focus");
+        let _ = rt_tv
+            .dispatch_events_with_outcome(dpad_left.as_validated())
+            .expect("tv left pre-check");
+        assert_eq!(rt_tv.focused_node().expect("focused after left"), Some(first_tv));
+        let mut dpad_pair = EventBatchBuf::new();
+        dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
+        dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);
+        case(c, &mut rt_tv, "tv_dpad_consume", &dpad_pair);
+
+        let (mut rt_tab, first_tab) = build_grid(false);
+        let _ = rt_tab
+            .traverse_focus(Some(first_tab), FocusMove::Next, FocusTraverseFlags::NONE)
+            .expect("tab warmup");
+        let (_, tab_allocs) = count_allocs(|| {
+            for _ in 0..100 {
+                black_box(
+                    rt_tab
+                        .traverse_focus(Some(first_tab), FocusMove::Next, FocusTraverseFlags::NONE)
+                        .expect("tab traverse"),
+                );
+            }
+        });
+        assert_eq!(tab_allocs, 0, "focus_traverse/tab_order_policy must not allocate");
+        c.bench_function("focus_traverse/tab_order_policy", |b| {
+            b.iter(|| {
+                black_box(
+                    rt_tab
+                        .traverse_focus(Some(first_tab), FocusMove::Next, FocusTraverseFlags::NONE)
+                        .expect("tab traverse"),
+                )
+            });
+        });
+
+        let (mut rt_sp, first_sp) = build_grid(true);
+        let _ = rt_sp
+            .traverse_focus(Some(first_sp), FocusMove::Right, FocusTraverseFlags::NONE)
+            .expect("spatial warmup");
+        let (_, sp_allocs) = count_allocs(|| {
+            for _ in 0..100 {
+                black_box(
+                    rt_sp
+                        .traverse_focus(Some(first_sp), FocusMove::Right, FocusTraverseFlags::NONE)
+                        .expect("spatial traverse"),
+                );
+            }
+        });
+        assert_eq!(sp_allocs, 0, "focus_traverse/spatial_focus_policy must not allocate");
+        c.bench_function("focus_traverse/spatial_focus_policy", |b| {
+            b.iter(|| {
+                black_box(
+                    rt_sp
+                        .traverse_focus(Some(first_sp), FocusMove::Right, FocusTraverseFlags::NONE)
+                        .expect("spatial traverse"),
+                )
+            });
+        });
     }
 
     criterion_group!(benches, bench_input_dispatch);

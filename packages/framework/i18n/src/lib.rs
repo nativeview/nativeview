@@ -43,7 +43,7 @@ pub use format::{
     ordered_weekdays,
 };
 pub use locale::{
-    IconMirrorPolicy, LocaleId, TextDirection, UnicodeExtensions, UnicodeHourCycle,
+    IconMirrorPolicy, LocaleDirection, LocaleId, UnicodeExtensions, UnicodeHourCycle,
     should_mirror_icon,
 };
 pub use message::{

@@ -13,51 +13,41 @@ use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::Theme;
 
 /// Horizontal text and content alignment for [`super::TableHeaderCell`] and [`super::TableCell`].
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
     #[default]
-    Left,
-    Center,
-    Right,
+    Left = 0,
+    Center = 1,
+    Right = 2,
 }
 
 impl TableAlign {
     #[inline]
     pub(super) const fn text_align(self) -> TextAlign {
-        match self {
-            Self::Left => TextAlign::Left,
-            Self::Center => TextAlign::Center,
-            Self::Right => TextAlign::Right,
-        }
+        [TextAlign::Left, TextAlign::Center, TextAlign::Right][self as usize]
     }
 
     #[inline]
     pub(super) const fn flex_align(self) -> FlexAlign {
-        match self {
-            Self::Left => FlexAlign::FlexStart,
-            Self::Center => FlexAlign::Center,
-            Self::Right => FlexAlign::FlexEnd,
-        }
+        [FlexAlign::FlexStart, FlexAlign::Center, FlexAlign::FlexEnd][self as usize]
     }
 
     #[inline]
     pub(super) const fn flex_justify(self) -> FlexJustify {
-        match self {
-            Self::Left => FlexJustify::FlexStart,
-            Self::Center => FlexJustify::Center,
-            Self::Right => FlexJustify::FlexEnd,
-        }
+        [FlexJustify::FlexStart, FlexJustify::Center, FlexJustify::FlexEnd][self as usize]
     }
 }
 
 /// Cross-platform `<th scope="...">` scope for [`super::TableHeaderCell`].
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableHeaderScope {
     #[default]
-    Col,
-    Row,
-    ColGroup,
-    RowGroup,
+    Col = 0,
+    Row = 1,
+    ColGroup = 2,
+    RowGroup = 3,
 }
 
 impl TableHeaderScope {
@@ -72,12 +62,12 @@ impl TableHeaderScope {
     #[cfg(feature = "web-html")]
     #[inline]
     const fn into_html_scope(self) -> HtmlCellScope {
-        match self {
-            Self::Col => HtmlCellScope::Col,
-            Self::Row => HtmlCellScope::Row,
-            Self::ColGroup => HtmlCellScope::ColGroup,
-            Self::RowGroup => HtmlCellScope::RowGroup,
-        }
+        [
+            HtmlCellScope::Col,
+            HtmlCellScope::Row,
+            HtmlCellScope::ColGroup,
+            HtmlCellScope::RowGroup,
+        ][self as usize]
     }
 }
 
@@ -309,12 +299,3 @@ pub(super) const fn sort_glyph(sort: Option<TableSortDirection>) -> &'static str
     }
 }
 
-#[inline]
-pub(super) fn is_row_activation_key(ev: &KeyEvent) -> bool {
-    let data = ev.data();
-    !data.is_composing
-        && !data.meta
-        && !data.ctrl
-        && !data.alt
-        && matches!(data.key.as_str(), "Enter" | " " | "Space")
-}

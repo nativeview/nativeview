@@ -214,7 +214,7 @@ fn no_duplicate_functions_workspace_wide() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Pre-existing baselined duplicate functions",
-        106,
+        71,
         &report.allowlisted_violations,
     );
 }

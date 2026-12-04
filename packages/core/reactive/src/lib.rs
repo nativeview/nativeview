@@ -30,7 +30,9 @@ pub use boundary::{
     ErrorContext, SuspendGuard, SuspenseContext, UiError, UiErrorReport,
 };
 pub use effect::{
-    batch, create_effect, create_effect_in_scope, flush, untrack, FlushResult, MAX_FLUSH_PASSES,
+    batch, create_effect, create_effect_in_scope, create_effect_with_payload,
+    create_effect_with_payload_in_scope, flush, flush_with_payload, untrack, FlushResult,
+    MAX_FLUSH_PASSES,
 };
 pub use executor::{
     register_drain_hook, spawn, spawn_in_scope, SurfaceWaker, Task, WaitForWork,
@@ -45,8 +47,9 @@ pub use runtime::{
 };
 pub use scope::{
     create_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope,
-    dispose_scope_with_payload, is_scope_alive, on_cleanup, on_node_cleanup, provide_context,
-    provide_context_in_scope, try_use_context, with_context, NodeCleanupFn, ScopeState,
+    dispose_scope_with_payload, is_scope_alive, is_scope_faulted, on_cleanup, on_cleanup_in_scope,
+    on_node_cleanup, on_node_cleanup_in_scope, provide_context, provide_context_in_scope,
+    try_use_context, with_context, NodeCleanupFn, ScopeState,
 };
 pub use shared::{
     use_shared_atom, use_shared_signal, SharedAtom, SharedAtomBridge, SharedAtomHandle,
@@ -56,10 +59,10 @@ pub use signal::{
     Callback, CopyProp, LocalSignal, ReadSignal, Signal, StoredValue, Trigger, WriteSignal,
 };
 pub use state_slab::{
-    callsite_slot_key, combine_type_tag, merge_three_way, slot_key, ConflictPolicy, FlatRes,
+    callsite_slot_key, combine_type_tag, merge_three_way, slot_key, FlatRes, SlabConflictPolicy,
     FlatSlice, FlatSliceIter, FlatState, FlatStateOwned, FlatStr, FlatVec, HydrationReport,
-    MergeOutcome, SlabData, SlotHeader, SnapshotError, StateSlab, SLOT_HEADER_BYTES, SLOT_LIVE,
-    SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC,
-    SNAPSHOT_VERSION,
+    MergeOutcome, SlabData, SlotHeader, SnapshotError, StateSlab, MAX_ZST_VEC_LEN,
+    SLOT_HEADER_BYTES, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE,
+    SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
 };
 pub use store::{FieldSignal, ReactiveStore};

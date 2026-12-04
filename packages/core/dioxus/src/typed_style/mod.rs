@@ -1,44 +1,29 @@
 //! Zero-string-parse typed style attribute (`TypedStyle`) passed directly through Dioxus
-//! `AttributeValue::Any` into `NvMutationWriter`, writing straight into `NodeStore` word tables.
-
-mod apply;
-mod builders;
-mod clear;
-mod ext;
-mod layout_ext;
-mod merge;
-mod paint;
-
-pub use builders::{
-    parse_flex_align, parse_flex_direction, parse_flex_justify, PendingContainerRule,
-    PendingResponsiveRule,
-    PendingStateRule, PendingStylePatch,
-};
-pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
+//! `AttributeValue::Any` into `NvMutationWriter`, backed directly by [`nativeview_style::TypedStyle`].
 
 use std::borrow::Cow;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, IntoAttributeValue};
 use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_store::Length;
-use nativeview_tables::interaction::CursorKind;
-use nativeview_tables::layout_ext::LayoutExt;
+use nativeview_store::{Length, NodeId, Transaction};
+pub use nativeview_style::{
+    pack_media_query, parse_flex_align, parse_flex_direction, parse_flex_justify,
+    PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
+    StyleExtension, StyleOverrideMask, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT,
+};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::layout_ext::{GridTrack, GridTrackPlacement, LayoutDirection, PositionMode};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
-    BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    AlignSelf, BoxShadow, ContainerType, Display, FlexWrap, FontStyle, Overflow, OverflowAnchor,
+    OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign,
+    TextDecoration, UserSelect, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
-use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
-
-use merge::{
-    LayoutExtMask, LayoutMask, StyleMask, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW,
-    L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
-    L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_ALL,
-    L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y, L_WIDTH,
-};
 
 /// Attribute wire name recognized by [`crate::NvMutationWriter`] for direct [`TypedStyle`] props.
 pub const NV_TYPED_STYLE_ATTR: &str = "nv_style";
@@ -67,559 +52,39 @@ impl IntoAttributeValue for ShowOn {
 
 /// Direct binary layout + visual style payload forwarded via Dioxus `AttributeValue::Any`.
 ///
-/// Writes directly into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `Transform`,
-/// `Interaction`, `Responsive`, `GridLayout`, `GridItem`) without formatting or parsing
-/// any CSS strings. Capability-module tables (e.g. `nativeview_motion::Motion`) attach via `nv_table`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypedStyle {
-    pub(crate) layout: LayoutSnapshot,
-    pub(crate) style: VisualSnapshot,
-    pub(crate) layout_mask: LayoutMask,
-    pub(crate) style_mask: StyleMask,
-    pub(crate) layout_ext_mask: LayoutExtMask,
-    pub(crate) overflow_axes: u8,
-    pub flex_wrap: Option<FlexWrap>,
-    pub font_family: Option<Cow<'static, str>>,
-    pub line_height: Option<Length>,
-    pub font_weight: Option<u16>,
-    pub font_style: Option<FontStyle>,
-    pub text_align: Option<TextAlign>,
-    pub white_space: Option<WhiteSpace>,
-    pub overflow_wrap: Option<OverflowWrap>,
-    pub text_decoration: Option<TextDecoration>,
-    pub user_select: Option<UserSelect>,
-    /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
-    pub box_shadows: Option<std::sync::Arc<[BoxShadow]>>,
-    pub(crate) overflow: Option<(Overflow, Overflow)>,
-    pub overscroll_behavior_x: Option<OverscrollBehavior>,
-    pub overscroll_behavior_y: Option<OverscrollBehavior>,
-    pub overflow_anchor: Option<OverflowAnchor>,
-    pub(crate) layout_ext: Option<Box<LayoutExt>>,
-    pub(crate) extension: Option<ext::StyleExtensionBox>,
-    pub transform: Option<Transform2D>,
-    pub background_fill: Option<BackgroundFill>,
-    pub show_on: Option<MediaQuery>,
-    pub responsive: Vec<PendingResponsiveRule>,
-    pub container_rules: Vec<PendingContainerRule>,
-    pub cursor: Option<CursorKind>,
-    pub capture_mode: Option<PointerCaptureMode>,
-    pub pointer_events: Option<PointerEvents>,
-    pub state_rules: Vec<PendingStateRule>,
-}
+/// Thin `#[repr(transparent)]` wrapper around [`nativeview_style::TypedStyle`] adding Dioxus
+/// [`IntoAttributeValue`] integration while dereferencing directly to the shared style payload.
+#[repr(transparent)]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TypedStyle(pub nativeview_style::TypedStyle);
 
-impl Default for TypedStyle {
+impl Deref for TypedStyle {
+    type Target = nativeview_style::TypedStyle;
+
     #[inline]
-    fn default() -> Self {
-        Self::new()
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
-impl TypedStyle {
+impl DerefMut for TypedStyle {
     #[inline]
-    pub fn new() -> Self {
-        Self {
-            layout: LayoutSnapshot::default(),
-            style: VisualSnapshot {
-                text_color: ColorRgba::TRANSPARENT,
-                font_size: 0.0,
-                ..VisualSnapshot::default()
-            },
-            layout_mask: LayoutMask::EMPTY,
-            style_mask: StyleMask::EMPTY,
-            layout_ext_mask: LayoutExtMask::EMPTY,
-            overflow_axes: 0,
-            flex_wrap: None,
-            font_family: None,
-            line_height: None,
-            font_weight: None,
-            font_style: None,
-            text_align: None,
-            white_space: None,
-            overflow_wrap: None,
-            text_decoration: None,
-            user_select: None,
-            box_shadows: None,
-            overflow: None,
-            overscroll_behavior_x: None,
-            overscroll_behavior_y: None,
-            overflow_anchor: None,
-            layout_ext: None,
-            extension: None,
-            transform: None,
-            background_fill: None,
-            show_on: None,
-            responsive: Vec::new(),
-            container_rules: Vec::new(),
-            cursor: None,
-            capture_mode: None,
-            pointer_events: None,
-            state_rules: Vec::new(),
-        }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
+}
 
-    /// Shorthand for [`Self::new()`] with `flex-direction: row`.
+impl From<nativeview_style::TypedStyle> for TypedStyle {
     #[inline]
-    pub fn row() -> Self {
-        Self::new().flex_row()
+    fn from(inner: nativeview_style::TypedStyle) -> Self {
+        Self(inner)
     }
+}
 
-    /// Shorthand for [`Self::new()`] with `flex-direction: column`.
+impl From<TypedStyle> for nativeview_style::TypedStyle {
     #[inline]
-    pub fn col() -> Self {
-        Self::new().flex_col()
-    }
-
-    /// Read-only view of the typed layout properties (mutate via builder methods so field masks
-    /// stay in sync).
-    #[inline]
-    pub const fn layout(&self) -> &LayoutSnapshot {
-        &self.layout
-    }
-
-    /// Read-only view of the typed visual style properties (mutate via builder methods so field
-    /// masks stay in sync).
-    #[inline]
-    pub const fn style(&self) -> &VisualSnapshot {
-        &self.style
-    }
-
-    /// Read-only view of the `(overflow_x, overflow_y)` pair when either axis was set.
-    #[inline]
-    pub const fn overflow_value(&self) -> Option<(Overflow, Overflow)> {
-        self.overflow
-    }
-
-    /// Read-only view of extended layout properties (mutate via builder methods so field masks
-    /// stay in sync).
-    #[inline]
-    pub fn layout_ext(&self) -> Option<&LayoutExt> {
-        self.layout_ext.as_deref()
-    }
-
-    #[inline]
-    pub(super) fn sanitize(v: f32) -> f32 {
-        let max = nativeview_abi::num::MAX_STYLE_SCALAR;
-        if v.is_finite() { v.clamp(-max, max) } else { 0.0 }
-    }
-
-    #[inline]
-    fn sanitize_dim(dim: Dimension) -> Dimension {
-        match dim {
-            Dimension::Auto => Dimension::Auto,
-            Dimension::Points(v) => Dimension::Points(Self::sanitize(v)),
-            Dimension::Percent(v) => Dimension::Percent(Self::sanitize(v)),
-        }
-    }
-
-    #[inline]
-    pub(super) fn ext_mut(&mut self) -> &mut LayoutExt {
-        self.layout_ext
-            .get_or_insert_with(|| Box::new(LayoutExt::default()))
-    }
-
-    // --- Layout dimensions ---
-
-    #[inline]
-    pub fn width(mut self, dim: Dimension) -> Self {
-        self.layout.width = Self::sanitize_dim(dim);
-        self.layout_mask |= L_WIDTH;
-        self
-    }
-
-    #[inline]
-    pub fn width_px(self, v: f32) -> Self {
-        self.width(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn width_pct(self, v: f32) -> Self {
-        self.width(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    #[inline]
-    pub fn width_auto(self) -> Self {
-        self.width(Dimension::Auto)
-    }
-
-    #[inline]
-    pub fn height(mut self, dim: Dimension) -> Self {
-        self.layout.height = Self::sanitize_dim(dim);
-        self.layout_mask |= L_HEIGHT;
-        self
-    }
-
-    #[inline]
-    pub fn height_px(self, v: f32) -> Self {
-        self.height(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn height_pct(self, v: f32) -> Self {
-        self.height(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    #[inline]
-    pub fn height_auto(self) -> Self {
-        self.height(Dimension::Auto)
-    }
-
-    /// Returns explicit pixel `(width, height)` when set via `width_px` / `height_px`.
-    #[inline]
-    pub fn explicit_points_size(&self) -> (Option<f32>, Option<f32>) {
-        let mask = self.layout_mask.bits();
-        let w = if (mask & L_WIDTH) != 0
-            && let Dimension::Points(v) = self.layout.width
-            && v.is_finite()
-            && v > 1.0
-        {
-            Some(v)
-        } else {
-            None
-        };
-        let h = if (mask & L_HEIGHT) != 0
-            && let Dimension::Points(v) = self.layout.height
-            && v.is_finite()
-            && v > 1.0
-        {
-            Some(v)
-        } else {
-            None
-        };
-        (w, h)
-    }
-
-    #[inline]
-    pub fn min_width(mut self, dim: Dimension) -> Self {
-        self.layout.min_width = Self::sanitize_dim(dim);
-        self.layout_mask |= L_MIN_WIDTH;
-        self
-    }
-
-    #[inline]
-    pub fn min_width_px(self, v: f32) -> Self {
-        self.min_width(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn min_width_pct(self, v: f32) -> Self {
-        self.min_width(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    #[inline]
-    pub fn min_height(mut self, dim: Dimension) -> Self {
-        self.layout.min_height = Self::sanitize_dim(dim);
-        self.layout_mask |= L_MIN_HEIGHT;
-        self
-    }
-
-    #[inline]
-    pub fn min_height_px(self, v: f32) -> Self {
-        self.min_height(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn min_height_pct(self, v: f32) -> Self {
-        self.min_height(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    #[inline]
-    pub fn max_width(mut self, dim: Dimension) -> Self {
-        self.layout.max_width = Self::sanitize_dim(dim);
-        self.layout_mask |= L_MAX_WIDTH;
-        self
-    }
-
-    #[inline]
-    pub fn max_width_px(self, v: f32) -> Self {
-        self.max_width(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn max_width_pct(self, v: f32) -> Self {
-        self.max_width(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    #[inline]
-    pub fn max_height(mut self, dim: Dimension) -> Self {
-        self.layout.max_height = Self::sanitize_dim(dim);
-        self.layout_mask |= L_MAX_HEIGHT;
-        self
-    }
-
-    #[inline]
-    pub fn max_height_px(self, v: f32) -> Self {
-        self.max_height(Dimension::Points(Self::sanitize(v).max(0.0)))
-    }
-
-    #[inline]
-    pub fn max_height_pct(self, v: f32) -> Self {
-        self.max_height(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
-    }
-
-    // --- Flexbox layout ---
-
-    #[inline]
-    pub fn flex_direction(mut self, dir: FlexDirection) -> Self {
-        self.layout.flex_direction = dir;
-        self.layout_mask |= L_FLEX_DIR;
-        self
-    }
-
-    #[inline]
-    pub fn flex_direction_str(self, dir: &str) -> Self {
-        self.flex_direction(parse_flex_direction(dir))
-    }
-
-    #[inline]
-    pub fn flex_row(self) -> Self {
-        self.flex_direction(FlexDirection::Row)
-    }
-
-    #[inline]
-    pub fn flex_col(self) -> Self {
-        self.flex_direction(FlexDirection::Column)
-    }
-
-    #[inline]
-    pub fn flex_row_reverse(self) -> Self {
-        self.flex_direction(FlexDirection::RowReverse)
-    }
-
-    #[inline]
-    pub fn flex_col_reverse(self) -> Self {
-        self.flex_direction(FlexDirection::ColumnReverse)
-    }
-
-    #[inline]
-    pub fn flex_wrap(mut self, wrap: FlexWrap) -> Self {
-        self.flex_wrap = Some(wrap);
-        self
-    }
-
-    #[inline]
-    pub fn justify_content(mut self, justify: FlexJustify) -> Self {
-        self.layout.justify_content = justify;
-        self.layout_mask |= L_JUSTIFY;
-        self
-    }
-
-    /// Shorthand for [`Self::justify_content`].
-    #[inline]
-    pub fn justify(self, justify: FlexJustify) -> Self {
-        self.justify_content(justify)
-    }
-
-    #[inline]
-    pub fn justify_content_str(self, justify: &str) -> Self {
-        self.justify_content(parse_flex_justify(justify))
-    }
-
-    #[inline]
-    pub fn align_self(mut self, align: nativeview_tables::tables::AlignSelf) -> Self {
-        self.layout.align_self = align;
-        self.layout_mask |= L_ALIGN_SELF;
-        self
-    }
-
-    #[inline]
-    pub fn align_items(mut self, align: FlexAlign) -> Self {
-        self.layout.align_items = align;
-        self.layout_mask |= L_ALIGN_ITEMS;
-        self
-    }
-
-    /// Shorthand for [`Self::align_items`].
-    #[inline]
-    pub fn align(self, align: FlexAlign) -> Self {
-        self.align_items(align)
-    }
-
-    #[inline]
-    pub fn align_items_str(self, align: &str) -> Self {
-        self.align_items(parse_flex_align(align))
-    }
-
-    /// CSS `flex: <grow>` shorthand (`flex-grow: grow; flex-shrink: 1; flex-basis: 0%`).
-    #[inline]
-    pub fn flex(self, grow: f32) -> Self {
-        self.flex_grow(grow).flex_shrink(1.0).flex_basis_pct(0.0)
-    }
-
-    /// Shorthand for `flex(1.0)` (`flex-grow: 1; flex-shrink: 1; flex-basis: 0%`).
-    #[inline]
-    pub fn flex_1(self) -> Self {
-        self.flex(1.0)
-    }
-
-    #[inline]
-    pub fn flex_grow(mut self, v: f32) -> Self {
-        self.layout.flex_grow = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_FLEX_GROW;
-        self
-    }
-
-    #[inline]
-    pub fn flex_shrink(mut self, v: f32) -> Self {
-        self.layout.flex_shrink = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_FLEX_SHRINK;
-        self
-    }
-
-    #[inline]
-    pub fn gap(mut self, v: f32) -> Self {
-        self.layout.gap = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_GAP;
-        self
-    }
-
-    // --- Box spacing ---
-
-    #[inline]
-    pub fn padding(mut self, v: f32) -> Self {
-        self.layout.padding = EdgeInsets::all(Self::sanitize(v).max(0.0));
-        self.layout_mask |= L_PAD_ALL;
-        self
-    }
-
-    #[inline]
-    pub fn padding_xy(mut self, horizontal: f32, vertical: f32) -> Self {
-        self.layout.padding = EdgeInsets::symmetric(
-            Self::sanitize(vertical).max(0.0),
-            Self::sanitize(horizontal).max(0.0),
-        );
-        self.layout_mask |= L_PAD_ALL;
-        self
-    }
-
-    #[inline]
-    pub fn padding_x(mut self, v: f32) -> Self {
-        let p = Self::sanitize(v).max(0.0);
-        self.layout.padding.left = p;
-        self.layout.padding.right = p;
-        self.layout_mask |= L_PAD_X;
-        self
-    }
-
-    #[inline]
-    pub fn padding_y(mut self, v: f32) -> Self {
-        let p = Self::sanitize(v).max(0.0);
-        self.layout.padding.top = p;
-        self.layout.padding.bottom = p;
-        self.layout_mask |= L_PAD_Y;
-        self
-    }
-
-    #[inline]
-    pub fn padding_top(mut self, v: f32) -> Self {
-        self.layout.padding.top = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_PAD_TOP;
-        self
-    }
-
-    #[inline]
-    pub fn padding_right(mut self, v: f32) -> Self {
-        self.layout.padding.right = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_PAD_RIGHT;
-        self
-    }
-
-    #[inline]
-    pub fn padding_bottom(mut self, v: f32) -> Self {
-        self.layout.padding.bottom = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_PAD_BOTTOM;
-        self
-    }
-
-    #[inline]
-    pub fn padding_left(mut self, v: f32) -> Self {
-        self.layout.padding.left = Self::sanitize(v).max(0.0);
-        self.layout_mask |= L_PAD_LEFT;
-        self
-    }
-
-    #[inline]
-    pub fn padding_insets(mut self, insets: EdgeInsets) -> Self {
-        self.layout.padding = EdgeInsets {
-            top: Self::sanitize(insets.top).max(0.0),
-            right: Self::sanitize(insets.right).max(0.0),
-            bottom: Self::sanitize(insets.bottom).max(0.0),
-            left: Self::sanitize(insets.left).max(0.0),
-        };
-        self.layout_mask |= L_PAD_ALL;
-        self
-    }
-
-    #[inline]
-    pub fn margin(mut self, v: f32) -> Self {
-        self.layout.margin = EdgeInsets::all(Self::sanitize(v));
-        self.layout_mask |= L_MAR_ALL;
-        self
-    }
-
-    #[inline]
-    pub fn margin_xy(mut self, horizontal: f32, vertical: f32) -> Self {
-        self.layout.margin =
-            EdgeInsets::symmetric(Self::sanitize(vertical), Self::sanitize(horizontal));
-        self.layout_mask |= L_MAR_ALL;
-        self
-    }
-
-    #[inline]
-    pub fn margin_x(mut self, v: f32) -> Self {
-        let m = Self::sanitize(v);
-        self.layout.margin.left = m;
-        self.layout.margin.right = m;
-        self.layout_mask |= L_MAR_X;
-        self
-    }
-
-    #[inline]
-    pub fn margin_y(mut self, v: f32) -> Self {
-        let m = Self::sanitize(v);
-        self.layout.margin.top = m;
-        self.layout.margin.bottom = m;
-        self.layout_mask |= L_MAR_Y;
-        self
-    }
-
-    #[inline]
-    pub fn margin_top(mut self, v: f32) -> Self {
-        self.layout.margin.top = Self::sanitize(v);
-        self.layout_mask |= L_MAR_TOP;
-        self
-    }
-
-    #[inline]
-    pub fn margin_right(mut self, v: f32) -> Self {
-        self.layout.margin.right = Self::sanitize(v);
-        self.layout_mask |= L_MAR_RIGHT;
-        self
-    }
-
-    #[inline]
-    pub fn margin_bottom(mut self, v: f32) -> Self {
-        self.layout.margin.bottom = Self::sanitize(v);
-        self.layout_mask |= L_MAR_BOTTOM;
-        self
-    }
-
-    #[inline]
-    pub fn margin_left(mut self, v: f32) -> Self {
-        self.layout.margin.left = Self::sanitize(v);
-        self.layout_mask |= L_MAR_LEFT;
-        self
-    }
-
-    #[inline]
-    pub fn margin_insets(mut self, insets: EdgeInsets) -> Self {
-        self.layout.margin = EdgeInsets {
-            top: Self::sanitize(insets.top),
-            right: Self::sanitize(insets.right),
-            bottom: Self::sanitize(insets.bottom),
-            left: Self::sanitize(insets.left),
-        };
-        self.layout_mask |= L_MAR_ALL;
-        self
+    fn from(wrapper: TypedStyle) -> Self {
+        wrapper.0
     }
 }
 
@@ -630,11 +95,252 @@ impl IntoAttributeValue for TypedStyle {
     }
 }
 
-#[inline]
-pub(crate) fn pack_media_query(q: MediaQuery) -> (u32, u32) {
-    let widths = u32::from(q.min_width_px) | (u32::from(q.max_width_px) << 16);
-    let env = u32::from(q.flags)
-        | ((q.color_scheme as u32) << 8)
-        | ((q.pointer as u32) << 16);
-    (widths, env)
+macro_rules! fwd_builders {
+    ($( $name:ident ( $( $arg:ident : $ty:ty ),* $(,)? ) ; )*) => {
+        $(
+            #[inline]
+            pub fn $name(self, $( $arg : $ty ),*) -> Self {
+                Self(self.0.$name($( $arg ),*))
+            }
+        )*
+    };
+}
+
+impl TypedStyle {
+    #[inline]
+    pub fn new() -> Self {
+        Self(nativeview_style::TypedStyle::new())
+    }
+
+    #[inline]
+    pub fn row() -> Self {
+        Self(nativeview_style::TypedStyle::row())
+    }
+
+    #[inline]
+    pub fn col() -> Self {
+        Self(nativeview_style::TypedStyle::col())
+    }
+
+    #[inline]
+    pub fn merge(&mut self, other: &TypedStyle) -> &mut Self {
+        self.0.merge(&other.0);
+        self
+    }
+
+    #[inline]
+    pub fn merged(self, other: &TypedStyle) -> Self {
+        Self(self.0.merged(&other.0))
+    }
+
+    #[inline]
+    pub fn merge_opt(self, other: Option<&TypedStyle>) -> Self {
+        Self(self.0.merge_opt(other.map(|s| &s.0)))
+    }
+
+    #[inline]
+    pub fn apply_to_tx(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        self.0.apply_to_tx(tx, node);
+    }
+
+    #[inline]
+    pub fn apply_to_tx_with_prev(
+        &self,
+        prev: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+    ) {
+        self.0
+            .apply_to_tx_with_prev(prev.map(|p| &p.0), tx, node, None);
+    }
+
+    #[inline]
+    pub fn apply_style_layers_to_tx(&self, tx: &mut Transaction<'_>, node: NodeId, layers: u8) {
+        self.0.apply_style_layers_to_tx(tx, node, layers, None);
+    }
+
+    #[inline]
+    pub fn clear_diff_from(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+    ) {
+        self.0
+            .clear_diff_from(next.map(|n| &n.0), tx, node, None);
+    }
+
+    fwd_builders! {
+        // Core sizing & flex layout
+        width(dim: Dimension);
+        width_px(v: f32);
+        width_pct(v: f32);
+        width_auto();
+        height(dim: Dimension);
+        height_px(v: f32);
+        height_pct(v: f32);
+        height_auto();
+        min_width(dim: Dimension);
+        min_width_px(v: f32);
+        min_width_pct(v: f32);
+        min_height(dim: Dimension);
+        min_height_px(v: f32);
+        min_height_pct(v: f32);
+        max_width(dim: Dimension);
+        max_width_px(v: f32);
+        max_width_pct(v: f32);
+        max_height(dim: Dimension);
+        max_height_px(v: f32);
+        max_height_pct(v: f32);
+        flex_direction(dir: FlexDirection);
+        flex_direction_str(dir: &str);
+        flex_row();
+        flex_col();
+        flex_row_reverse();
+        flex_col_reverse();
+        flex_wrap(wrap: FlexWrap);
+        justify_content(justify: FlexJustify);
+        justify(justify: FlexJustify);
+        justify_content_str(justify: &str);
+        align_self(align: AlignSelf);
+        align_items(align: FlexAlign);
+        align(align: FlexAlign);
+        align_items_str(align: &str);
+        flex(grow: f32);
+        flex_1();
+        flex_grow(v: f32);
+        flex_shrink(v: f32);
+        gap(v: f32);
+        padding(v: f32);
+        padding_xy(horizontal: f32, vertical: f32);
+        padding_x(v: f32);
+        padding_y(v: f32);
+        padding_top(v: f32);
+        padding_right(v: f32);
+        padding_bottom(v: f32);
+        padding_left(v: f32);
+        padding_insets(insets: EdgeInsets);
+        margin(v: f32);
+        margin_xy(horizontal: f32, vertical: f32);
+        margin_x(v: f32);
+        margin_y(v: f32);
+        margin_top(v: f32);
+        margin_right(v: f32);
+        margin_bottom(v: f32);
+        margin_left(v: f32);
+        margin_insets(insets: EdgeInsets);
+
+        // Extended layout, grid, logical insets, transforms
+        flex_basis(dim: Dimension);
+        flex_basis_px(v: f32);
+        flex_basis_pct(v: f32);
+        aspect_ratio(ratio: f32);
+        position(mode: PositionMode);
+        position_static();
+        position_relative();
+        position_absolute();
+        position_sticky();
+        position_fixed();
+        inset_top(dim: Dimension);
+        inset_top_px(v: f32);
+        inset_right(dim: Dimension);
+        inset_right_px(v: f32);
+        inset_bottom(dim: Dimension);
+        inset_bottom_px(v: f32);
+        inset_left(dim: Dimension);
+        inset_left_px(v: f32);
+        container_type(container_type: ContainerType);
+        container_inline_size();
+        container_size();
+        display(display: Display);
+        display_grid();
+        grid_cols(tracks: impl Into<Vec<GridTrack>>);
+        grid_rows(tracks: impl Into<Vec<GridTrack>>);
+        column_gap(v: f32);
+        row_gap(v: f32);
+        grid_column(placement: GridTrackPlacement);
+        grid_row(placement: GridTrackPlacement);
+        grid_column_span(span: u16);
+        grid_row_span(span: u16);
+        direction(dir: LayoutDirection);
+        rtl();
+        ltr();
+        padding_inline_start(v: f32);
+        padding_inline_end(v: f32);
+        margin_inline_start(v: f32);
+        margin_inline_end(v: f32);
+        transform(tf: Transform2D);
+        translate(x: f32, y: f32);
+        scale(s: f32);
+        scale_xy(sx: f32, sy: f32);
+        rotate(deg: f32);
+        transform_origin(ox: f32, oy: f32);
+
+        // Visual, paint, typography, overflow, interaction, responsive & state rules
+        bg(color: ColorRgba);
+        background(color: ColorRgba);
+        background_fill(fill: BackgroundFill);
+        linear_gradient(angle_deg: f32, stops: impl Into<Vec<GradientStop>>);
+        radial_gradient(center_x: f32, center_y: f32, radius: f32, stops: impl Into<Vec<GradientStop>>);
+        color(color: ColorRgba);
+        text_color(color: ColorRgba);
+        border(width: f32, color: ColorRgba);
+        border_width(width: f32);
+        border_color(color: ColorRgba);
+        radius(radius: f32);
+        border_radius(radius: f32);
+        opacity(opacity: f32);
+        font_size(px: f32);
+        z_index(z: i32);
+        z_index_auto();
+        font_family(family: impl Into<Cow<'static, str>>);
+        line_height(lh: Length);
+        line_height_px(px: f32);
+        line_height_ratio(ratio: f32);
+        font_weight(weight: u16);
+        font_style(style: FontStyle);
+        text_align(align: TextAlign);
+        white_space(mode: WhiteSpace);
+        overflow_wrap(wrap: OverflowWrap);
+        text_decoration(decoration: TextDecoration);
+        user_select(mode: UserSelect);
+        box_shadows(shadows: impl IntoIterator<Item = BoxShadow>);
+        overflow(mode: Overflow);
+        overflow_mode(mode: Overflow);
+        overflow_x(mode: Overflow);
+        overflow_y(mode: Overflow);
+        overscroll_behavior(mode: OverscrollBehavior);
+        overscroll_behavior_x(mode: OverscrollBehavior);
+        overscroll_behavior_y(mode: OverscrollBehavior);
+        overflow_anchor(mode: OverflowAnchor);
+        show_on(query: MediaQuery);
+        at(query: MediaQuery, patch: impl Into<PendingStylePatch>);
+        at_with(query: MediaQuery, build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        at_container(query: ContainerQuery, patch: impl Into<PendingStylePatch>);
+        at_container_with(query: ContainerQuery, build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_compact(patch: impl Into<PendingStylePatch>);
+        on_medium(patch: impl Into<PendingStylePatch>);
+        on_expanded(patch: impl Into<PendingStylePatch>);
+        cursor(cursor: CursorKind);
+        capture_mode(mode: PointerCaptureMode);
+        capture_on_primary_down();
+        pointer_events(mode: PointerEvents);
+        pointer_events_none();
+        on_state(state: InteractionState, patch: impl Into<PendingStylePatch>);
+        on_state_with(state: InteractionState, build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_hover(patch: impl Into<PendingStylePatch>);
+        on_hover_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_active(patch: impl Into<PendingStylePatch>);
+        on_active_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_focus(patch: impl Into<PendingStylePatch>);
+        on_focus_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_focus_visible(patch: impl Into<PendingStylePatch>);
+        on_focus_visible_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_disabled(patch: impl Into<PendingStylePatch>);
+        on_disabled_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        on_drag_over(patch: impl Into<PendingStylePatch>);
+        on_drag_over_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+        drag_over(patch: impl Into<PendingStylePatch>);
+        drag_over_with(build: impl FnOnce(PendingStylePatch) -> PendingStylePatch);
+    }
 }

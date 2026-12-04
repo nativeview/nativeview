@@ -15,6 +15,7 @@ use super::tokens::{
 };
 
 /// Product family member; each brand derives its accent from the shared base scale.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppBrand {
     #[default]
@@ -200,18 +201,7 @@ impl Theme {
 
     /// Compile-time preset lookup (a table index; no color math at runtime).
     pub const fn preset(polarity: Polarity, brand: AppBrand) -> Self {
-        let row = match polarity {
-            Polarity::Light => 0,
-            Polarity::Dark => 1,
-            Polarity::HighContrastLight => 2,
-            Polarity::HighContrastDark => 3,
-        };
-        let col = match brand {
-            AppBrand::Default => 0,
-            AppBrand::Docs => 1,
-            AppBrand::Studio => 2,
-        };
-        Self::PRESETS[row][col]
+        Self::PRESETS[polarity as usize][brand as usize]
     }
 
     /// Generates every token for `polarity` and `brand` from the shared base scales.

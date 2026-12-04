@@ -228,7 +228,7 @@ fn declare_tables_dynamic_does_not_pollute_global_registry() {
     nativeview_store::wire::DeclareTableWire {
         key: dyn_key,
         schema_hash: 0x11,
-        wire_slot: 0,
+        wire_slot: nativeview_store::TableSlot(0),
         storage: 0, // dense
         flags: 0,
         words: 1,
@@ -436,7 +436,7 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
         nativeview_store::wire::DeclareTableWire {
             key: dyn_key,
             schema_hash: 0x100 + idx as u64,
-            wire_slot: idx as u8,
+            wire_slot: nativeview_store::TableSlot(idx as u8),
             storage: 0, // dense
             flags: 0,
             words: 1,

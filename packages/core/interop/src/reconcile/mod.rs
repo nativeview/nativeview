@@ -15,23 +15,27 @@ use nativeview_abi::hash::HashMap;
 /// Lamport logical clock with deterministic peer tie-breaker.
 ///
 /// Ordering compares `counter` first and breaks ties deterministically by `peer_id`.
+#[repr(transparent)]
+#[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct ReconcilePeerId(pub u32);
+
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LogicalClock {
     pub counter: u64,
-    pub peer_id: u32,
+    pub peer_id: ReconcilePeerId,
 }
 
 impl LogicalClock {
     /// Creates a new logical clock at `counter = 0` for `peer_id`.
     #[inline]
     pub const fn new(peer_id: u32) -> Self {
-        Self { counter: 0, peer_id }
+        Self { counter: 0, peer_id: ReconcilePeerId(peer_id) }
     }
 
     /// Creates a logical clock with an explicit `(counter, peer_id)`.
     #[inline]
     pub const fn at(counter: u64, peer_id: u32) -> Self {
-        Self { counter, peer_id }
+        Self { counter, peer_id: ReconcilePeerId(peer_id) }
     }
 
     /// Advances the local clock monotonically (saturating on `u64::MAX`) and returns the new value.
@@ -242,7 +246,7 @@ impl<K: Eq + Hash + Clone, V: PartialEq + Clone> StateReconciler<K, V> {
 
     #[inline]
     pub const fn peer_id(&self) -> u32 {
-        self.clock.peer_id
+        self.clock.peer_id.0
     }
 
     #[inline]

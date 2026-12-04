@@ -13,11 +13,11 @@ use std::mem::{ManuallyDrop, MaybeUninit};
 use nativeview_abi::xxh64;
 use nativeview_store::{Span, SpanPool};
 
-use crate::ids::{next_gen, InlineSubSet, ScopeId, SlotId};
+use crate::ids::{next_gen, ReactiveError, ScopeId, SlotId};
 
 pub use flat_state::{combine_type_tag, FlatState, FlatStateOwned, FlatStr, FlatVec, SlabData};
-pub use flat_vec::{FlatRes, FlatSlice, FlatSliceIter};
-pub use merge::{merge_three_way, ConflictPolicy, MergeOutcome};
+pub use flat_vec::{FlatRes, FlatSlice, FlatSliceIter, MAX_ZST_VEC_LEN};
+pub use merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 pub use snapshot::{
     HydrationReport, SnapshotError, SLOT_HEADER_BYTES, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC,
     SNAPSHOT_VERSION,
@@ -79,6 +79,11 @@ impl SlotHeader {
 
 pub(crate) type MaterializeFn = unsafe fn(&StateSlab, u32, *mut ());
 pub(crate) type WriteFromPtrFn = unsafe fn(&mut StateSlab, u32, *mut ()) -> bool;
+pub(crate) type ValidateFn = fn(SlabData<'_>) -> bool;
+
+fn reject_slot_data(_: SlabData<'_>) -> bool {
+    false
+}
 
 unsafe fn write_owned<T: FlatState>(slab: &mut StateSlab, slot_idx: u32, src: *mut ()) -> bool {
     // SAFETY: Caller verified `meta.rust_type_id == TypeId::of::<T>()` and passed a pointer to
@@ -89,14 +94,14 @@ unsafe fn write_owned<T: FlatState>(slab: &mut StateSlab, slot_idx: u32, src: *m
 
 pub(crate) struct SlotMeta {
     pub(crate) generation: u32,
-    pub(crate) version: u64,
-    pub(crate) subs: InlineSubSet,
     pub(crate) owner_scope: ScopeId,
     pub(crate) word_span: Span<u32>,
     pub(crate) byte_span: Span<u8>,
     pub(crate) rust_type_id: TypeId,
     pub(crate) materialize: Option<MaterializeFn>,
     pub(crate) write_from_ptr: Option<WriteFromPtrFn>,
+    pub(crate) validate: ValidateFn,
+    pub(crate) hydrated_from_default: bool,
 }
 
 /// Deterministic flat reactive state slab owned by [`crate::ReactiveRuntime`].
@@ -146,6 +151,15 @@ impl StateSlab {
             .count()
     }
 
+    /// Number of live non-volatile slots included in [`Self::dump_persisted`].
+    #[inline]
+    pub fn persisted_slot_count(&self) -> usize {
+        self.headers
+            .iter()
+            .filter(|h| (h.flags & SLOT_LIVE) != 0 && (h.flags & SLOT_VOLATILE) == 0)
+            .count()
+    }
+
     #[inline]
     pub fn compaction_count(&self) -> usize {
         self.compactions
@@ -176,6 +190,11 @@ impl StateSlab {
         self.pending_hot_reload.is_some()
     }
 
+    #[inline]
+    pub(crate) fn has_pending_hydration(&self) -> bool {
+        self.pending_hot_reload.is_some() || self.pending_snapshot.is_some()
+    }
+
     /// Allocates a new flat slot for `T`, adopting from `pending_hot_reload` or `pending_snapshot`
     /// when `(key, T::TYPE_TAG)` matches and validates.
     pub(crate) fn alloc_slot<T: FlatState>(
@@ -194,21 +213,8 @@ impl StateSlab {
         let storage_flag = if uses_bytes { SLOT_STORAGE_BYTES } else { 0 };
         let final_flags = (flags & !(SLOT_LIVE | SLOT_STORAGE_BYTES)) | SLOT_LIVE | storage_flag;
 
-        let (adopted_words, adopted_bytes) = self.resolve_hydration::<T>(key);
-
-        let (word_span, byte_span, offset, len) = if uses_bytes {
-            let src = adopted_bytes
-                .as_deref()
-                .unwrap_or(self.scratch_bytes.as_slice());
-            let span = self.bytes.replace(Span::EMPTY, src);
-            (Span::EMPTY, span, span.off(), span.len())
-        } else {
-            let src = adopted_words
-                .as_deref()
-                .unwrap_or(self.scratch_words.as_slice());
-            let span = self.words.replace(Span::EMPTY, src);
-            (span, Span::EMPTY, span.off(), span.len())
-        };
+        let (word_span, byte_span, offset, len, missed_default) =
+            self.hydrate_or_write_spans::<T>(key, Span::EMPTY, Span::EMPTY);
 
         let header = SlotHeader {
             key,
@@ -223,31 +229,71 @@ impl StateSlab {
             let generation = self.meta[i].generation;
             self.headers[i] = header;
             let m = &mut self.meta[i];
-            m.version = m.version.wrapping_add(1).max(1);
-            m.subs.clear();
             m.owner_scope = owner_scope;
             m.word_span = word_span;
             m.byte_span = byte_span;
             m.rust_type_id = TypeId::of::<T>();
             m.materialize = materialize;
             m.write_from_ptr = Some(write_owned::<T>);
+            m.validate = T::validate_slab_bytes;
+            m.hydrated_from_default = missed_default;
             SlotId::new(idx, generation)
         } else {
             let idx = u32::try_from(self.headers.len()).expect("StateSlab slot limit exceeded");
             self.headers.push(header);
             self.meta.push(SlotMeta {
                 generation: 1,
-                version: 1,
-                subs: InlineSubSet::new(),
                 owner_scope,
                 word_span,
                 byte_span,
                 rust_type_id: TypeId::of::<T>(),
                 materialize,
                 write_from_ptr: Some(write_owned::<T>),
+                validate: T::validate_slab_bytes,
+                hydrated_from_default: missed_default,
             });
             SlotId::new(idx, 1)
         }
+    }
+
+    /// Updates a live slot's stable persistence key (`SLOT_PERSIST`), rolling back any spurious
+    /// `defaults_used` increment from the initial callsite key miss and re-running hydration
+    /// against `pending_hot_reload` / `pending_snapshot` with zero intermediate `Vec` copies.
+    /// Returns `true` iff the slot's stored payload changed.
+    pub(crate) fn persist_and_rehydrate<T: FlatState>(&mut self, id: SlotId, key: u64) -> bool {
+        if !self.is_alive(id) {
+            return false;
+        }
+        let i = id.index as usize;
+        self.headers[i].key = key;
+        self.headers[i].flags = (self.headers[i].flags | SLOT_PERSIST) & !SLOT_VOLATILE;
+        if self.pending_hot_reload.is_none() && self.pending_snapshot.is_none() {
+            return false;
+        }
+        if self.meta[i].hydrated_from_default {
+            self.hydration_report.defaults_used =
+                self.hydration_report.defaults_used.saturating_sub(1);
+            self.meta[i].hydrated_from_default = false;
+        }
+        let old_word_span = self.meta[i].word_span;
+        let old_byte_span = self.meta[i].byte_span;
+        if T::USES_BYTE_SLAB {
+            self.scratch_bytes.clear();
+            self.scratch_bytes
+                .extend_from_slice(self.bytes.get(old_byte_span));
+        } else {
+            self.scratch_words.clear();
+            self.scratch_words
+                .extend_from_slice(self.words.get(old_word_span));
+        }
+        let (word_span, byte_span, offset, len, missed_default, changed) =
+            self.rehydrate_existing_spans::<T>(key, old_word_span, old_byte_span);
+        self.meta[i].word_span = word_span;
+        self.meta[i].byte_span = byte_span;
+        self.meta[i].hydrated_from_default = missed_default;
+        self.headers[i].offset = offset;
+        self.headers[i].len = len;
+        changed
     }
 
     #[inline]
@@ -291,7 +337,6 @@ impl StateSlab {
         self.meta[i].byte_span = new_span;
         self.headers[i].offset = new_span.off();
         self.headers[i].len = new_span.len();
-        self.meta[i].version = self.meta[i].version.wrapping_add(1);
         true
     }
 
@@ -305,7 +350,6 @@ impl StateSlab {
         self.meta[i].word_span = new_span;
         self.headers[i].offset = new_span.off();
         self.headers[i].len = new_span.len();
-        self.meta[i].version = self.meta[i].version.wrapping_add(1);
         true
     }
 
@@ -328,17 +372,42 @@ impl StateSlab {
         }
     }
 
+    #[inline]
+    pub(crate) fn has_materialize(&self, id: SlotId) -> bool {
+        self.is_alive(id) && self.meta[id.index as usize].materialize.is_some()
+    }
+
+    /// Ensures a live flat slot created via `Signal::new_flat` has its `FlatStateOwned`
+    /// materializer installed before exposing `ReadSignal<T>` or `WriteSignal<T>`.
+    #[inline]
+    pub(crate) fn ensure_materialize<T: FlatStateOwned>(
+        &mut self,
+        id: SlotId,
+        mat: MaterializeFn,
+    ) {
+        if self.is_alive(id) {
+            let m = &mut self.meta[id.index as usize];
+            if m.rust_type_id == TypeId::of::<T>() && m.materialize.is_none() {
+                m.materialize = Some(mat);
+            }
+        }
+    }
+
     /// Type-checked zero-alloc write from owned `T` for `WriteSignal<T>`.
-    pub(crate) fn try_write_erased<T: 'static>(&mut self, id: SlotId, value: T) -> Result<bool, T> {
+    pub(crate) fn try_write_erased<T: 'static>(
+        &mut self,
+        id: SlotId,
+        value: T,
+    ) -> Result<bool, (T, ReactiveError)> {
         if !self.is_alive(id) {
-            return Err(value);
+            return Err((value, ReactiveError::Disposed));
         }
         let m = &self.meta[id.index as usize];
         if m.rust_type_id != TypeId::of::<T>() {
-            return Err(value);
+            return Err((value, ReactiveError::TypeMismatch));
         }
         let Some(f) = m.write_from_ptr else {
-            return Err(value);
+            return Err((value, ReactiveError::TypeMismatch));
         };
         let mut boxed_val = ManuallyDrop::new(value);
         // SAFETY: `m.rust_type_id == TypeId::of::<T>()` guarantees `f` was instantiated for `T`
@@ -356,15 +425,6 @@ impl StateSlab {
         true
     }
 
-    #[inline]
-    pub(crate) fn set_slot_key(&mut self, id: SlotId, key: u64) -> bool {
-        if !self.is_alive(id) {
-            return false;
-        }
-        self.headers[id.index as usize].key = key;
-        true
-    }
-
     /// Releases a flat slot, frees its backing span, bumps generation, and recycles its index.
     pub(crate) fn free_slot(&mut self, id: SlotId) -> bool {
         if !self.is_alive(id) {
@@ -379,27 +439,31 @@ impl StateSlab {
             self.words.free(sp);
         }
         self.headers[i] = SlotHeader::EMPTY;
-        self.meta[i].subs.clear();
         self.meta[i].generation = next_gen(self.meta[i].generation);
         self.meta[i].materialize = None;
         self.meta[i].write_from_ptr = None;
+        self.meta[i].validate = reject_slot_data;
+        self.meta[i].hydrated_from_default = false;
         self.free_slots.push_back(id.index);
         true
     }
 
-    /// Compacts `words` and/or `bytes` strictly when dead space exceeds 25% (`live * 4 < data.len() * 3`).
+    /// Compacts `words` and/or `bytes` strictly when freed dead span capacity exceeds 25%
+    /// (`live_capacity * 4 < data.len() * 3`), ignoring power-of-two size-class rounding.
     pub fn compact_if_fragmented(&mut self) -> bool {
         let words_frag = !self.words.data().is_empty()
-            && self.words.live().saturating_mul(4) < self.words.data().len().saturating_mul(3);
+            && self.words.live_capacity().saturating_mul(4)
+                < self.words.data().len().saturating_mul(3);
         let bytes_frag = !self.bytes.data().is_empty()
-            && self.bytes.live().saturating_mul(4) < self.bytes.data().len().saturating_mul(3);
+            && self.bytes.live_capacity().saturating_mul(4)
+                < self.bytes.data().len().saturating_mul(3);
         if !words_frag && !bytes_frag {
             return false;
         }
 
         if words_frag {
             let mut fresh = SpanPool::<u32>::default();
-            let _ = fresh.try_reserve_data(self.words.live());
+            let _ = fresh.try_reserve_data(self.words.live_capacity());
             for i in 0..self.headers.len() {
                 let hdr = &mut self.headers[i];
                 if (hdr.flags & SLOT_LIVE) != 0 && (hdr.flags & SLOT_STORAGE_BYTES) == 0 {
@@ -415,7 +479,7 @@ impl StateSlab {
 
         if bytes_frag {
             let mut fresh = SpanPool::<u8>::default();
-            let _ = fresh.try_reserve_data(self.bytes.live());
+            let _ = fresh.try_reserve_data(self.bytes.live_capacity());
             for i in 0..self.headers.len() {
                 let hdr = &mut self.headers[i];
                 if (hdr.flags & SLOT_LIVE) != 0 && (hdr.flags & SLOT_STORAGE_BYTES) != 0 {

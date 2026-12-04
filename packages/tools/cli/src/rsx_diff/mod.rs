@@ -16,13 +16,14 @@
 pub(crate) mod attrs;
 pub mod cache;
 pub(crate) mod eval;
-mod lexer;
+pub(crate) mod lexer;
 mod matcher;
 mod parser;
 pub(crate) mod patch;
 mod strings;
-mod typed_style_chain;
+pub(crate) mod typed_style_chain;
 mod value_lower;
+pub(crate) mod workspace;
 
 #[cfg(test)]
 pub(crate) mod fixture;

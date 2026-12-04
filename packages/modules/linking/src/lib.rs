@@ -51,7 +51,7 @@ pub enum LinkingEvent {
 
 /// Decodes a host push event if it belongs to [`NV_MOD_LINKING_SERVICE_ID`].
 pub fn decode_linking_event(push: &HostPushEvent) -> Result<Option<LinkingEvent>, ServiceError> {
-    if push.service_id != NV_MOD_LINKING_SERVICE_ID.0 {
+    if push.service_id.0 != NV_MOD_LINKING_SERVICE_ID.0 {
         return Ok(None);
     }
     if push.event_id != EVENT_URL_RECEIVED || !push.payload.is_empty() {

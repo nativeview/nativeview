@@ -1,0 +1,29 @@
+[package]
+name = "nativeview-style"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Framework-agnostic TypedStyle builder, Arc-shared state/media/container rules, and O(1) StyleOverrideMask application directly onto NodeStore word tables."
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "style"]
+categories = ["gui"]
+
+[dependencies]
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "style_bench"
+harness = false
+
+[lints]
+workspace = true

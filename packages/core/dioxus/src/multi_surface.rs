@@ -221,6 +221,10 @@ impl<A: DioxusMultiSurfaceApp> NvApp for DioxusMultiSurfaceNvApp<A> {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn poll_work(&mut self, waker: &std::task::Waker) -> bool {
         self.surface.poll_work(waker)
     }

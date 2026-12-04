@@ -2,7 +2,7 @@
 
 use dioxus_core_macro::Props;
 use nativeview_dioxus::prelude::*;
-use nativeview_mdx::{Block, ListItem, TableAlign};
+use nativeview_mdx::{Block, ListItem, MdxTableAlign};
 
 use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
@@ -273,7 +273,7 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
 
 #[component]
 fn TableView(
-    alignments: Vec<TableAlign>,
+    alignments: Vec<MdxTableAlign>,
     headers: Vec<Vec<nativeview_mdx::Inline>>,
     rows: Vec<Vec<Vec<nativeview_mdx::Inline>>>,
     scope_key: String,
@@ -282,10 +282,10 @@ fn TableView(
     let theme = nativeview_ui::use_theme();
 
     let cell_align = |col: usize| -> UiTableAlign {
-        match alignments.get(col).copied().unwrap_or(TableAlign::None) {
-            TableAlign::Center => UiTableAlign::Center,
-            TableAlign::Right => UiTableAlign::Right,
-            TableAlign::Left | TableAlign::None => UiTableAlign::Left,
+        match alignments.get(col).copied().unwrap_or(MdxTableAlign::None) {
+            MdxTableAlign::Center => UiTableAlign::Center,
+            MdxTableAlign::Right => UiTableAlign::Right,
+            MdxTableAlign::Left | MdxTableAlign::None => UiTableAlign::Left,
         }
     };
 

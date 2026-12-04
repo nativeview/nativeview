@@ -144,11 +144,15 @@ impl FrameWaker {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct FrameTickMask(u64);
+
 /// Slot-indexed registry of [`FrameTickHook`] participants with an O(1) idle bitmask.
 pub struct FrameTickRegistry {
     hooks: Vec<Box<dyn FrameTickHook>>,
     /// Bit `i` is set while slot `i` (`i < 64`) is scheduled to tick.
-    active_mask: u64,
+    active_mask: FrameTickMask,
     /// Per-slot active flags for overflow slots (`idx >= 64`); empty unless `hooks.len() > 64`.
     overflow_active: Vec<bool>,
     /// External wakeups for slots `0..64` from [`FrameWaker`].
@@ -169,7 +173,7 @@ impl FrameTickRegistry {
     pub fn new() -> Self {
         Self {
             hooks: Vec::new(),
-            active_mask: 0,
+            active_mask: FrameTickMask(0),
             overflow_active: Vec::new(),
             woken_mask: Arc::new(AtomicU64::new(0)),
             woken_overflow: Arc::new(AtomicBool::new(false)),
@@ -195,7 +199,7 @@ impl FrameTickRegistry {
         }
         Self {
             hooks,
-            active_mask,
+            active_mask: FrameTickMask(active_mask),
             overflow_active,
             woken_mask: Arc::new(AtomicU64::new(0)),
             woken_overflow: Arc::new(AtomicBool::new(false)),
@@ -219,7 +223,7 @@ impl FrameTickRegistry {
         self.hooks.push(hook);
         if idx < 64 {
             if active {
-                self.active_mask |= 1u64 << idx;
+                self.active_mask.0 |= 1u64 << idx;
             }
         } else {
             self.overflow_active.push(active);
@@ -250,7 +254,7 @@ impl FrameTickRegistry {
             } else {
                 (1u64 << self.hooks.len()) - 1
             };
-            self.active_mask |= woken & valid_mask;
+            self.active_mask.0 |= woken & valid_mask;
         }
         if self.woken_overflow.swap(false, Ordering::AcqRel) && !self.overflow_active.is_empty() {
             self.overflow_active.fill(true);
@@ -270,7 +274,7 @@ impl FrameTickRegistry {
         if self.has_pending_wakes() {
             self.drain_woken();
         }
-        self.active_mask != 0 || self.overflow_active.iter().any(|&a| a)
+        self.active_mask.0 != 0 || self.overflow_active.iter().any(|&a| a)
     }
 
     /// Refreshes the active bitmask from every registered hook's [`FrameTickHook::is_active`]
@@ -291,8 +295,8 @@ impl FrameTickRegistry {
                 self.overflow_active[idx - 64] |= active;
             }
         }
-        self.active_mask |= mask;
-        self.active_mask != 0 || self.overflow_active.iter().any(|&a| a)
+        self.active_mask.0 |= mask;
+        self.active_mask.0 != 0 || self.overflow_active.iter().any(|&a| a)
     }
 
     /// Ticks only active participants, keeping each slot active while `tick()` returns `true` OR
@@ -304,7 +308,7 @@ impl FrameTickRegistry {
             self.drain_woken();
         }
         let mut requested = false;
-        let mut remaining = self.active_mask;
+        let mut remaining = self.active_mask.0;
         let mut next_mask = 0u64;
         while remaining != 0 {
             let idx = remaining.trailing_zeros() as usize;
@@ -316,7 +320,7 @@ impl FrameTickRegistry {
                 next_mask |= 1u64 << idx;
             }
         }
-        self.active_mask = next_mask;
+        self.active_mask.0 = next_mask;
 
         for (offset, active) in self.overflow_active.iter_mut().enumerate() {
             if *active {

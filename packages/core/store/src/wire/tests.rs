@@ -272,7 +272,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
         crate::wire::DeclareTableWire {
             key: nativeview_abi::Key64(key),
             schema_hash,
-            wire_slot,
+            wire_slot: crate::table::TableSlot(wire_slot),
             storage,
             flags,
             words,

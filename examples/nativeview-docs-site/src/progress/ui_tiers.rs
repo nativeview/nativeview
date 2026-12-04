@@ -8,7 +8,7 @@ use nativeview_ui::{
     TableHeaderCell, TableRow,
 };
 
-use super::data::{PROGRESS_DEFERRED, PROGRESS_TRAPS, PROGRESS_UI_TIERS};
+use super::data::{PROGRESS_DEFERRED, PROGRESS_UI_TIERS};
 
 fn status_badge_variant(status: &str) -> BadgeVariant {
     match status {

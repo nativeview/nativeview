@@ -105,10 +105,10 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let stats = BackendApplyStats {
             op_count,
             mutation_count: self.last_mutations.len() as u32,
-            decode_us: 0,
-            layout_us,
-            diff_us,
-            mount_us: 0,
+            decode_us: nativeview_abi::DurationUs::ZERO,
+            layout_us: nativeview_abi::DurationUs(layout_us),
+            diff_us: nativeview_abi::DurationUs(diff_us),
+            mount_us: nativeview_abi::DurationUs::ZERO,
         };
         (stats, outcome)
     }

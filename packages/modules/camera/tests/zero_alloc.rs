@@ -204,12 +204,12 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
                 Some(0)
             );
             let neg = negotiate_format(&formats, &satisfied);
-            assert_eq!(neg.format_id, Some(2));
+            assert_eq!(neg.format_id.map(|v| v.0), Some(2));
             assert!(neg.warnings.is_empty());
 
             let mut warn_count = 0usize;
             let sum = negotiate_format_with_sink(&formats, &unsatisfied, |_| warn_count += 1);
-            assert_eq!(sum.format_index, Some(1));
+            assert_eq!(sum.format_index.map(|v| v.0), Some(1));
             assert_eq!(warn_count, 1);
 
             let resolved_dims = resolve_max_photo_dimensions(

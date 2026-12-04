@@ -283,3 +283,56 @@ fn spawn_in_scope_survives_leaf_unmount_and_cancels_on_provider_unmount() {
     rt.run(|| assert!(!task.is_alive()));
     assert!(dropped.get());
 }
+
+#[test]
+fn spawn_with_synchronous_same_thread_waker_checking_has_dirty_work_does_not_borrow_conflict() {
+    thread_local! {
+        static TEST_RT: std::cell::RefCell<Option<ReactiveRuntime>> = const { std::cell::RefCell::new(None) };
+    }
+
+    struct ReentrantWaker {
+        checked: AtomicBool,
+    }
+    impl Wake for ReentrantWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            TEST_RT.with(|cell| {
+                if let Some(rt) = cell.borrow().as_ref() {
+                    let _ = rt.has_dirty_work();
+                    self.checked.store(true, Ordering::Release);
+                }
+            });
+        }
+    }
+
+    let rw = Arc::new(ReentrantWaker {
+        checked: AtomicBool::new(false),
+    });
+    let waker = Waker::from(Arc::clone(&rw));
+
+    TEST_RT.with(|cell| {
+        *cell.borrow_mut() = Some(ReactiveRuntime::new());
+    });
+
+    // Arm `host_waker` via `poll_work`, then spawn a task on the same thread!
+    TEST_RT.with(|cell| {
+        let borrow = cell.borrow();
+        let rt = borrow.as_ref().expect("rt");
+        assert!(!rt.poll_work(&waker));
+        rt.run(|| {
+            let task = spawn(async {}).expect("spawn succeeds");
+            assert!(task.is_alive());
+        });
+    });
+
+    TEST_RT.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+
+    assert!(
+        rw.checked.load(Ordering::Acquire),
+        "re-entrant same-thread waker calling rt.has_dirty_work() must run cleanly outside core borrow"
+    );
+}

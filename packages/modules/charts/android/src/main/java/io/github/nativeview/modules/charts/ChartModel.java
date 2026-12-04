@@ -373,9 +373,8 @@ public final class ChartModel {
             }
             // Verify XXH64 content_hash BEFORE streaming/allocating ops so forged or corrupted
             // buffers fail fast with zero model allocations.
-            final int hashLo = readI32Le(buf, offset + 4);
-            final int hashHi = readI32Le(buf, offset + 8);
-            final long expectedHash = (hashLo & 0xFFFF_FFFFL) | ((long) hashHi << 32);
+            final ByteBuffer le = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            final long expectedHash = (le.getInt(offset + 4) & 0xFFFF_FFFFL) | ((long) le.getInt(offset + 8) << 32);
             if (hashWords(buf, offset + 12, length - 12) != expectedHash) {
                 return null;
             }
@@ -480,11 +479,6 @@ public final class ChartModel {
         final String ariaLabel = reader.text(table, row, NvChartsTables.Chart.ARIA_LABEL);
         final Selection selected = decodeSelection(table, row);
         return new ChartModel(spec, palette, title, ariaLabel, selected);
-    }
-
-    private static int readI32Le(ByteBuffer buf, int pos) {
-        final int v = buf.getInt(pos);
-        return buf.order() == ByteOrder.LITTLE_ENDIAN ? v : Integer.reverseBytes(v);
     }
 
     private static long hashWords(ByteBuffer buf, int offset, int length) {

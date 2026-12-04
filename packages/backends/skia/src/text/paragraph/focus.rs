@@ -2,7 +2,9 @@
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::{FocusRecoveryResult, LayoutRect};
-use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout::{
+    FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags, StoreLayoutEngine,
+};
 use nativeview_store::NodeStore;
 use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
@@ -22,6 +24,39 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn focused_node(&self) -> Option<NodeId> {
         self.focused_node
+    }
+
+    /// Installs a custom [`FocusTraversalPolicy`] on this backend's scene.
+    #[inline]
+    pub fn set_focus_traversal_policy(&mut self, policy: Box<dyn FocusTraversalPolicy>) {
+        self.layout_tree
+            .scene_mut()
+            .set_focus_traversal_policy(policy);
+    }
+
+    /// Computes the next focus target in `direction` under the scene's installed
+    /// [`FocusTraversalPolicy`], revealing the resolved target via [`Self::scroll_into_view`]
+    /// (inline paragraph bounds, live animated transforms, compositor scroll sync, and overlays)
+    /// when `SCROLL_INTO_VIEW` is requested.
+    pub fn traverse_focus(
+        &mut self,
+        store: &NodeStore,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+    ) -> FocusTraversalOutcome {
+        let mut outcome = self.layout_tree.scene_mut().traverse_focus(
+            store,
+            current,
+            direction,
+            flags.without(FocusTraverseFlags::SCROLL_INTO_VIEW),
+        );
+        if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
+            && let Some(target) = outcome.target
+        {
+            outcome.scrolled = self.scroll_into_view(store, target);
+        }
+        outcome
     }
 
     /// Returns `true` when any registered [`SkiaEditHandler`] owns `node_id`.

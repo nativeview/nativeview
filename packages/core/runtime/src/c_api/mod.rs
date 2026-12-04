@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nativeview_abi::{
-    NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi, NvRuntimeConfig,
-    NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn, NvSceneView,
-    NvStrSlice, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS,
-    NV_RUNTIME_SCHEMA_HASH,
+    FocusMove, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi,
+    NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn,
+    NvSceneView, NvStrSlice, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION,
+    NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_engine::Viewport;
+use nativeview_layout::FocusTraverseFlags;
 use nativeview_engine::app::format_panic_payload;
 
 use crate::app::CAbiAppAdapter;
@@ -279,6 +280,27 @@ unsafe extern "C" fn rt_dispatch_events(
     })
 }
 
+unsafe extern "C" fn rt_dispatch_events_ex(
+    handle: NvRuntimeHandle,
+    batch: NvEventBatch,
+    out_changed: *mut u32,
+    out_disposition: *mut u32,
+) -> i32 {
+    with_runtime("nv_runtime::dispatch_events_ex", handle, |rt| {
+        // SAFETY: Caller guarantees `batch` points to valid `NvEvent`s and bytes for the call.
+        let events = unsafe { ValidatedEvents::try_from_raw(batch) }.map_err(|_| {
+            RuntimeError::InvalidArg("invalid NvEventBatch (null pointer, bad span or UTF-8)")
+        })?;
+        let outcome = rt.dispatch_events_with_outcome_shared(events)?;
+        // SAFETY: Both out pointers are null or valid caller out slots.
+        unsafe {
+            write_opt(out_changed, u32::from(outcome.any_changed()));
+            write_opt(out_disposition, crate::input::disposition_to_abi(outcome.disposition));
+        }
+        Ok(())
+    })
+}
+
 unsafe extern "C" fn rt_hit_test(
     handle: NvRuntimeHandle,
     x: f32,
@@ -305,6 +327,33 @@ unsafe extern "C" fn rt_hit_test_painted(
         let hit = rt.hit_test_painted(x, y)?;
         // SAFETY: `out` is a non-null caller out slot.
         unsafe { out.write(hit.unwrap_or(NodeId::NULL)) };
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn rt_focus_traverse(
+    handle: NvRuntimeHandle,
+    current_focused: NodeId,
+    direction: u8,
+    flags: u32,
+    out_target: *mut NodeId,
+    out_flags: *mut u32,
+) -> i32 {
+    with_runtime("nv_runtime::focus_traverse", handle, |rt| {
+        let out_target_ptr = required(out_target, "null out_target")?;
+        let Some(dir) = FocusMove::try_from_u8(direction) else {
+            return Err(RuntimeError::InvalidArg("invalid focus_traverse direction"));
+        };
+        let Some(parsed_flags) = FocusTraverseFlags::from_bits(flags) else {
+            return Err(RuntimeError::InvalidArg("invalid focus_traverse flags"));
+        };
+        let current = (!current_focused.is_null()).then_some(current_focused);
+        let outcome = rt.traverse_focus_shared(current, dir, parsed_flags)?;
+        // SAFETY: `out_target_ptr` is validated non-null; `out_flags` may be null.
+        unsafe {
+            out_target_ptr.write(outcome.target.unwrap_or(NodeId::NULL));
+            write_opt(out_flags, outcome.out_flags().bits());
+        }
         Ok(())
     })
 }
@@ -481,6 +530,8 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     attach_module: module::rt_attach_module,
     module_reload: module::rt_module_reload,
     load_app_module_symbol: app_files::rt_load_app_module_symbol,
+    focus_traverse: rt_focus_traverse,
+    dispatch_events_ex: rt_dispatch_events_ex,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

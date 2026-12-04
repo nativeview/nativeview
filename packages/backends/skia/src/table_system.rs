@@ -526,8 +526,7 @@ impl SkiaTableRegistry {
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn SkiaTableSystem>> { self.slots.get(slot) }
     #[inline] pub fn iter(&self) -> SkiaTableSystemsIter<'_> { self.slots.iter() }
     #[inline] pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
-        let reg = self.slots.registered_mask();
-        if reg == 0 { 0 } else { store.node_tables(node).raw() & reg }
+        self.slots.active_mask(store, node)
     }
 
     #[inline]

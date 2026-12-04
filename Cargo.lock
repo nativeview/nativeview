@@ -2874,9 +2874,29 @@ dependencies = [
  "dioxus-core",
  "nativeview-abi",
  "nativeview-dioxus",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+]
+
+[[package]]
+name = "nativeview-app"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hot-reload",
+ "nativeview-interop",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
 ]
 
 [[package]]
@@ -2989,16 +3009,19 @@ dependencies = [
  "criterion",
  "crossbeam-channel",
  "nativeview-abi",
+ "nativeview-app",
  "nativeview-backend-skia",
  "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-layout",
+ "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-wire",
  "skia-safe",
  "softbuffer",
@@ -3034,14 +3057,17 @@ dependencies = [
  "criterion",
  "js-sys",
  "nativeview-abi",
+ "nativeview-app",
  "nativeview-backend-web",
  "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-wire-core",
  "wasm-bindgen",
  "web-sys",
@@ -3081,9 +3107,12 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-tv",
+ "nativeview-view-syntax",
  "serde",
  "serde_json",
  "taffy",
+ "toml",
 ]
 
 [[package]]
@@ -3261,6 +3290,7 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-codegen",
  "nativeview-engine",
+ "nativeview-hot-reload",
  "nativeview-linking",
  "nativeview-mdx",
  "nativeview-runtime",
@@ -3268,6 +3298,7 @@ dependencies = [
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view-syntax",
  "nativeview-wire",
  "notify",
  "serde",
@@ -3408,6 +3439,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-runtime",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
 ]
@@ -3789,6 +3821,20 @@ dependencies = [
  "nativeview-codec",
  "nativeview-interop",
  "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-hot-reload"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4239,9 +4285,12 @@ dependencies = [
  "nativeview-codec",
  "nativeview-dioxus",
  "nativeview-interop",
+ "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4353,6 +4402,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-runtime",
  "nativeview-store",
  "nativeview-test-support",
 ]
@@ -4379,6 +4430,7 @@ dependencies = [
  "accesskit_winit",
  "nativeview-abi",
  "nativeview-accessibility",
+ "nativeview-app",
  "nativeview-app-scene",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
@@ -4404,6 +4456,7 @@ dependencies = [
  "nativeview-linking",
  "nativeview-motion-skia",
  "nativeview-progress-skia",
+ "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-scroll-physics",
  "nativeview-secure-store",
@@ -4413,6 +4466,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-text-input",
  "nativeview-text-input-skia",
+ "nativeview-view",
  "nativeview-wire",
  "tungstenite",
  "winit",
@@ -4438,11 +4492,13 @@ dependencies = [
  "nativeview-http-hyper",
  "nativeview-query",
  "nativeview-query-dioxus",
+ "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "tokio",
@@ -4549,6 +4605,17 @@ dependencies = [
  "nativeview-wire",
  "serde",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-style"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
 ]
 
 [[package]]
@@ -4817,7 +4884,12 @@ name = "nativeview-tv"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-runtime",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
 ]
 
@@ -4931,6 +5003,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-view"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-hot-reload",
+ "nativeview-interop",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view-macros",
+ "rustc-hash",
+ "smallvec",
+]
+
+[[package]]
+name = "nativeview-view-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-hot-reload",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-view",
+ "nativeview-view-syntax",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-view-syntax"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-test-support",
+]
+
+[[package]]
 name = "nativeview-web-element"
 version = "0.1.0"
 dependencies = [
@@ -4961,8 +5081,11 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-dioxus",
+ "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
+ "nativeview-view",
 ]
 
 [[package]]
@@ -4991,6 +5114,7 @@ dependencies = [
  "js-sys",
  "nativeview-abi",
  "nativeview-accessibility-web",
+ "nativeview-app",
  "nativeview-app-scene",
  "nativeview-app-scene-web",
  "nativeview-backend-web",
@@ -5039,6 +5163,7 @@ dependencies = [
  "nativeview-ui",
  "nativeview-video",
  "nativeview-video-web",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-webview",
@@ -5136,6 +5261,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-widgets-view"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-reactive",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "nativeview-view",
+ "nativeview-widgets",
+ "nativeview-widgets-macros",
 ]
 
 [[package]]

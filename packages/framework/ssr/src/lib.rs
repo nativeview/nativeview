@@ -13,6 +13,8 @@
 
 mod options;
 mod pool;
+#[cfg(feature = "view")]
+pub mod reactive;
 mod render;
 
 use core::fmt;
@@ -28,6 +30,12 @@ pub use options::{
     FAST_PATH_HTTP_HEADERS,
 };
 pub use pool::SsrLocalPool;
+#[cfg(feature = "view")]
+pub use reactive::{
+    extract_state_snapshot, push_state_snapshot_tag, render_reactive_stream,
+    render_reactive_to_string, ReactiveSsr, ReactiveSsrOutput, StreamingSuspense,
+    STATE_SNAPSHOT_SCRIPT_TYPE,
+};
 
 /// Errors produced by [`SsrLocalPool`], [`SsrLocalPool::render_streaming`], and
 /// [`generate_csp_nonce`].

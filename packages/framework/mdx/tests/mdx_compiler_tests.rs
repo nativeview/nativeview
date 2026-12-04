@@ -5,10 +5,10 @@ use std::time::Instant;
 
 use nativeview_mdx::{
     Block, CalloutKind, CompileOptions, ComponentRegistry, ComponentSchema, DiagnosticKind,
-    DirectiveBlock, Inline, IslandTrigger, NavNode, PropSchema, PropType, PropValue,
+    DirectiveBlock, Inline, IslandTrigger, NavNode, PropSchema, MdxPropType, PropValue,
     SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteCodegenOptions,
-    SiteSource, TableAlign,
-    TokenKind, compile_document, compile_site, compile_site_with_validation,
+    SiteSource, MdxTableAlign,
+    MdxTokenKind, compile_document, compile_site, compile_site_with_validation,
     generate_rust_module, highlight_code, parse_frontmatter, parse_meta_toml,
 };
 
@@ -182,7 +182,7 @@ Inside **paired** tag!
         .expect("table");
     assert_eq!(
         table.0,
-        &vec![TableAlign::Left, TableAlign::Center, TableAlign::Right]
+        &vec![MdxTableAlign::Left, MdxTableAlign::Center, MdxTableAlign::Right]
     );
     assert_eq!(table.1.len(), 3);
     assert_eq!(table.2.len(), 2);
@@ -355,8 +355,8 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
     let mut registry = ComponentRegistry::new();
     registry.register(
         ComponentSchema::new("Metric")
-            .with_prop(PropSchema::required("label", PropType::String))
-            .with_prop(PropSchema::required("value", PropType::Int))
+            .with_prop(PropSchema::required("label", MdxPropType::String))
+            .with_prop(PropSchema::required("value", MdxPropType::Int))
             .allow_children(false),
     );
 
@@ -401,19 +401,19 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
 
 #[test]
 fn syntax_highlighter_covers_all_required_languages() {
-    let cases: &[(&str, &str, TokenKind)] = &[
-        ("rust", "#[inline]\npub fn run() { println!(\"hi\", 42); /* c */ }", TokenKind::Macro),
-        ("cpp", "#include <vector>\n@interface View\nint main() { return 0x10; }", TokenKind::Attribute),
-        ("swift", "@MainActor func draw() -> CGFloat { #available(iOS 17) }", TokenKind::Macro),
-        ("kotlin", "@Composable fun Counter(n: Int) = \"val\"", TokenKind::Attribute),
-        ("java", "public class App { int x = 7; }", TokenKind::Keyword),
-        ("dart", "@override Widget build(BuildContext ctx) => 'ok';", TokenKind::TypeName),
-        ("tsx", "export const App = (): Promise<void> => `hi`;", TokenKind::StringLit),
-        ("bash", "# comment\nexport FOO=\"bar\"\necho $FOO", TokenKind::Macro),
-        ("toml", "[package]\nname = \"nativeview-mdx\"\nedition = 2024 # ok", TokenKind::Attribute),
-        ("json", "{\"count\": 12, \"ok\": true}", TokenKind::Number),
-        ("cmake", "add_library(nv STATIC ${SRCS})", TokenKind::Function),
-        ("diff", "@@ -1,2 +1,2 @@\n-old\n+new", TokenKind::DiffAdd),
+    let cases: &[(&str, &str, MdxTokenKind)] = &[
+        ("rust", "#[inline]\npub fn run() { println!(\"hi\", 42); /* c */ }", MdxTokenKind::Macro),
+        ("cpp", "#include <vector>\n@interface View\nint main() { return 0x10; }", MdxTokenKind::Attribute),
+        ("swift", "@MainActor func draw() -> CGFloat { #available(iOS 17) }", MdxTokenKind::Macro),
+        ("kotlin", "@Composable fun Counter(n: Int) = \"val\"", MdxTokenKind::Attribute),
+        ("java", "public class App { int x = 7; }", MdxTokenKind::Keyword),
+        ("dart", "@override Widget build(BuildContext ctx) => 'ok';", MdxTokenKind::TypeName),
+        ("tsx", "export const App = (): Promise<void> => `hi`;", MdxTokenKind::StringLit),
+        ("bash", "# comment\nexport FOO=\"bar\"\necho $FOO", MdxTokenKind::Macro),
+        ("toml", "[package]\nname = \"nativeview-mdx\"\nedition = 2024 # ok", MdxTokenKind::Attribute),
+        ("json", "{\"count\": 12, \"ok\": true}", MdxTokenKind::Number),
+        ("cmake", "add_library(nv STATIC ${SRCS})", MdxTokenKind::Function),
+        ("diff", "@@ -1,2 +1,2 @@\n-old\n+new", MdxTokenKind::DiffAdd),
     ];
 
     for &(lang, code, expected_kind) in cases {
@@ -436,8 +436,8 @@ fn syntax_highlighter_covers_all_required_languages() {
 
     // Also verify DiffDel explicitly.
     let diff_lines = highlight_code(Some("diff"), "-removed\n+added", &[]);
-    assert_eq!(diff_lines[0].tokens[0].kind, TokenKind::DiffDel);
-    assert_eq!(diff_lines[1].tokens[0].kind, TokenKind::DiffAdd);
+    assert_eq!(diff_lines[0].tokens[0].kind, MdxTokenKind::DiffDel);
+    assert_eq!(diff_lines[1].tokens[0].kind, MdxTokenKind::DiffAdd);
 }
 
 #[test]

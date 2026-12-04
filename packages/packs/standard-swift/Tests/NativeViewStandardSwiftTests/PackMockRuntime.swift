@@ -82,6 +82,16 @@ final class PackMockRuntime: @unchecked Sendable {
         a.attach_module = { _, _, _, _ in 0 }
         a.module_reload = { _, _, _ in 0 }
         a.load_app_module_symbol = { _, _, _, _ in 0 }
+        a.focus_traverse = { _, _, _, _, outTarget, outFlags in
+            outTarget?.pointee = 0
+            outFlags?.pointee = 0
+            return 0
+        }
+        a.dispatch_events_ex = { _, _, changed, disposition in
+            changed?.pointee = 0
+            disposition?.pointee = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+            return 0
+        }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

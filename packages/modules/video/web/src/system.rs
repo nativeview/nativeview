@@ -165,15 +165,7 @@ impl WebTableSystem for VideoWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if let Some(row) = store.try_row::<VideoPlayer>(node) {
-            crate::wasm_impl::sync_connected_element(
-                self.system_id,
-                node.raw(),
-                el,
-                row.session_id(),
-                &self.shared,
-            );
-        }
+        self.sync_connected(store, node, el);
     }
 
     #[cfg(target_arch = "wasm32")]

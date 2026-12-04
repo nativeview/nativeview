@@ -16,14 +16,22 @@ use crate::policy::{clamp_message_body, validate_message_body, validate_webview_
 pub type MemoryScriptEvaluator =
     Arc<dyn Fn(u32, &str) -> Result<String, NvModStatus> + Send + Sync>;
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct WebViewSessionId(pub u32);
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WebViewHistoryIndex(pub usize);
+
 /// Public read-only snapshot of one [`MemoryWebView`] session for test assertions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryWebViewSessionSnapshot {
-    pub session_id: u32,
+    pub session_id: WebViewSessionId,
     pub owner_surface: SurfaceToken,
     pub current_url: String,
     pub history: Vec<String>,
-    pub history_index: usize,
+    pub history_index: WebViewHistoryIndex,
     pub html: Option<String>,
     pub base_url: Option<String>,
     pub allows_back_forward: bool,
@@ -80,11 +88,11 @@ impl MemorySession {
 
     fn snapshot(&self, session_id: u32) -> MemoryWebViewSessionSnapshot {
         MemoryWebViewSessionSnapshot {
-            session_id,
+            session_id: WebViewSessionId(session_id),
             owner_surface: self.owner_surface,
             current_url: self.current_url().to_owned(),
             history: self.history.clone(),
-            history_index: self.history_index,
+            history_index: WebViewHistoryIndex(self.history_index),
             html: self.html.clone(),
             base_url: self.base_url.clone(),
             allows_back_forward: self.allows_back_forward,
@@ -99,8 +107,7 @@ impl MemorySession {
     }
 
     fn matches_caller(&self, caller: SurfaceToken) -> bool {
-        let caller = caller.canonicalize();
-        caller.is_null() || self.owner_surface.is_null() || self.owner_surface == caller
+        self.owner_surface.matches_caller(caller)
     }
 }
 

@@ -258,10 +258,14 @@ impl DragNodeMeta {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DroppedFileSeq(u64);
+
 /// Bounded monotonic-ID LRU registry (`max 256`) holding sandboxed dropped file handles.
 #[derive(Debug, Clone)]
 pub struct DroppedFileLru<T> {
-    next_id: u64,
+    next_id: DroppedFileSeq,
     cap: usize,
     entries: VecDeque<(u64, T)>,
 }
@@ -280,7 +284,7 @@ impl<T> DroppedFileLru<T> {
     pub fn with_capacity(cap: usize) -> Self {
         let cap = cap.max(1);
         Self {
-            next_id: 1,
+            next_id: DroppedFileSeq(1),
             cap,
             entries: VecDeque::new(),
         }
@@ -289,8 +293,8 @@ impl<T> DroppedFileLru<T> {
     /// Inserts `item` under a fresh monotonic handle ID, evicting the least-recently-used entry
     /// when at capacity.
     pub fn insert(&mut self, item: T) -> u64 {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.next_id.0;
+        self.next_id.0 = self.next_id.0.wrapping_add(1).max(1);
         if self.entries.len() >= self.cap {
             self.entries.pop_front();
         }

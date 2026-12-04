@@ -2,7 +2,7 @@
 //! `PluralOperands`, and CLDR v45+ cardinal/ordinal vector tests.
 
 use nativeview_i18n::{
-    IconMirrorPolicy, LocaleId, PluralCategory, PluralKind, PluralOperands, TextDirection,
+    IconMirrorPolicy, LocaleId, PluralCategory, PluralKind, PluralOperands, LocaleDirection,
     UnicodeHourCycle, Weekday, plural_category, plural_category_for_int, should_mirror_icon,
 };
 
@@ -151,7 +151,7 @@ fn rtl_detection_and_selective_icon_mirroring() {
     for tag in ["ar", "ar-EG", "he", "he-IL", "fa-IR", "ur-PK", "ps", "yi", "dv"] {
         let l = loc(tag);
         assert!(l.is_rtl(), "{tag} must be RTL");
-        assert_eq!(l.text_direction(), TextDirection::Rtl);
+        assert_eq!(l.text_direction(), LocaleDirection::Rtl);
         assert!(l.should_mirror_icon(IconMirrorPolicy::Directional));
         assert!(!l.should_mirror_icon(IconMirrorPolicy::Fixed));
     }
@@ -165,7 +165,7 @@ fn rtl_detection_and_selective_icon_mirroring() {
     // Explicit LTR script overrides RTL primary language (e.g. romanized Arabic)
     let ar_latn = loc("ar-Latn");
     assert!(!ar_latn.is_rtl());
-    assert_eq!(ar_latn.text_direction(), TextDirection::Ltr);
+    assert_eq!(ar_latn.text_direction(), LocaleDirection::Ltr);
     assert!(!ar_latn.should_mirror_icon(IconMirrorPolicy::Directional));
 
     // Standard LTR locales never mirror either icon policy
@@ -176,10 +176,10 @@ fn rtl_detection_and_selective_icon_mirroring() {
         assert!(!l.should_mirror_icon(IconMirrorPolicy::Fixed));
     }
 
-    assert!(should_mirror_icon(TextDirection::Rtl, IconMirrorPolicy::Directional));
-    assert!(!should_mirror_icon(TextDirection::Rtl, IconMirrorPolicy::Fixed));
-    assert!(!should_mirror_icon(TextDirection::Ltr, IconMirrorPolicy::Directional));
-    assert!(!should_mirror_icon(TextDirection::Ltr, IconMirrorPolicy::Fixed));
+    assert!(should_mirror_icon(LocaleDirection::Rtl, IconMirrorPolicy::Directional));
+    assert!(!should_mirror_icon(LocaleDirection::Rtl, IconMirrorPolicy::Fixed));
+    assert!(!should_mirror_icon(LocaleDirection::Ltr, IconMirrorPolicy::Directional));
+    assert!(!should_mirror_icon(LocaleDirection::Ltr, IconMirrorPolicy::Fixed));
 }
 
 #[test]

@@ -102,6 +102,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.component instanceof NvAndroidNativeViewComponent) {
             return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         }
+        if (!n.view.isFocusable()) n.view.setFocusable(true);
         return n.view.requestFocus();
     }
 

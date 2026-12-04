@@ -104,7 +104,7 @@ fn NativeWebPrimitivesShowcase() -> Element {
                 Form {
                     id: "signup-form",
                     test_id: "signup-form",
-                    method: FormMethod::Post,
+                    method: FormSubmitMethod::Post,
                     action: "/api/signup",
                     novalidate: true,
                     FormField {
@@ -247,7 +247,7 @@ fn InteractiveDisclosureAndFormApp() -> Element {
                 }
                 Form {
                     test_id: "profile-form",
-                    method: FormMethod::Post,
+                    method: FormSubmitMethod::Post,
                     action: "/profile",
                     controller: Some(ctrl),
                     on_submit: move |payload: FormSubmitPayload| {
@@ -434,7 +434,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
                 Form {
                     id: "replay-form",
                     test_id: "replay-form",
-                    method: FormMethod::Post,
+                    method: FormSubmitMethod::Post,
                     action: "/api/login",
                     controller: ctrl,
                     on_submit: move |payload: FormSubmitPayload| {

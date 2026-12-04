@@ -301,8 +301,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
 
  private:
   [[nodiscard]] Field* find_by_id(uint32_t id) noexcept {
-    const auto it = fields_.find(id);
-    return it != fields_.end() ? it->second.get() : nullptr;
+    return nv::text_input::find_unique_ptr(fields_, id);
   }
 
   [[nodiscard]] Field* find_by_widget(const GtkWidget* w) const noexcept {

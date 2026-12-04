@@ -6,7 +6,7 @@
 /// Policy governing how true 3-way conflicts (`local != base && incoming != base && local != incoming`)
 /// are resolved during pre-mount hot-reload state reconciliation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ConflictPolicy {
+pub enum SlabConflictPolicy {
     /// Keep the archived user-mutated value (default for hot-reload and hydration).
     #[default]
     PreferLocal,
@@ -26,9 +26,9 @@ pub enum MergeOutcome {
     IncomingOnly,
     /// Both sides changed to the exact same representation.
     Converged,
-    /// True conflict resolved by keeping `local` (`ConflictPolicy::PreferLocal`).
+    /// True conflict resolved by keeping `local` (`SlabConflictPolicy::PreferLocal`).
     ConflictLocal,
-    /// True conflict resolved by adopting `incoming` (`ConflictPolicy::PreferIncoming`).
+    /// True conflict resolved by adopting `incoming` (`SlabConflictPolicy::PreferIncoming`).
     ConflictIncoming,
 }
 
@@ -41,7 +41,7 @@ pub fn merge_three_way<T: PartialEq>(
     base: Option<&[T]>,
     local: &[T],
     incoming: &[T],
-    policy: ConflictPolicy,
+    policy: SlabConflictPolicy,
 ) -> (MergeOutcome, bool) {
     let Some(base) = base else {
         // Without a base snapshot, fall back to preserving archived user state.
@@ -61,8 +61,8 @@ pub fn merge_three_way<T: PartialEq>(
         (false, true) => (MergeOutcome::IncomingOnly, false),
         (true, true) if local == incoming => (MergeOutcome::Converged, true),
         (true, true) => match policy {
-            ConflictPolicy::PreferLocal => (MergeOutcome::ConflictLocal, true),
-            ConflictPolicy::PreferIncoming => (MergeOutcome::ConflictIncoming, false),
+            SlabConflictPolicy::PreferLocal => (MergeOutcome::ConflictLocal, true),
+            SlabConflictPolicy::PreferIncoming => (MergeOutcome::ConflictIncoming, false),
         },
     }
 }

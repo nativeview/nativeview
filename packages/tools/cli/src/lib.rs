@@ -11,3 +11,4 @@ pub mod pair_host;
 #[path = "pair/host_reg.rs"]
 mod pair_host_reg;
 pub mod rsx_diff;
+pub mod view_diff;

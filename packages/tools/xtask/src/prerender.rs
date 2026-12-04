@@ -164,7 +164,7 @@ pub fn prerender_app_to_file(opts: &PrerenderOptions) -> Result<PrerenderReport,
     let (source, dylib_path) = resolve_prerender_dylib(opts)?;
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: opts.app_build_id,
+        app_build_id: nativeview_engine::AppBuildId(opts.app_build_id),
         env_hash: opts.env_hash,
     };
 
@@ -179,7 +179,7 @@ pub fn prerender_app_to_file(opts: &PrerenderOptions) -> Result<PrerenderReport,
         source,
         dylib_path,
         table_schema_hash: meta.table_schema_hash,
-        app_build_id: meta.app_build_id,
+        app_build_id: meta.app_build_id.0,
         env_hash: meta.env_hash,
         node_count,
         byte_len: buf.len(),

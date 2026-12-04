@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_abi::{NvDirectEventSink, NvModStatus, ReprEnum, SurfaceToken};
 use nativeview_camera::{
     emit_camera_interrupted, emit_camera_session_state_changed, CameraConstraintKind,
     CameraDeviceInfo, CameraDimensions, CameraFormatInfo, CameraInterruptionReason,
@@ -235,10 +235,19 @@ impl WebCameraShared {
     }
 
     pub(crate) fn on_track_event(&self, session_id: u32, kind: u32) {
-        let next_state = match kind {
-            1 | 2 => CameraSessionState::Interrupted,
-            3 => CameraSessionState::Active,
-            _ => return,
+        #[repr(u8)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+        enum WebTrackEvent {
+            Ended = 1,
+            Muted = 2,
+            Unmuted = 3,
+        }
+        let Some(ev) = u8::try_from(kind).ok().and_then(WebTrackEvent::try_from_u8) else {
+            return;
+        };
+        let next_state = match ev {
+            WebTrackEvent::Ended | WebTrackEvent::Muted => CameraSessionState::Interrupted,
+            WebTrackEvent::Unmuted => CameraSessionState::Active,
         };
         let Some(owner) = self
             .mark_session_state(session_id, next_state)
@@ -249,8 +258,8 @@ impl WebCameraShared {
         let Some(sink) = self.event_sink() else {
             return;
         };
-        match kind {
-            1 => {
+        match ev {
+            WebTrackEvent::Ended => {
                 let _ = emit_camera_interrupted(
                     sink,
                     owner,
@@ -264,7 +273,7 @@ impl WebCameraShared {
                     CameraSessionState::Interrupted,
                 );
             }
-            2 => {
+            WebTrackEvent::Muted => {
                 let _ = emit_camera_interrupted(
                     sink,
                     owner,
@@ -272,7 +281,7 @@ impl WebCameraShared {
                     CameraInterruptionReason::InUseByAnotherClient,
                 );
             }
-            3 => {
+            WebTrackEvent::Unmuted => {
                 let _ = emit_camera_session_state_changed(
                     sink,
                     owner,
@@ -280,7 +289,6 @@ impl WebCameraShared {
                     CameraSessionState::Active,
                 );
             }
-            _ => {}
         }
     }
 

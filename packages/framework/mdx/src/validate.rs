@@ -11,7 +11,7 @@ use crate::nav::{SiteSource, parse_meta_toml};
 
 /// Expected type of a declarative `.mdx` component prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PropType {
+pub enum MdxPropType {
     String,
     Int,
     Float,
@@ -19,7 +19,7 @@ pub enum PropType {
     Any,
 }
 
-impl PropType {
+impl MdxPropType {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::String => "string",
@@ -46,12 +46,12 @@ impl PropType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropSchema {
     pub name: String,
-    pub ty: PropType,
+    pub ty: MdxPropType,
     pub required: bool,
 }
 
 impl PropSchema {
-    pub fn required(name: impl Into<String>, ty: PropType) -> Self {
+    pub fn required(name: impl Into<String>, ty: MdxPropType) -> Self {
         Self {
             name: name.into(),
             ty,
@@ -59,7 +59,7 @@ impl PropSchema {
         }
     }
 
-    pub fn optional(name: impl Into<String>, ty: PropType) -> Self {
+    pub fn optional(name: impl Into<String>, ty: MdxPropType) -> Self {
         Self {
             name: name.into(),
             ty,
@@ -128,32 +128,32 @@ impl ComponentRegistry {
         let mut reg = Self::new();
         reg.register(
             ComponentSchema::new("Callout")
-                .with_prop(PropSchema::optional("kind", PropType::String))
-                .with_prop(PropSchema::optional("title", PropType::String)),
+                .with_prop(PropSchema::optional("kind", MdxPropType::String))
+                .with_prop(PropSchema::optional("title", MdxPropType::String)),
         );
         reg.register(
             ComponentSchema::new("Badge")
-                .with_prop(PropSchema::required("label", PropType::String))
-                .with_prop(PropSchema::optional("tone", PropType::String))
+                .with_prop(PropSchema::required("label", MdxPropType::String))
+                .with_prop(PropSchema::optional("tone", MdxPropType::String))
                 .allow_children(false),
         );
         reg.register(
             ComponentSchema::new("Card")
-                .with_prop(PropSchema::required("title", PropType::String))
-                .with_prop(PropSchema::optional("href", PropType::String))
-                .with_prop(PropSchema::optional("description", PropType::String))
-                .with_prop(PropSchema::optional("icon", PropType::String)),
+                .with_prop(PropSchema::required("title", MdxPropType::String))
+                .with_prop(PropSchema::optional("href", MdxPropType::String))
+                .with_prop(PropSchema::optional("description", MdxPropType::String))
+                .with_prop(PropSchema::optional("icon", MdxPropType::String)),
         );
         reg.register(
             ComponentSchema::new("Demo")
-                .with_prop(PropSchema::required("id", PropType::String))
-                .with_prop(PropSchema::optional("hydrate", PropType::String))
-                .with_prop(PropSchema::optional("height", PropType::Int))
-                .with_prop(PropSchema::optional("title", PropType::String)),
+                .with_prop(PropSchema::required("id", MdxPropType::String))
+                .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
+                .with_prop(PropSchema::optional("height", MdxPropType::Int))
+                .with_prop(PropSchema::optional("title", MdxPropType::String)),
         );
         reg.register(
             ComponentSchema::new("Kbd")
-                .with_prop(PropSchema::required("keys", PropType::String))
+                .with_prop(PropSchema::required("keys", MdxPropType::String))
                 .allow_children(false),
         );
         reg

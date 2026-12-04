@@ -1,10 +1,7 @@
 package io.github.nativeview.modules.progress.compose
 
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.RememberObserver
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -12,6 +9,7 @@ import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeComponentPainter
 import io.github.nativeview.compose.NvComposePaintComponent
 import io.github.nativeview.compose.NvComposePaintLayer
+import io.github.nativeview.compose.NvComposeSecondTicker
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
@@ -87,41 +85,17 @@ class NvProgressComposeComponent internal constructor(
 
     internal inner class LiveProgressPainter : NvComposeComponentPainter, RememberObserver {
         private val painter = ProgressCanvasPainter()
-        internal val tickState = mutableLongStateOf(0L)
-        private var remembered = false
-        private var wantsTick = false
-        internal var scheduled = false
-            private set
-        private var handler: Handler? = null
-        private val tickRunnable = Runnable { onTick() }
+        private val ticker = NvComposeSecondTicker(nowEpochMillis, liveClock)
+        internal val tickState get() = ticker.tickState
+        internal val scheduled get() = ticker.scheduled
 
-        override fun onRemembered() {
-            remembered = true
-            if (wantsTick) scheduleNext()
-        }
-
-        override fun onForgotten() {
-            remembered = false
-            wantsTick = false
-            cancelTick()
-        }
-
-        override fun onAbandoned() {
-            remembered = false
-            wantsTick = false
-            cancelTick()
-        }
+        override fun onRemembered() = ticker.onRemembered()
+        override fun onForgotten() = ticker.onForgotten()
+        override fun onAbandoned() = ticker.onAbandoned()
 
         override fun draw(scope: DrawScope, snapshot: NvComponentSnapshot) {
             val progress = snapshot as? NvProgressSnapshot ?: return
-            if (liveClock && progress.isTimeVarying) {
-                tickState.longValue // subscribe draw phase to 1 Hz invalidation
-                wantsTick = true
-                if (remembered) scheduleNext()
-            } else {
-                wantsTick = false
-                cancelTick()
-            }
+            ticker.sync(progress.isTimeVarying)
             val frac = ProgressModel.computeFractionOrNaN(
                 progress.value,
                 progress.total,
@@ -142,30 +116,6 @@ class NvProgressComposeComponent internal constructor(
                     progress.tintRgba,
                     progress.inheritedColorRgba,
                 )
-            }
-        }
-
-        private fun scheduleNext() {
-            if (scheduled || !remembered || !wantsTick || !liveClock) return
-            val h = handler ?: Looper.getMainLooper()?.let { Handler(it) }?.also { handler = it } ?: return
-            val nowMs = nowEpochMillis()
-            var delayMs = 1000L - Math.floorMod(nowMs, 1000L)
-            if (delayMs <= 0L || delayMs > 1000L) delayMs = 1000L
-            scheduled = true
-            h.postDelayed(tickRunnable, delayMs)
-        }
-
-        private fun onTick() {
-            scheduled = false
-            if (!remembered || !wantsTick || !liveClock) return
-            tickState.longValue = tickState.longValue + 1L
-            scheduleNext()
-        }
-
-        private fun cancelTick() {
-            if (scheduled) {
-                handler?.removeCallbacks(tickRunnable)
-                scheduled = false
             }
         }
     }

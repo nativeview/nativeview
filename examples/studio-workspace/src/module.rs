@@ -447,6 +447,10 @@ impl NvApp for StudioWorkspaceModule {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let clamp_axis = |min_in: f32, max_in: f32, lo: f32, hi: f32, default: f32| {
             let min_v = min_in.clamp(lo, hi);

@@ -177,11 +177,11 @@ impl HostServiceRegistry {
         match event {
             HostEvent::Push(p) => {
                 self.completion_sink
-                    .push_event(p.service_id, p.event_id, p.payload);
+                    .push_event(p.service_id.0, p.event_id.0, p.payload);
             }
             HostEvent::Channel(c) => {
                 self.completion_sink
-                    .push_channel(c.channel_id, c.retain, c.payload);
+                    .push_channel(c.channel_id.0, c.retain, c.payload);
             }
         }
     }

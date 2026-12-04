@@ -3,7 +3,8 @@
 
 use nativeview_layout::{MAX_TREE_DEPTH, ScrollBoundsLookup};
 use nativeview_physics::{
-    DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+    DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, DecelerationPerMs, RubberBandSpec, SmoothWheelSpec,
+    SpringSpec,
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
@@ -13,13 +14,6 @@ use crate::behavior::{
     FixedExtentSnap, PageSnap, ScrollBehavior, SnapPhysics, SnapQuery, SpringReturn,
 };
 use crate::table::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
-
-#[inline]
-pub(crate) fn push_unique(buf: &mut Vec<NodeId>, id: NodeId) {
-    if !buf.contains(&id) {
-        buf.push(id);
-    }
-}
 
 #[inline]
 pub(crate) fn is_in_ancestor_chain(
@@ -86,7 +80,7 @@ pub(crate) fn resolve_decay(
         .filter(|&d| d.is_finite() && d > 0.0 && d < 1.0)
     {
         let mut spec = behavior.decay_spec().unwrap_or_default();
-        spec.deceleration_per_ms = d;
+        spec.deceleration_per_ms = DecelerationPerMs(d);
         Some(spec)
     } else {
         behavior.decay_spec()

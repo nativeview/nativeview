@@ -121,7 +121,7 @@ impl TxCore<'_> {
         let mut valid = true;
         let mut marked = 0usize;
         for &c in new_children {
-            if !self.store.is_live(c) {
+            if c == NodeId::ROOT || !self.store.is_live(c) {
                 valid = false;
                 break;
             }
@@ -189,7 +189,8 @@ impl TxCore<'_> {
     /// Inserts `child` at `index` (clamped) in `parent`'s child list, moving it from any previous
     /// parent (zero heap allocations via `SpanPool::insert_at`). Ignores dead nodes or cycles.
     pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) {
-        if !self.store.is_live(parent)
+        if child == NodeId::ROOT
+            || !self.store.is_live(parent)
             || !self.store.is_live(child)
             || self.is_ancestor_or_self(child, parent)
         {
@@ -248,14 +249,17 @@ impl TxCore<'_> {
 }
 
 impl NodeStore {
-    /// Propagates `CONNECTED` across `root_idx`'s live subtree when its connectivity flips,
-    /// bounded by [`crate::MAX_TREE_DEPTH`] and early-exiting on already-matching nodes.
+    /// Propagates `CONNECTED` across `root_idx`'s live subtree when its connectivity flips.
+    /// Each child is flipped before pushing, so every node is visited at most once (`<= nodes.len()`).
     pub(crate) fn propagate_connected(&mut self, root_idx: NodeIndex, connected: bool) {
         let root_node_idx = NodeId::ROOT.node_index();
+        let root_gen = NodeId::ROOT.generation();
         let Some(row) = self.nodes.get_mut(root_idx) else {
             return;
         };
-        if (row.flags & LIVE) == 0 || (!connected && root_idx == root_node_idx) {
+        if (row.flags & LIVE) == 0
+            || (!connected && root_idx == root_node_idx && row.generation == root_gen)
+        {
             return;
         }
         if ((row.flags & CONNECTED) != 0) == connected {
@@ -270,24 +274,20 @@ impl NodeStore {
             return;
         }
         self.connected_stack.clear();
-        self.connected_stack.push((root_idx, 0));
-        while let Some((parent_idx, depth)) = self.connected_stack.pop() {
-            if depth as usize >= crate::MAX_TREE_DEPTH {
-                continue;
-            }
+        self.connected_stack.push(root_idx);
+        while let Some(parent_idx) = self.connected_stack.pop() {
             let span = self.nodes[parent_idx].children;
             let (off, len) = (span.off as usize, span.len as usize);
-            let next_depth = depth + 1;
             for k in 0..len {
                 let cid = self.children.data()[off + k];
                 let cidx = cid.node_index();
-                if !connected && cidx == root_node_idx {
-                    continue;
-                }
                 let Some(crow) = self.nodes.get_mut(cidx) else {
                     continue;
                 };
                 if (crow.flags & LIVE) == 0 || crow.generation != cid.generation() {
+                    continue;
+                }
+                if !connected && cidx == root_node_idx && crow.generation == root_gen {
                     continue;
                 }
                 if ((crow.flags & CONNECTED) != 0) != connected {
@@ -297,7 +297,7 @@ impl NodeStore {
                         crow.flags &= !CONNECTED;
                     }
                     if crow.children.len > 0 {
-                        self.connected_stack.push((cidx, next_depth));
+                        self.connected_stack.push(cidx);
                     }
                 }
             }

@@ -1,34 +1,13 @@
 #import "nv_svg_apple_core.h"
 
-#import <dispatch/dispatch.h>
 #include <math.h>
-#include <string.h>
+#include <nv/host/apple_cg.h>
 
 #if !__has_feature(objc_arc)
 #error "nv_svg_apple_core.m requires ARC (-fobjc-arc)"
 #endif
 
 static const uint8_t kSvgWords[7] = {0, 2, 2, 4, 6, 0, 4};
-
-static inline uint32_t rd_u32(const uint8_t *p) { uint32_t v = 0u; memcpy(&v, p, 4u); return v; }
-static inline float rd_f32(const uint8_t *p) { float v = 0.0f; memcpy(&v, p, 4u); return v; }
-
-static CGColorSpaceRef nv_svg_srgb_space(void) {
-  static CGColorSpaceRef space = NULL;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{ space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB) ?: CGColorSpaceCreateDeviceRGB(); });
-  return space;
-}
-
-static inline void nv_svg_set_rgba(CGContextRef ctx, uint32_t c, bool fill) {
-  const CGFloat comps[4] = {
-      (CGFloat)(c & 0xFFu) / 255.0,
-      (CGFloat)((c >> 8u) & 0xFFu) / 255.0,
-      (CGFloat)((c >> 16u) & 0xFFu) / 255.0,
-      (CGFloat)((c >> 24u) & 0xFFu) / 255.0,
-  };
-  if (fill) CGContextSetFillColor(ctx, comps); else CGContextSetStrokeColor(ctx, comps);
-}
 
 uint32_t nv_apple_cg_svg_resolve_paint(uint32_t untinted, bool current_color, bool has_tint, uint32_t tint) {
   return (!current_color || !has_tint)
@@ -57,11 +36,11 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
       !isfinite(bounds.size.width) || !isfinite(bounds.size.height)) {
     return false;
   }
-  const uint32_t op_count = rd_u32(bytes);
+  const uint32_t op_count = nv_cg_read_u32(bytes);
   float scale = 1.0f, tx = 0.0f, ty = 0.0f;
   if ((size_t)op_count > NV_APPLE_CG_SVG_MAX_OPS ||
-      !nv_apple_cg_svg_view_box_transform(rd_f32(bytes + 12u), rd_f32(bytes + 16u),
-                                           rd_f32(bytes + 20u), rd_f32(bytes + 24u),
+      !nv_apple_cg_svg_view_box_transform(nv_cg_read_f32(bytes + 12u), nv_cg_read_f32(bytes + 16u),
+                                           nv_cg_read_f32(bytes + 20u), nv_cg_read_f32(bytes + 24u),
                                            (float)bounds.size.width, (float)bounds.size.height,
                                            &scale, &tx, &ty)) {
     return false;
@@ -70,7 +49,7 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
   CGContextSetAllowsAntialiasing(ctx, true);
   CGContextSetShouldAntialias(ctx, true);
   CGContextClipToRect(ctx, bounds);
-  CGColorSpaceRef space = nv_svg_srgb_space();
+  CGColorSpaceRef space = nv_cg_srgb_space();
   CGContextSetFillColorSpace(ctx, space);
   CGContextSetStrokeColorSpace(ctx, space);
   CGContextSetLineCap(ctx, kCGLineCapRound);
@@ -82,46 +61,46 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
   float sx = 0.0f, sy = 0.0f, cx = 0.0f, cy = 0.0f;
   size_t pos = 28u;
   for (uint32_t i = 0u; i < op_count && byte_len - pos >= 4u; ++i) {
-    const uint32_t op = rd_u32(bytes + pos);
+    const uint32_t op = nv_cg_read_u32(bytes + pos);
     pos += 4u;
     if (op == 0u || op > 6u || byte_len - pos < (size_t)kSvgWords[op] * 4u) break;
     const uint8_t *p = bytes + pos;
     pos += (size_t)kSvgWords[op] * 4u;
     if (op == 1u) {
       has_path = open = true;
-      sx = cx = rd_f32(p);
-      sy = cy = rd_f32(p + 4u);
+      sx = cx = nv_cg_read_f32(p);
+      sy = cy = nv_cg_read_f32(p + 4u);
       CGContextMoveToPoint(ctx, cx, cy);
     } else if (op >= 2u && op <= 4u) {
       has_path = true;
       if (!open) { open = true; sx = cx; sy = cy; CGContextMoveToPoint(ctx, cx, cy); }
       if (op == 2u) {
-        cx = rd_f32(p); cy = rd_f32(p + 4u);
+        cx = nv_cg_read_f32(p); cy = nv_cg_read_f32(p + 4u);
         CGContextAddLineToPoint(ctx, cx, cy);
       } else if (op == 3u) {
-        cx = rd_f32(p + 8u); cy = rd_f32(p + 12u);
-        CGContextAddQuadCurveToPoint(ctx, rd_f32(p), rd_f32(p + 4u), cx, cy);
+        cx = nv_cg_read_f32(p + 8u); cy = nv_cg_read_f32(p + 12u);
+        CGContextAddQuadCurveToPoint(ctx, nv_cg_read_f32(p), nv_cg_read_f32(p + 4u), cx, cy);
       } else {
-        cx = rd_f32(p + 16u); cy = rd_f32(p + 20u);
-        CGContextAddCurveToPoint(ctx, rd_f32(p), rd_f32(p + 4u), rd_f32(p + 8u), rd_f32(p + 12u), cx, cy);
+        cx = nv_cg_read_f32(p + 16u); cy = nv_cg_read_f32(p + 20u);
+        CGContextAddCurveToPoint(ctx, nv_cg_read_f32(p), nv_cg_read_f32(p + 4u), nv_cg_read_f32(p + 8u), nv_cg_read_f32(p + 12u), cx, cy);
       }
     } else if (op == 5u) {
       if (open) { CGContextClosePath(ctx); open = false; cx = sx; cy = sy; }
     } else if (op == 6u && has_path) {
       has_path = open = false;
       cx = cy = 0.0f;
-      const uint32_t flags = rd_u32(p);
-      const float sw = rd_f32(p + 12u);
+      const uint32_t flags = nv_cg_read_u32(p);
+      const float sw = nv_cg_read_f32(p + 12u);
       const bool fill = (flags & NV_APPLE_CG_SVG_PAINT_FILL) != 0u;
       const bool stroke = (flags & NV_APPLE_CG_SVG_PAINT_STROKE) != 0u && sw > 0.0f;
       if (fill || stroke) {
         if (fill) {
-          nv_svg_set_rgba(ctx, nv_apple_cg_svg_resolve_paint(
-              rd_u32(p + 4u), (flags & NV_APPLE_CG_SVG_PAINT_FILL_CURRENT_COLOR) != 0u, has_tint, tint_rgba), true);
+          nv_cg_set_rgba(ctx, nv_apple_cg_svg_resolve_paint(
+              nv_cg_read_u32(p + 4u), (flags & NV_APPLE_CG_SVG_PAINT_FILL_CURRENT_COLOR) != 0u, has_tint, tint_rgba), true);
         }
         if (stroke) {
-          nv_svg_set_rgba(ctx, nv_apple_cg_svg_resolve_paint(
-              rd_u32(p + 8u), (flags & NV_APPLE_CG_SVG_PAINT_STROKE_CURRENT_COLOR) != 0u, has_tint, tint_rgba), false);
+          nv_cg_set_rgba(ctx, nv_apple_cg_svg_resolve_paint(
+              nv_cg_read_u32(p + 8u), (flags & NV_APPLE_CG_SVG_PAINT_STROKE_CURRENT_COLOR) != 0u, has_tint, tint_rgba), false);
           CGContextSetLineWidth(ctx, sw);
         }
         const bool eo = (flags & NV_APPLE_CG_SVG_PAINT_EVEN_ODD) != 0u;

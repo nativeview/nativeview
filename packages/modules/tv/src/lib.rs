@@ -16,7 +16,10 @@ pub mod action;
 pub mod gamepad;
 pub mod geometry;
 pub mod overscan;
+#[cfg(feature = "runtime")]
+pub mod runtime_input;
 pub mod spatial_focus;
+pub mod spatial_policy;
 pub mod throttle;
 pub mod web_keys;
 
@@ -25,9 +28,12 @@ pub use gamepad::{GamepadFrame, GamepadRepeater, standard_gamepad_button};
 pub use geometry::{ScrollAdjustment, ScrollRegion, SpatialRect};
 pub use nativeview_store::NodeId;
 pub use overscan::TvOverscanInsets;
+#[cfg(feature = "runtime")]
+pub use runtime_input::{TvBackCallback, TvRuntimeInput};
 pub use spatial_focus::{
-    FocusOutcome, GROUP_MEMORY_CAPACITY, RemoteInput, SpatialFocusEngine, SpatialFocusGroupId,
-    SpatialFocusNode,
+    FocusOutcome, GROUP_MEMORY_CAPACITY, RemoteInput, RemoteTimestampUs, SpatialFocusEngine,
+    SpatialFocusGroupId, SpatialFocusNode,
 };
+pub use spatial_policy::{SpatialFocusOverrides, SpatialFocusPolicy};
 pub use throttle::{DEFAULT_REPEAT_INTERVAL_US, RepeatThrottle};
 pub use web_keys::{TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key};

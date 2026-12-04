@@ -14,12 +14,29 @@ pub const DEFAULT_MAX_VELOCITY: f32 = 6000.0;
 const MIN_DECELERATION: f64 = 0.5;
 const MAX_DECELERATION: f64 = 0.999_99;
 
+/// Per-millisecond velocity retention factor in `(0.0, 1.0)` for [`DecaySpec`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct DecelerationPerMs(pub f32);
+
+impl DecelerationPerMs {
+    #[inline]
+    pub const fn new(factor: f32) -> Self {
+        Self(factor)
+    }
+
+    #[inline]
+    pub const fn as_f32(self) -> f32 {
+        self.0
+    }
+}
+
 /// Exponential deceleration parameters (`v(t) = v0 * d^(1000 * t)`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DecaySpec {
     /// Per-millisecond velocity retention factor in `(0.0, 1.0)` (e.g. `0.998` Apple, `0.997`
     /// Android, `0.996` Windows/Linux).
-    pub deceleration_per_ms: f32,
+    pub deceleration_per_ms: DecelerationPerMs,
     /// Velocity threshold (units/sec) below which decay snaps to rest.
     pub stop_velocity_eps: f32,
     /// Symmetric velocity cap (units/sec).
@@ -38,7 +55,7 @@ impl DecaySpec {
     #[inline]
     pub fn new(deceleration_per_ms: f32, stop_velocity_eps: f32, max_velocity: f32) -> Self {
         Self {
-            deceleration_per_ms: sanitize_deceleration(deceleration_per_ms) as f32,
+            deceleration_per_ms: DecelerationPerMs(sanitize_deceleration(deceleration_per_ms) as f32),
             stop_velocity_eps: positive_or(stop_velocity_eps, DEFAULT_STOP_VELOCITY_EPS),
             max_velocity: positive_or(max_velocity, DEFAULT_MAX_VELOCITY),
         }
@@ -48,7 +65,7 @@ impl DecaySpec {
     #[inline]
     pub const fn apple() -> Self {
         Self {
-            deceleration_per_ms: 0.998,
+            deceleration_per_ms: DecelerationPerMs(0.998),
             stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
             max_velocity: DEFAULT_MAX_VELOCITY,
         }
@@ -58,7 +75,7 @@ impl DecaySpec {
     #[inline]
     pub const fn android() -> Self {
         Self {
-            deceleration_per_ms: 0.997,
+            deceleration_per_ms: DecelerationPerMs(0.997),
             stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
             max_velocity: DEFAULT_MAX_VELOCITY,
         }
@@ -68,7 +85,7 @@ impl DecaySpec {
     #[inline]
     pub const fn desktop() -> Self {
         Self {
-            deceleration_per_ms: 0.996,
+            deceleration_per_ms: DecelerationPerMs(0.996),
             stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
             max_velocity: DEFAULT_MAX_VELOCITY,
         }
@@ -77,7 +94,7 @@ impl DecaySpec {
     /// Continuous-time decay rate `k = 1000 * ln(deceleration_per_ms) < 0` in `1/s`.
     #[inline]
     pub fn decay_rate(&self) -> f64 {
-        1000.0 * sanitize_deceleration(self.deceleration_per_ms).ln()
+        1000.0 * sanitize_deceleration(self.deceleration_per_ms.0).ln()
     }
 
     #[inline]

@@ -41,6 +41,32 @@ public interface FrameHost extends EventSink {
     int scrollBy(int nodeId, float dx, float dy);
 
     /**
+     * Dispatches the events {@code writer} writes via {@code dispatch_events_ex}, writing the
+     * aggregate {@code NvRuntimeAbi.INPUT_DISPOSITION_*} code into {@code outDisposition[0]}.
+     * When called while {@code inFrame} is {@code true} (inside {@code onFrame}), dispatch is
+     * deferred until the frame is released and {@code outDisposition[0]} stays
+     * {@code NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH}.
+     */
+    default int sendEx(EventWriter writer, int[] outDisposition) {
+        if (outDisposition != null && outDisposition.length > 0) {
+            outDisposition[0] = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        }
+        return send(writer);
+    }
+
+    /**
+     * Advances focus in {@code direction} ({@code NvRuntimeAbi.FOCUS_DIR_*}) from
+     * {@code currentFocused} ({@code 0}: unfocused) under the surface's installed
+     * {@code FocusTraversalPolicy}, writing {@code outTarget[0]} and {@code outFlags[0]}.
+     */
+    default int focusTraverse(
+            int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags) {
+        if (outTarget != null && outTarget.length > 0) outTarget[0] = 0;
+        if (outFlags != null && outFlags.length > 0) outFlags[0] = 0;
+        return io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_UNSUPPORTED;
+    }
+
+    /**
      * Bytes of resource {@code id} in the frame being consumed (the caller may move its position),
      * or {@code null} outside a frame / for dead ids; the kind lands in {@link #resourceKind}.
      */

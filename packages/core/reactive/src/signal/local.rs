@@ -267,7 +267,7 @@ impl<T: 'static> LocalSignal<T> {
     #[inline]
     pub fn read_only(self) -> ReadSignal<T> {
         ReadSignal {
-            tagged_index: pack_tagged(READ_KIND_LOCAL, self.index),
+            tagged_index: super::views::TaggedSlotIndex(pack_tagged(READ_KIND_LOCAL, self.index)),
             generation: self.generation,
             _marker: PhantomData,
         }
@@ -276,7 +276,7 @@ impl<T: 'static> LocalSignal<T> {
     #[inline]
     pub fn write_only(self) -> WriteSignal<T> {
         WriteSignal {
-            tagged_index: pack_tagged(WRITE_KIND_LOCAL, self.index),
+            tagged_index: super::views::TaggedSlotIndex(pack_tagged(WRITE_KIND_LOCAL, self.index)),
             generation: self.generation,
             _marker: PhantomData,
         }

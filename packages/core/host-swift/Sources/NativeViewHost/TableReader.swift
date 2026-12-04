@@ -491,3 +491,14 @@ public struct TableReader {
         return r
     }
 }
+
+#if canImport(SwiftUI)
+import SwiftUI
+
+public extension Rgba {
+    /// Converts this packed sRGB byte quartet into a concrete SwiftUI `Color`.
+    var swiftUIColor: Color {
+        Color(.sRGB, red: Double(r) / 255.0, green: Double(g) / 255.0, blue: Double(b) / 255.0, opacity: Double(a) / 255.0)
+    }
+}
+#endif

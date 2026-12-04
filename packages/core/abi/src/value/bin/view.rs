@@ -5,6 +5,9 @@ use crate::DecodeError;
 use super::codec::{read_u32_le, skip_validated_value, validate_value_at};
 use super::super::ffi_types::NvValueTag;
 
+/// Canonical 9-byte empty `NvBinValue` map (`tag=Map`, `payload_len=4`, `entry_count=0`).
+pub const EMPTY_BIN_MAP: [u8; 9] = [NvValueTag::Map as u8, 4, 0, 0, 0, 0, 0, 0, 0];
+
 /// Zero-copy, zero-allocation borrowed reader over a validated binary `NvBinValue` byte slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinValueView<'a> {
@@ -22,9 +25,10 @@ impl<'a> BinValueView<'a> {
         Ok(Self { bytes, tag })
     }
 
-    /// View over bytes a `parse` already accepted (an owner that stores validated bytes).
+    /// View over bytes previously accepted by [`Self::parse`] or a canonical constant such as
+    /// [`EMPTY_BIN_MAP`], skipping redundant O(N) re-validation on repeated reads.
     #[inline]
-    pub(crate) fn from_validated(bytes: &'a [u8]) -> Self {
+    pub fn from_validated(bytes: &'a [u8]) -> Self {
         let tag = bytes
             .first()
             .and_then(|&raw| NvValueTag::try_from_u32(u32::from(raw)))

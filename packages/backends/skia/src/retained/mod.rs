@@ -57,6 +57,7 @@ pub struct SceneSyncStats {
     pub paint_incremental_paths: u64,
     pub layout_incremental_paths: u64,
     pub layout_tree_syncs: u64,
+    pub stacking_rebuilds: u64,
     pub chunks_emitted: u64,
     pub scroll_fast_paths: u64,
 }

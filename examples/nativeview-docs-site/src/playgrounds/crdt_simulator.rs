@@ -122,7 +122,7 @@ impl PeerReplica {
                     value: CrdtValue::Utf8(s),
                     ..
                 } => {
-                    let _ = self.clock.receive(timestamp.physical_ms, timestamp);
+                    let _ = self.clock.receive(timestamp.physical_ms.0, timestamp);
                     self.title.set(s, timestamp);
                 }
                 CrdtRecord::PnCounterSet {

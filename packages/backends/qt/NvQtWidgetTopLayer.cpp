@@ -197,8 +197,31 @@ uint32_t NvQtWidget::Impl::focused_node() const noexcept {
 
 bool NvQtWidget::Impl::trap_tab(bool next) {
   if (tree_.top_layer().topmost_modal() == 0u) return false;
-  // One pass over the window's focus chain, allocation-free: the first / last candidates and the
-  // neighbours of the current focus widget within the active layer.
+  uint32_t target_id = 0u;
+  uint32_t out_flags = 0u;
+  const uint8_t dir = next ? NV_FOCUS_DIR_NEXT : NV_FOCUS_DIR_PREV;
+  if (session().runtime().focus_traverse(focused_node(), dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                                         &target_id, &out_flags) == NV_RUNTIME_OK) {
+    if ((out_flags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+      const auto alive = alive_token();
+      (void)pump();
+      if (!alive->load(std::memory_order_acquire)) return true;
+    }
+    if (target_id != 0u) {
+      if (QtNodeView* v = find(target_id); v != nullptr) {
+        if (v->kind == NativeKind::NativeComponent) {
+          QtWidgetSyncContext ctx{owner_, this};
+          if (native_components_.focus_native(v->primary_slot, ctx, v->widget)) return true;
+        }
+        if (v->widget != nullptr && tab_candidate(v->widget, owner_) &&
+            v->widget != owner_->focusWidget()) {
+          v->widget->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+          if (owner_->focusWidget() == v->widget || v->widget->hasFocus()) return true;
+        }
+      }
+    }
+  }
+  // Fallback for embedded native Qt widgets inside a modal that have no scene-level focusable node.
   const QWidget* current = owner_->focusWidget();
   QWidget *first = nullptr, *last = nullptr, *before = nullptr, *after = nullptr;
   bool seen_current = false;

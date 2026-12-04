@@ -19,21 +19,7 @@ const _: () = {
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::SAMPLING.word());
 };
 
-/// Stack-formats a decimal `u32` without heap allocation.
-#[inline]
-fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
-    if v == 0 {
-        buf[9] = b'0';
-        return core::str::from_utf8(&buf[9..]).unwrap_or("0");
-    }
-    let mut pos = buf.len();
-    while v > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    core::str::from_utf8(&buf[pos..]).unwrap_or("0")
-}
+use nativeview_abi::format_u32_ascii;
 
 /// Zero-allocation static CSS lookup for `object-fit` + independent `scale:-1 1;` mirroring
 /// (avoids clobbering `el.style.transform` owned by NV `Transform` tables) + pixelated sampling.

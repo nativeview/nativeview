@@ -15,13 +15,13 @@ use unicode_ext::{InlineSubtag, parse_unicode_extensions};
 
 /// Base inline text and layout reading direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum TextDirection {
+pub enum LocaleDirection {
     #[default]
     Ltr,
     Rtl,
 }
 
-impl TextDirection {
+impl LocaleDirection {
     /// Returns `true` when the reading direction is right-to-left.
     #[inline]
     pub const fn is_rtl(self) -> bool {
@@ -63,10 +63,10 @@ pub enum IconMirrorPolicy {
 
 /// Returns `true` when an icon should be horizontally mirrored for `direction`.
 #[inline]
-pub const fn should_mirror_icon(direction: TextDirection, semantic: IconMirrorPolicy) -> bool {
+pub const fn should_mirror_icon(direction: LocaleDirection, semantic: IconMirrorPolicy) -> bool {
     matches!(
         (direction, semantic),
-        (TextDirection::Rtl, IconMirrorPolicy::Directional)
+        (LocaleDirection::Rtl, IconMirrorPolicy::Directional)
     )
 }
 
@@ -341,13 +341,13 @@ impl LocaleId {
         is_rtl_language(self.language())
     }
 
-    /// Returns [`TextDirection::Rtl`] or [`TextDirection::Ltr`] for this locale.
+    /// Returns [`LocaleDirection::Rtl`] or [`LocaleDirection::Ltr`] for this locale.
     #[inline]
-    pub fn text_direction(&self) -> TextDirection {
+    pub fn text_direction(&self) -> LocaleDirection {
         if self.is_rtl() {
-            TextDirection::Rtl
+            LocaleDirection::Rtl
         } else {
-            TextDirection::Ltr
+            LocaleDirection::Ltr
         }
     }
 

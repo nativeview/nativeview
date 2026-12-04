@@ -277,7 +277,7 @@ fn spring_easing_overshoots_and_settles_within_its_duration() {
     assert_eq!(SpringSpec::new(100.0, 0.0, 1.0).settle_duration_s(), 10.0);
     let spec = TransitionSpec::spring(TransitionProperty::Opacity, SpringSpec::gentle());
     assert_eq!(
-        spec.duration_ms,
+        spec.duration_ms.0,
         (SpringSpec::gentle().settle_duration_s() * 1000.0).round() as u32
     );
 }
@@ -300,7 +300,7 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
     assert_eq!(view.len(), 4);
     assert_eq!(view.iter().collect::<Vec<_>>(), specs.to_vec());
 
-    let winner = |p| resolve_transition_for(view.iter(), p).map(|s| s.duration_ms);
+    let winner = |p| resolve_transition_for(view.iter(), p).map(|s| s.duration_ms.0);
     assert_eq!(winner(TransitionProperty::BackgroundColor), Some(150));
     assert_eq!(winner(TransitionProperty::Opacity), Some(200));
 
@@ -434,7 +434,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_radius: 4.0,
         opacity: 0.2,
         font_size: 14.0,
-        z_index: Some(1),
+        z_index: Some(nativeview_abi::ZIndex(1)),
     };
     let to = StyleProps {
         background: ColorRgba::rgb(200, 100, 50),
@@ -444,14 +444,14 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_radius: 12.0,
         opacity: 1.0,
         font_size: 18.0,
-        z_index: Some(5),
+        z_index: Some(nativeview_abi::ZIndex(5)),
     };
     let half = lerp_style_props(&from, &to, 0.5);
     assert_eq!(half.background, ColorRgba::rgb(100, 50, 25));
     assert!((half.border_radius - 8.0).abs() < 1e-5);
     assert!((half.opacity - 0.6).abs() < 1e-5);
     assert!((half.border_width - 2.0).abs() < 1e-5);
-    assert_eq!(half.z_index, Some(5));
+    assert_eq!(half.z_index, Some(nativeview_abi::ZIndex(5)));
 
     let mut partial = from;
     lerp_style_property(&from, &to, TransitionProperty::Opacity, 0.5, &mut partial);

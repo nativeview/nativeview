@@ -16,8 +16,7 @@ static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub(crate) fn matches_surface(owner: SurfaceToken, caller: SurfaceToken) -> bool {
-    let caller = caller.canonicalize();
-    caller.is_null() || owner.is_null() || owner == caller
+    owner.matches_caller(caller)
 }
 
 /// Decision computed during `sync_connected` for zero-reload SSR hydration.
@@ -123,12 +122,7 @@ impl WebVideoShared {
     }
 
     fn alloc_session_id(&self) -> u32 {
-        loop {
-            let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-            if id != 0 {
-                return id;
-            }
-        }
+        nativeview_abi::alloc_nonzero_u32(&self.next_session_id)
     }
 
     pub fn has_authorized_session(&self, surface: SurfaceToken, session_id: u32) -> bool {

@@ -5,7 +5,7 @@
 /// Token class; the token text is `src[start..end]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(super) enum Tok {
+pub(crate) enum Tok {
     Ident,
     Punct,
     /// `"..."` string literal.
@@ -49,63 +49,63 @@ impl Tokens {
 
 /// A token table paired with the source it was lexed from.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Lex<'a> {
-    pub(super) src: &'a str,
+pub(crate) struct Lex<'a> {
+    pub(crate) src: &'a str,
     tokens: &'a Tokens,
 }
 
 impl<'a> Lex<'a> {
-    pub(super) fn new(src: &'a str, tokens: &'a Tokens) -> Self {
+    pub(crate) fn new(src: &'a str, tokens: &'a Tokens) -> Self {
         Self { src, tokens }
     }
 
     #[inline]
-    pub(super) fn len(self) -> usize {
+    pub(crate) fn len(self) -> usize {
         self.tokens.kinds.len()
     }
 
     #[inline]
-    pub(super) fn kind(self, i: usize) -> Tok {
+    pub(crate) fn kind(self, i: usize) -> Tok {
         self.tokens.kinds[i]
     }
 
     #[inline]
-    pub(super) fn start(self, i: usize) -> usize {
+    pub(crate) fn start(self, i: usize) -> usize {
         self.tokens.starts[i] as usize
     }
 
     #[inline]
-    pub(super) fn text(self, i: usize) -> &'a str {
+    pub(crate) fn text(self, i: usize) -> &'a str {
         let (s, e) = (self.tokens.starts[i] as usize, self.tokens.ends[i] as usize);
         &self.src[s..e]
     }
 
     /// Index of the closing delimiter matching the opener at `i`.
     #[inline]
-    pub(super) fn close(self, i: usize) -> usize {
+    pub(crate) fn close(self, i: usize) -> usize {
         self.tokens.close[i] as usize
     }
 
     /// Whether token `i` exists and is the ASCII punctuation `c`.
     #[inline]
-    pub(super) fn is_punct(self, i: usize, c: u8) -> bool {
+    pub(crate) fn is_punct(self, i: usize, c: u8) -> bool {
         i < self.len() && self.kind(i) == Tok::Punct && self.src.as_bytes()[self.start(i)] == c
     }
 
     /// Whether token `i` exists and is the identifier `name`.
     #[inline]
-    pub(super) fn is_ident(self, i: usize, name: &str) -> bool {
+    pub(crate) fn is_ident(self, i: usize, name: &str) -> bool {
         i < self.len() && self.kind(i) == Tok::Ident && self.text(i) == name
     }
 
     #[inline]
-    pub(super) fn ident(self, i: usize) -> Option<&'a str> {
+    pub(crate) fn ident(self, i: usize) -> Option<&'a str> {
         (i < self.len() && self.kind(i) == Tok::Ident).then(|| self.text(i))
     }
 
     /// `(raw source text, is_raw)` of a string literal token.
     #[inline]
-    pub(super) fn string_lit(self, i: usize) -> Option<(&'a str, bool)> {
+    pub(crate) fn string_lit(self, i: usize) -> Option<(&'a str, bool)> {
         match self.kind(i) {
             Tok::Str => Some((self.text(i), false)),
             Tok::RawStr => Some((self.text(i), true)),
@@ -115,12 +115,12 @@ impl<'a> Lex<'a> {
 
     /// Token `i` of `self` equals token `j` of `other` (kind and text).
     #[inline]
-    pub(super) fn same(self, i: usize, other: Lex<'_>, j: usize) -> bool {
+    pub(crate) fn same(self, i: usize, other: Lex<'_>, j: usize) -> bool {
         self.kind(i) == other.kind(j) && self.text(i) == other.text(j)
     }
 
     /// `self[i..i_end]` equals `other[j..j + (i_end - i)]` (false when `other` is too short).
-    pub(super) fn same_range(self, i: usize, i_end: usize, other: Lex<'_>, j: usize) -> bool {
+    pub(crate) fn same_range(self, i: usize, i_end: usize, other: Lex<'_>, j: usize) -> bool {
         let n = i_end - i;
         j + n <= other.len()
             && self.tokens.kinds[i..i_end] == other.tokens.kinds[j..j + n]
@@ -129,7 +129,7 @@ impl<'a> Lex<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LexError {
+pub(crate) enum LexError {
     UnterminatedString,
     UnterminatedBlockComment,
     UnterminatedChar,
@@ -139,7 +139,7 @@ pub(super) enum LexError {
 }
 
 impl LexError {
-    pub(super) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::UnterminatedString => "unterminated string literal",
             Self::UnterminatedBlockComment => "unterminated block comment",
@@ -177,7 +177,7 @@ fn ident_char(src: &str, pos: usize, first: bool) -> Option<usize> {
 
 /// Tokenizes `src`. Initial capacity `len / 4` covers dense Rust (one token per ~4-5 bytes) so
 /// the four columns rarely reallocate.
-pub(super) fn tokenize(src: &str) -> Result<Tokens, LexError> {
+pub(crate) fn tokenize(src: &str) -> Result<Tokens, LexError> {
     let bytes = src.as_bytes();
     let len = bytes.len();
     if len > u32::MAX as usize {

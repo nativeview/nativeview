@@ -435,7 +435,7 @@ fn nv02_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica
         crate::wire::DeclareTableWire {
             key,
             schema_hash,
-            wire_slot,
+            wire_slot: crate::table::TableSlot(wire_slot),
             storage: Storage::Sparse as u8,
             flags,
             words: 2,

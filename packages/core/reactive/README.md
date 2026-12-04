@@ -8,7 +8,7 @@ Pure, `!Send`, `NodeStore`-native Push-Pull fine-grained reactive kernel for Nat
   pointer-free, little-endian contiguous `SpanPool<u32>` / `SpanPool<u8>` slab with `#[repr(C)]`
   `SlotHeader` descriptors, inline 4-subscriber sets (`InlineSubSet`), verbatim dump with
   28-byte header + XXH64 checksum, zero-copy validate-and-adopt restore, schema-evolution
-  tolerance, and pre-mount 3-way hot-reload merge (`ConflictPolicy::PreferLocal`).
+  tolerance, and pre-mount 3-way hot-reload merge (`SlabConflictPolicy::PreferLocal`).
 - **Opt-Out Chunked Refcounted Slabs** (`LocalSignal<T>`, `StoredValue<T>`): Stable-address
   `CHUNK = 64` refcounted chunks with `Weak` free-list recycling, sound `ReadGuard<T>`
   (`pending_drop` deferred teardown), and first-class rehydration (`Rehydrate`, `use_local_from`).

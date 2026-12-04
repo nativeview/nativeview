@@ -58,7 +58,7 @@ mod c_core {
     pub type SaveCb = unsafe extern "C" fn(*mut c_void, i32, *const u8, usize, u8);
 
     #[repr(C)]
-    pub struct CFilter {
+    pub(super) struct CFilter {
         pub name: *const c_char,
         pub name_len: usize,
         pub extensions: *const *const c_char,

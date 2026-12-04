@@ -102,6 +102,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final EventRingReader eventRingReader = new EventRingReader();
     private final boolean[] propsChanged = new boolean[1];
     private final float[] measureOut = new float[4];
+    private final int[] focusTargetOut = new int[1];
+    private final int[] focusFlagsOut = new int[1];
     private final AtomicBoolean intrinsicLayoutPosted = new AtomicBoolean();
     private final Runnable intrinsicLayoutTask = this::runIntrinsicLayoutInvalidation;
 
@@ -346,8 +348,35 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
+            if (destroyed) return false;
+        }
+        if (action == KeyEvent.ACTION_DOWN
+                && code == KeyEvent.KEYCODE_TAB
+                && !event.isCtrlPressed()
+                && !event.isAltPressed()
+                && !event.isMetaPressed()) {
+            return handleTabFocus(event.isShiftPressed());
         }
         return false;
+    }
+
+    private boolean handleTabFocus(boolean reverse) {
+        final int cur = renderer.nodeIdOf(findFocus());
+        final int dir = reverse ? NvRuntimeAbi.FOCUS_DIR_PREV : NvRuntimeAbi.FOCUS_DIR_NEXT;
+        final int flags = NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP | NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW;
+        focusTargetOut[0] = 0;
+        focusFlagsOut[0] = 0;
+        final int st = backend.focusTraverse(cur, dir, flags, focusTargetOut, focusFlagsOut);
+        if (st != NvRuntimeAbi.STATUS_OK) return false;
+        if ((focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
+            backend.render();
+            if (destroyed) return false;
+        }
+        final int target = focusTargetOut[0];
+        final boolean trapped = (focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED) != 0;
+        if (target == 0) return trapped;
+        if (renderer.focusNode(target)) return true;
+        return trapped;
     }
 
     /**
@@ -599,6 +628,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         @Override public boolean dispatchesSynchronously() { return surface.dispatchesSynchronously(); }
         @Override public int scrollBy(int nodeId, float dx, float dy) { return surface.scrollBy(nodeId, dx, dy); }
         @Override public long pressHit(float x, float y) { return surface.pressHit(x, y); }
+        @Override public int focusTraverse(int cur, int dir, int flags, int[] outTarget, int[] outFlags) {
+            return surface.focusTraverse(cur, dir, flags, outTarget, outFlags);
+        }
         @Override public ByteBuffer resource(int id) { return surface.resource(id); }
         @Override public io.github.nativeview.host.Key64 resourceKind() { return surface.resourceKind(); }
         @Override public void close() { surface.close(); }

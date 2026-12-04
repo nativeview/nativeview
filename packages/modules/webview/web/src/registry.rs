@@ -38,8 +38,7 @@ pub(crate) struct WebSessionRecord {
 impl WebSessionRecord {
     #[inline]
     pub(crate) fn matches_caller(&self, caller: SurfaceToken) -> bool {
-        let caller = caller.canonicalize();
-        caller.is_null() || self.owner_surface.is_null() || self.owner_surface == caller
+        self.owner_surface.matches_caller(caller)
     }
 
     #[inline]

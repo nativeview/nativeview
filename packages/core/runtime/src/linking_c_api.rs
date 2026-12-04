@@ -9,23 +9,26 @@ use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
+use nativeview_abi::SurfaceId;
+
 /// Maximum number of queued deep links; a full queue evicts its oldest entry.
 pub const NV_LINKING_MAX_PENDING_URLS: usize = 16;
 /// Maximum accepted URL length in UTF-8 bytes (after trimming ASCII whitespace).
 pub const NV_LINKING_MAX_URL_BYTES: usize = 8 * 1024;
-/// Target surface id addressing every surface.
-pub const NV_LINKING_BROADCAST_SURFACE: u32 = 0;
-
-#[inline]
-const fn is_trim_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')
-}
+/// Target surface id addressing every surface (`SurfaceId::NULL`, wire value `0`).
+pub const NV_LINKING_BROADCAST_SURFACE: SurfaceId = SurfaceId::NULL;
 
 /// Validates `raw` per the deep-link contract, returning the trimmed byte range `(start, len)`.
 #[inline]
 pub fn validate_url_range(raw: &[u8]) -> Option<(usize, usize)> {
-    let start = raw.iter().position(|&b| !is_trim_byte(b)).unwrap_or(raw.len());
-    let end = raw.iter().rposition(|&b| !is_trim_byte(b)).map_or(start, |i| i + 1);
+    let start = raw
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(raw.len());
+    let end = raw
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |i| i + 1);
     let url = &raw[start..end];
     if url.is_empty() || url.len() > NV_LINKING_MAX_URL_BYTES {
         return None;
@@ -50,7 +53,7 @@ pub fn validate_url_range(raw: &[u8]) -> Option<(usize, usize)> {
 }
 
 struct Entry {
-    target: u32,
+    target: SurfaceId,
     url: Vec<u8>,
 }
 
@@ -66,7 +69,8 @@ impl NvLinkingQueue {
         }
     }
 
-    pub fn enqueue(&self, target: u32, raw: &[u8], is_launch: bool) -> bool {
+    pub fn enqueue(&self, target: SurfaceId, raw: &[u8], is_launch: bool) -> bool {
+        let target = SurfaceId::from_raw_or_null(target.raw());
         let Some((start, len)) = validate_url_range(raw) else {
             return false;
         };
@@ -85,7 +89,8 @@ impl NvLinkingQueue {
         true
     }
 
-    pub fn take(&self, surface_id: u32) -> Option<Vec<u8>> {
+    pub fn take(&self, surface_id: SurfaceId) -> Option<Vec<u8>> {
+        let surface_id = SurfaceId::from_raw_or_null(surface_id.raw());
         let mut q = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let idx = q
             .iter()
@@ -93,7 +98,8 @@ impl NvLinkingQueue {
         q.remove(idx).map(|e| e.url)
     }
 
-    pub fn discard_surface(&self, surface_id: u32) {
+    pub fn discard_surface(&self, surface_id: SurfaceId) {
+        let surface_id = SurfaceId::from_raw_or_null(surface_id.raw());
         if surface_id == NV_LINKING_BROADCAST_SURFACE {
             return;
         }
@@ -152,7 +158,7 @@ pub unsafe extern "C" fn nv_linking_queue_destroy(queue: *mut NvLinkingQueue) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_linking_queue_enqueue(
     queue: *mut NvLinkingQueue,
-    target_surface_id: u32,
+    target_surface_id: SurfaceId,
     url_ptr: *const u8,
     url_len: usize,
     is_launch: u8,
@@ -183,7 +189,7 @@ pub unsafe extern "C" fn nv_linking_queue_enqueue(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_linking_queue_take(
     queue: *mut NvLinkingQueue,
-    surface_id: u32,
+    surface_id: SurfaceId,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
@@ -196,6 +202,7 @@ pub unsafe extern "C" fn nv_linking_queue_take(
         if queue.is_null() || out_buf.is_null() || out_len.is_null() {
             return 0;
         }
+        let surface_id = SurfaceId::from_raw_or_null(surface_id.raw());
         // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
         let mut q = unsafe { &*queue }.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(idx) = q
@@ -228,7 +235,7 @@ pub unsafe extern "C" fn nv_linking_queue_take(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_linking_queue_discard_surface(
     queue: *mut NvLinkingQueue,
-    surface_id: u32,
+    surface_id: SurfaceId,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !queue.is_null() {
@@ -317,9 +324,10 @@ mod tests {
         for t in 0..4u32 {
             let q = Arc::clone(&q);
             handles.push(thread::spawn(move || {
+                let sid = SurfaceId::new(t + 1, 0);
                 for i in 0..32u32 {
                     let u = format!("  myapp://item/{t}/{i}  ");
-                    assert!(q.enqueue(t + 1, u.as_bytes(), false));
+                    assert!(q.enqueue(sid, u.as_bytes(), false));
                 }
             }));
         }
@@ -329,30 +337,34 @@ mod tests {
         // Bounded to NV_LINKING_MAX_PENDING_URLS (16) entries total.
         let mut popped = 0usize;
         for s in 1..=4u32 {
-            while q.take(s).is_some() {
+            let sid = SurfaceId::new(s, 0);
+            while q.take(sid).is_some() {
                 popped += 1;
             }
         }
         assert_eq!(popped, NV_LINKING_MAX_PENDING_URLS);
 
         // Launch dedup + invalid rejection.
-        assert!(!q.enqueue(0, b"   ", false));
-        assert!(!q.enqueue(0, b"no-scheme", false));
-        assert!(q.enqueue(0, b"myapp://open", true));
-        assert!(q.enqueue(0, b"myapp://open", true));
-        assert_eq!(q.take(7).as_deref(), Some(b"myapp://open".as_slice()));
-        assert_eq!(q.take(7), None);
+        assert!(!q.enqueue(SurfaceId::NULL, b"   ", false));
+        assert!(!q.enqueue(SurfaceId::NULL, b"no-scheme", false));
+        assert!(q.enqueue(SurfaceId::NULL, b"myapp://open", true));
+        assert!(q.enqueue(SurfaceId::NULL, b"myapp://open", true));
+        let s7 = SurfaceId::new(7, 0);
+        assert_eq!(q.take(s7).as_deref(), Some(b"myapp://open".as_slice()));
+        assert_eq!(q.take(s7), None);
     }
 
     #[test]
     fn c_abi_extern_entrypoints_capacity_nulls_and_validate() {
         let q = nv_linking_queue_create();
         assert!(!q.is_null());
+        let s2 = SurfaceId::new(2, 0);
+        let s5 = SurfaceId::new(5, 0);
         // SAFETY: `q` is valid until `nv_linking_queue_destroy`.
         unsafe {
             assert_eq!(nv_linking_queue_len(std::ptr::null()), 0);
-            assert_eq!(nv_linking_queue_enqueue(std::ptr::null_mut(), 0, b"a:b".as_ptr(), 3, 0), 0);
-            assert_eq!(nv_linking_queue_enqueue(q, 0, b"a:b".as_ptr(), usize::MAX, 0), 0);
+            assert_eq!(nv_linking_queue_enqueue(std::ptr::null_mut(), SurfaceId::NULL, b"a:b".as_ptr(), 3, 0), 0);
+            assert_eq!(nv_linking_queue_enqueue(q, SurfaceId::NULL, b"a:b".as_ptr(), usize::MAX, 0), 0);
 
             let url = b"  myapp://deep/path  ";
             let mut start = 99usize;
@@ -361,31 +373,31 @@ mod tests {
             assert_eq!(&url[start..start + len], b"myapp://deep/path");
             assert_eq!(nv_linking_validate_url(b"bad".as_ptr(), 3, &mut start, &mut len), 0);
 
-            assert_eq!(nv_linking_queue_enqueue(q, 5, url.as_ptr(), url.len(), 0), 1);
+            assert_eq!(nv_linking_queue_enqueue(q, s5, url.as_ptr(), url.len(), 0), 1);
             assert_eq!(nv_linking_queue_len(q), 1);
 
             // Buffer too small: returns 0, writes required len, leaves entry queued.
             let mut small = [0u8; 4];
             let mut out_len = 0usize;
-            assert_eq!(nv_linking_queue_take(q, 5, small.as_mut_ptr(), small.len(), &mut out_len), 0);
+            assert_eq!(nv_linking_queue_take(q, s5, small.as_mut_ptr(), small.len(), &mut out_len), 0);
             assert_eq!(out_len, b"myapp://deep/path".len());
             assert_eq!(nv_linking_queue_len(q), 1);
 
             // Sufficient buffer: pops cleanly.
             let mut full = [0u8; 64];
-            assert_eq!(nv_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 1);
+            assert_eq!(nv_linking_queue_take(q, s5, full.as_mut_ptr(), full.len(), &mut out_len), 1);
             assert_eq!(&full[..out_len], b"myapp://deep/path");
             assert_eq!(nv_linking_queue_len(q), 0);
 
             // Empty take zeroes out_len.
             out_len = 77;
-            assert_eq!(nv_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 0);
+            assert_eq!(nv_linking_queue_take(q, s5, full.as_mut_ptr(), full.len(), &mut out_len), 0);
             assert_eq!(out_len, 0);
 
             // discard_surface & clear.
-            assert_eq!(nv_linking_queue_enqueue(q, 2, b"app://s2".as_ptr(), 8, 0), 1);
-            assert_eq!(nv_linking_queue_enqueue(q, 0, b"app://all".as_ptr(), 9, 0), 1);
-            nv_linking_queue_discard_surface(q, 2);
+            assert_eq!(nv_linking_queue_enqueue(q, s2, b"app://s2".as_ptr(), 8, 0), 1);
+            assert_eq!(nv_linking_queue_enqueue(q, SurfaceId::NULL, b"app://all".as_ptr(), 9, 0), 1);
+            nv_linking_queue_discard_surface(q, s2);
             assert_eq!(nv_linking_queue_len(q), 1);
             nv_linking_queue_clear(q);
             assert_eq!(nv_linking_queue_len(q), 0);

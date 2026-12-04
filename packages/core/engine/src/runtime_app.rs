@@ -49,6 +49,12 @@ pub trait RuntimeApp {
         false
     }
 
+    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed by app
+    /// listeners (eligible for post-dispatch runtime `DefaultAction`s).
+    fn take_unconsumed_key(&mut self) -> bool {
+        false
+    }
+
     /// Borrows the app's authoritative `NodeStore` when running in zero-copy direct mode.
     fn direct_store(&self) -> Option<&NodeStore> {
         None

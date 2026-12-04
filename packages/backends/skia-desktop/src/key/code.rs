@@ -3,11 +3,8 @@
 
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::NodeStore;
-use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::Interaction;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
-
-use crate::session::ShellSkiaBackend;
 
 #[inline]
 pub(crate) fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
@@ -32,49 +29,6 @@ pub(crate) fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> Node
         cur = parent;
     }
     start
-}
-
-pub(crate) fn collect_tab_order(
-    backend: &ShellSkiaBackend,
-    store: &NodeStore,
-    root: NodeId,
-) -> Vec<NodeId> {
-    let cascade = backend.layout_tree().scene().style_cascade();
-    let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
-    let mut natural: Vec<NodeId> = Vec::new();
-    if cascade.is_subtree_display_none(store, root) || nativeview_engine::is_subtree_disabled(store, root) {
-        return natural;
-    }
-    let mut stack = vec![root];
-    let mut seq = 0usize;
-    while let Some(id) = stack.pop() {
-        // Prune whole subtrees once (the cascaded display covers closed overlays), so each node
-        // is judged by itself: O(N) instead of an ancestor walk per node.
-        if cascade.is_display_none(store, id)
-            || store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())
-        {
-            continue;
-        }
-        if nativeview_engine::is_focusable_self(store, id) {
-            let ti = store.try_row::<Interaction>(id).and_then(|i| i.tab_index());
-            match ti {
-                Some(n) if n < 0 => {}
-                Some(n) if n > 0 => {
-                    positive.push((n, seq, id));
-                    seq += 1;
-                }
-                _ => natural.push(id),
-            }
-        }
-        for &cid in store.children(id).iter().rev() {
-            stack.push(cid);
-        }
-    }
-    positive.sort_by_key(|&(ti, order, _)| (ti, order));
-    let mut ordered = Vec::with_capacity(positive.len() + natural.len());
-    ordered.extend(positive.into_iter().map(|(_, _, id)| id));
-    ordered.extend(natural);
-    ordered
 }
 
 /// Maps a `winit` [`PhysicalKey`] to its canonical W3C `KeyboardEvent.code` string, or `""` when

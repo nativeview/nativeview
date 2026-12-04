@@ -11,7 +11,7 @@ mod validate_history;
 
 use std::fmt;
 
-pub use inventory::{RepoInventory, TrackedModuleInfo, extract_interface_id};
+pub use inventory::{RepoInventory, TrackedModuleInfo, extract_interface_id, is_ident_byte};
 pub use loc::{
     COUNTED_SOURCE_ROOTS, count_dir_source_loc, count_repo_source_loc, is_counted_source_file,
 };

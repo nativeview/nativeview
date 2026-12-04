@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use dioxus_core::Element;
-use nativeview_mdx::{ComponentRegistry, ComponentSchema, PropSchema, PropType, normalize_route};
+use nativeview_mdx::{ComponentRegistry, ComponentSchema, PropSchema, MdxPropType, normalize_route};
 
 /// Metadata describing an interactive live Dioxus playground embedded inside docs pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,98 +216,98 @@ pub fn default_component_registry() -> ComponentRegistry {
 
     reg.register(
         ComponentSchema::new("Callout")
-            .with_prop(PropSchema::optional("kind", PropType::String))
-            .with_prop(PropSchema::optional("title", PropType::String))
+            .with_prop(PropSchema::optional("kind", MdxPropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Tabs")
-            .with_prop(PropSchema::optional("default", PropType::String))
-            .with_prop(PropSchema::optional("id", PropType::String))
-            .with_prop(PropSchema::optional("group", PropType::String))
+            .with_prop(PropSchema::optional("default", MdxPropType::String))
+            .with_prop(PropSchema::optional("id", MdxPropType::String))
+            .with_prop(PropSchema::optional("group", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Tab")
-            .with_prop(PropSchema::required("label", PropType::String))
-            .with_prop(PropSchema::optional("value", PropType::String))
+            .with_prop(PropSchema::required("label", MdxPropType::String))
+            .with_prop(PropSchema::optional("value", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Steps")
-            .with_prop(PropSchema::optional("start", PropType::Int))
+            .with_prop(PropSchema::optional("start", MdxPropType::Int))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Step")
-            .with_prop(PropSchema::required("title", PropType::String))
+            .with_prop(PropSchema::required("title", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Cards")
-            .with_prop(PropSchema::optional("cols", PropType::Int))
+            .with_prop(PropSchema::optional("cols", MdxPropType::Int))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Card")
-            .with_prop(PropSchema::required("title", PropType::String))
-            .with_prop(PropSchema::optional("href", PropType::String))
-            .with_prop(PropSchema::optional("description", PropType::String))
-            .with_prop(PropSchema::optional("icon", PropType::String))
-            .with_prop(PropSchema::optional("badge", PropType::String))
+            .with_prop(PropSchema::required("title", MdxPropType::String))
+            .with_prop(PropSchema::optional("href", MdxPropType::String))
+            .with_prop(PropSchema::optional("description", MdxPropType::String))
+            .with_prop(PropSchema::optional("icon", MdxPropType::String))
+            .with_prop(PropSchema::optional("badge", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("LiveDemo")
-            .with_prop(PropSchema::required("id", PropType::String))
-            .with_prop(PropSchema::optional("title", PropType::String))
-            .with_prop(PropSchema::optional("hydrate", PropType::String))
-            .with_prop(PropSchema::optional("height", PropType::Int))
-            .with_prop(PropSchema::optional("code", PropType::String))
+            .with_prop(PropSchema::required("id", MdxPropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
+            .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
+            .with_prop(PropSchema::optional("height", MdxPropType::Int))
+            .with_prop(PropSchema::optional("code", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Demo")
-            .with_prop(PropSchema::required("id", PropType::String))
-            .with_prop(PropSchema::optional("title", PropType::String))
-            .with_prop(PropSchema::optional("hydrate", PropType::String))
-            .with_prop(PropSchema::optional("height", PropType::Int))
+            .with_prop(PropSchema::required("id", MdxPropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
+            .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
+            .with_prop(PropSchema::optional("height", MdxPropType::Int))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("Badge")
-            .with_prop(PropSchema::required("label", PropType::String))
-            .with_prop(PropSchema::optional("tone", PropType::String))
-            .with_prop(PropSchema::optional("variant", PropType::String))
+            .with_prop(PropSchema::required("label", MdxPropType::String))
+            .with_prop(PropSchema::optional("tone", MdxPropType::String))
+            .with_prop(PropSchema::optional("variant", MdxPropType::String))
             .allow_children(false),
     );
 
     reg.register(
         ComponentSchema::new("Kbd")
-            .with_prop(PropSchema::required("keys", PropType::String))
+            .with_prop(PropSchema::required("keys", MdxPropType::String))
             .allow_children(false),
     );
 
     reg.register(
         ComponentSchema::new("ApiTable")
-            .with_prop(PropSchema::optional("title", PropType::String))
-            .with_prop(PropSchema::optional("caption", PropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
+            .with_prop(PropSchema::optional("caption", MdxPropType::String))
             .allow_children(true),
     );
 
     reg.register(
         ComponentSchema::new("CodeGroup")
-            .with_prop(PropSchema::optional("title", PropType::String))
-            .with_prop(PropSchema::optional("default", PropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
+            .with_prop(PropSchema::optional("default", MdxPropType::String))
             .allow_children(true),
     );
 

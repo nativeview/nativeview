@@ -392,6 +392,19 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      */
     @Override
     public int send(EventWriter writer) {
+        return sendInternal(writer, false, null);
+    }
+
+    @Override
+    public int sendEx(EventWriter writer, int[] outDisposition) {
+        if (outDisposition != null && outDisposition.length > 0) {
+            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        }
+        if (writer == null) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        return sendInternal(writer, true, outDisposition);
+    }
+
+    private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int count = ring.count();
         final int arenaLength = ring.arenaLength();
@@ -399,7 +412,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             writer.write(ring);
         } catch (BufferOverflowException e) {
             ring.truncate(count, arenaLength);  // the batch is all-or-nothing
-            final int st = inFrame || count == 0 ? NvRuntimeAbi.STATUS_OK : dispatchPending();
+            final int st = inFrame || count == 0 ? NvRuntimeAbi.STATUS_OK : dispatchPending(false, null);
             if (st != NvRuntimeAbi.STATUS_OK) return st;
             if (!growAndRetry(writer)) return NvRuntimeAbi.STATUS_INVALID_ARG;
         } catch (RuntimeException e) {
@@ -407,7 +420,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             throw e;
         }
         if (inFrame) return NvRuntimeAbi.STATUS_OK;
-        final int st = dispatchPending();
+        final int st = dispatchPending(useEx, outDisposition);
         if (needsFrame) render();
         return st;
     }
@@ -428,8 +441,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return false;
     }
 
-    /** Dispatches and clears the pending ring; a changed app schedules a frame ({@code needsFrame}). */
     private int dispatchPending() {
+        return dispatchPending(false, null);
+    }
+
+    /** Dispatches and clears the pending ring; a changed app schedules a frame ({@code needsFrame}). */
+    private int dispatchPending(boolean useEx, int[] outDisposition) {
         if (ring.count() == 0) return NvRuntimeAbi.STATUS_OK;
         out[0] = 0;
         // Guard against synchronous `onWake()` re-entering `render()`/`dispatchPending()` before
@@ -438,7 +455,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         rendering = true;
         final int st;
         try {
-            st = NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
+            st = useEx
+                    ? NativeRuntime.dispatchEventsEx(
+                            handle, ring.buffer(), ring.length(), out, outDisposition)
+                    : NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
         } finally {
             ring.reset();
             rendering = wasRendering;
@@ -458,6 +478,21 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return NativeRuntime.hitTestPainted(handle, x, y, out) == NvRuntimeAbi.STATUS_OK
                 ? Integer.toUnsignedLong(out[0])
                 : PRESS_HIT_UNKNOWN;
+    }
+
+    @Override
+    public int focusTraverse(
+            int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags) {
+        if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        if (inFrame) return NvRuntimeAbi.STATUS_BUSY;
+        final int[] flagsBuf = outFlags != null && outFlags.length > 0 ? outFlags : out;
+        flagsBuf[0] = 0;
+        final int st = NativeRuntime.focusTraverse(handle, currentFocused, direction, flags, outTarget, flagsBuf);
+        if (st == NvRuntimeAbi.STATUS_OK
+                && (flagsBuf[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
+            needsFrame = true;
+        }
+        return st;
     }
 
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame}. */

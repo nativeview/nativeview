@@ -40,11 +40,7 @@ fn parse_filter(val: &str) -> BoardFilter {
 }
 
 fn priority_badge_variant(priority: Priority) -> BadgeVariant {
-    match priority {
-        Priority::P0 => BadgeVariant::Danger,
-        Priority::P1 => BadgeVariant::Warning,
-        Priority::P2 => BadgeVariant::Accent,
-    }
+    [BadgeVariant::Danger, BadgeVariant::Warning, BadgeVariant::Accent][priority as usize]
 }
 
 /// Typed style of a 34px board action button.

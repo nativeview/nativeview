@@ -10,11 +10,9 @@ use nativeview_tables::tables::Interaction;
 pub use crate::focus_query::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
     is_focusable_node, is_focusable_self, is_subtree_closed_overlay, is_subtree_disabled,
-    is_text_entry_node, is_within_subtree, topmost_open_modal,
+    is_tabbable_self, is_text_entry_node, is_within_subtree, topmost_open_modal,
 };
-use crate::focus_query::{
-    is_open_modal, is_tabbable_self, pick_modal_initial_focus, MAX_TREE_DEPTH,
-};
+use crate::focus_query::{is_open_modal, pick_modal_initial_focus, MAX_TREE_DEPTH};
 
 const PRE_MODAL_STACK_CAP: usize = 8;
 

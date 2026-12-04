@@ -257,13 +257,13 @@ impl Default for ContainerSize {
 /// Viewport orientation derived from width vs height.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Orientation {
+pub enum ViewportOrientation {
     #[default]
     Portrait = 0,
     Landscape = 1,
 }
 
-impl Orientation {
+impl ViewportOrientation {
     #[inline]
     pub fn from_dimensions(width: f32, height: f32) -> Self {
         if width >= height {

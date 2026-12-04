@@ -22,10 +22,22 @@ pub enum NvWireClientState {
     Closed,
 }
 
+/// Typed `NvWireFrame` session identifier assigned by the server in `HelloAck`.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WireSessionId(pub u32);
+
+impl PartialEq<u32> for WireSessionId {
+    #[inline]
+    fn eq(&self, other: &u32) -> bool {
+        self.0 == *other
+    }
+}
+
 /// Telemetry counters tracked by [`NvWireClientSession`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NvWireMetrics {
-    pub session_id: u32,
+    pub session_id: WireSessionId,
     pub frames_received: u64,
     pub keyframes_received: u64,
     pub command_deltas_received: u64,
@@ -384,7 +396,7 @@ impl NvWireClientSession {
                 self.state = NvWireClientState::Connected {
                     session_id: ack.session_id,
                 };
-                self.metrics.session_id = ack.session_id;
+                self.metrics.session_id = WireSessionId(ack.session_id);
                 Ok(NvWireIngestEvent::Connected {
                     session_id: ack.session_id,
                     server_capabilities: ack.server_capabilities,

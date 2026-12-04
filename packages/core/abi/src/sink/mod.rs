@@ -183,6 +183,15 @@ impl SurfaceToken {
         }
     }
 
+    /// Returns `true` when `caller` is authorized to access a resource owned by `self`
+    /// (unbound/null caller or owner, or exact canonical match).
+    #[must_use]
+    #[inline(always)]
+    pub const fn matches_caller(self, caller: Self) -> bool {
+        let caller = caller.canonicalize();
+        caller.is_null() || self.is_null() || self.surface_id.raw() == caller.surface_id.raw() && self.reload_gen == caller.reload_gen
+    }
+
     /// Advances `reload_gen` by one (wrapping) for a live token, or returns [`Self::NULL`] if
     /// `self` is null (preserving `SurfaceToken::NULL.next_reload() == SurfaceToken::NULL`).
     #[must_use]

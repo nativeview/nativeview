@@ -102,28 +102,29 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
 #endif
 }
 
-- (void)_focusView:(nullable NvPlatformView *)view {
+- (BOOL)_focusView:(nullable NvPlatformView *)view {
   if (view != nil) {
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
     if (nodeId != 0u && [_reconciler focusNodeId:nodeId]) {
 #if !TARGET_OS_OSX
       UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
 #endif
-      return;
+      return YES;
     }
   } else if (const uint32_t cur = [self _focusedNodeId]; cur != 0u) {
     (void)[_reconciler blurNodeId:cur];
   }
 #if TARGET_OS_OSX
   NSWindow *window = [_adapter nvHostRootView].window;
-  if (window != nil) [window makeFirstResponder:view];  // nil: the window itself, off inert content
+  return window != nil && [window makeFirstResponder:view];  // nil: the window itself, off inert content
 #else
   if (view != nil) {
-    [view becomeFirstResponder];
-    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
-  } else {
-    [[_adapter nvHostRootView] endEditing:YES];
+    const BOOL ok = [view becomeFirstResponder];
+    if (ok) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
+    return ok;
   }
+  [[_adapter nvHostRootView] endEditing:YES];
+  return YES;
 #endif
 }
 
@@ -212,17 +213,37 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
   return [self pressTopLayerAtPoint:p hitView:hit];
 }
 
-/// Tab / Shift-Tab while a modal is open: the next / previous key view inside the active layer,
-/// wrapping; never a view under the modal.
+/// Tab / Shift-Tab while a modal is open: queries the runtime's unified `focus_traverse` policy
+/// and focuses the mapped native `NSView` (falling back to AppKit key-view order only for native
+/// subviews without a scene focusable); never escapes beneath the modal.
 - (BOOL)_trapTabForEvent:(NSEvent *)event {
   constexpr unsigned short kTabKeyCode = 48u;  // kVK_Tab
+  constexpr NSEventModifierFlags kDisallowedModifiers =
+      NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
-  if (event.keyCode != kTabKeyCode || overlay == nil || event.window != root.window ||
+  if (event.keyCode != kTabKeyCode || (event.modifierFlags & kDisallowedModifiers) != 0u ||
+      overlay == nil || event.window != root.window ||
       [_reconciler topLayer].topmost_modal() == 0u) {
     return NO;
   }
+  const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
   NSView *start = [self _focusedView];
+  uint32_t targetId = 0u;
+  uint32_t outFlags = 0u;
+  const uint8_t dir = back ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
+  if (_session.focus_traverse([self _focusedNodeId], dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                              &targetId, &outFlags) == NV_RUNTIME_OK) {
+    if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+      [self renderFrame];
+    }
+    if (targetId != 0u) {
+      NSView *mapped = [_reconciler nativeViewForNodeId:targetId];
+      if (mapped != nil && mapped != start && [self _focusView:mapped]) {
+        return YES;
+      }
+    }
+  }
   NSView *first = nil, *last = nil, *before = nil, *after = nil;
   bool seen = false;
   NSArray<NSView *> *layers = overlay.subviews;
@@ -239,7 +260,6 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
       return false;
     });
   }
-  const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
   NSView *target = back ? (seen && before != nil ? before : last) : (seen && after != nil ? after : first);
   if (target != nil && target != start) [self _focusView:target];
   return YES;

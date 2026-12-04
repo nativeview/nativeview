@@ -30,6 +30,7 @@ use nativeview_tables::tables::{
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
 pub use drag_attrs::{DropAccept, DropEffectAttr};
+use listeners::AuxEventFlags;
 pub use listeners::{table_listener_attr, TableListenerAttr};
 
 use crate::hot_patch::{HotPatchIndex, NV_TEMPLATE_ATTR};
@@ -101,7 +102,7 @@ pub struct NvMutationWriter {
     /// Recycled style/table lists of removed nodes.
     pub(crate) buffer_pool: BufferPool,
     /// Dense node-index flags for non-table Dioxus listeners (bit 0 = `ontableevent`, bit 1 = custom).
-    pub(crate) aux_event_flags: Vec<u8>,
+    pub(crate) aux_event_flags: Vec<AuxEventFlags>,
     /// Active nodes carrying `Interaction::global_key_target == true` so
     /// [`Self::resolve_shortcuts_listener`] exits in 1 branch O(1) on the common 0-target path.
     pub(crate) global_key_targets: Vec<NodeId>,
@@ -270,7 +271,7 @@ pub struct StoreMutationTx<'s, 'a> {
     pub(crate) default_pointer_nodes: &'a mut NodeSlotTable<()>,
     pub(crate) standalone_style_attrs: &'a mut NodeSlotTable<StandaloneStyleList>,
     pub(crate) buffer_pool: &'a mut BufferPool,
-    pub(crate) aux_event_flags: &'a mut Vec<u8>,
+    pub(crate) aux_event_flags: &'a mut Vec<AuxEventFlags>,
     pub(crate) hot_patch: &'a mut HotPatchIndex,
     #[cfg(test)]
     pub(crate) standalone_replay_count: &'a mut usize,
@@ -553,7 +554,7 @@ impl StoreMutationTx<'_, '_> {
                 self.buffer_pool.recycle_list(list);
             }
             if let Some(slot) = self.aux_event_flags.get_mut(nid.index()) {
-                *slot = 0;
+                *slot = AuxEventFlags(0);
             }
         }
         self.tx.remove(root);

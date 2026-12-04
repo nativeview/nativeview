@@ -17,7 +17,7 @@ mod native {
     };
     use nativeview_mdx::{
         compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SearchIndex,
-        SiteSource, TokenKind,
+        SiteSource, MdxTokenKind,
     };
     use nativeview_ui::{Appearance, ThemeMode};
 
@@ -58,18 +58,18 @@ mod native {
 
     fn bench_docs_hot_paths(c: &mut Criterion) {
         let token_kinds = [
-            TokenKind::Plain,
-            TokenKind::Keyword,
-            TokenKind::TypeName,
-            TokenKind::StringLit,
-            TokenKind::Comment,
-            TokenKind::Number,
-            TokenKind::Function,
-            TokenKind::Macro,
-            TokenKind::Attribute,
-            TokenKind::Punctuation,
-            TokenKind::DiffAdd,
-            TokenKind::DiffDel,
+            MdxTokenKind::Plain,
+            MdxTokenKind::Keyword,
+            MdxTokenKind::TypeName,
+            MdxTokenKind::StringLit,
+            MdxTokenKind::Comment,
+            MdxTokenKind::Number,
+            MdxTokenKind::Function,
+            MdxTokenKind::Macro,
+            MdxTokenKind::Attribute,
+            MdxTokenKind::Punctuation,
+            MdxTokenKind::DiffAdd,
+            MdxTokenKind::DiffDel,
         ];
         let callout_kinds = [
             CalloutKind::Tip,

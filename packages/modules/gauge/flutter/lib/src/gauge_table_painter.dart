@@ -40,11 +40,7 @@ final class NvGaugeTablePainter extends NvTablePainter {
     return _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
   }
 
-  int _inheritedTextColor(SceneReader s, int index) {
-    final typo = _typographyTable(s);
-    final row = s.inheritedRowOf(typo, index, TypographyTable.color);
-    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nvDefaultTextColor;
-  }
+  int _inheritedTextColor(SceneReader s, int index) => nvInheritedTextColor(s, _typographyTable(s), index);
 
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {

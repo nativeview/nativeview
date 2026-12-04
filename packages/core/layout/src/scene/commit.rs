@@ -96,6 +96,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 hooks.resolve_transform(id, b)
             });
         }
+        self.focus_policy.on_scene_commit(store);
         CommitOutcome {
             layout_ran: ran || focus_layout_ran,
             focus,

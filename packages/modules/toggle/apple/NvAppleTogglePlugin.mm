@@ -1,5 +1,6 @@
 #import "NvAppleTogglePlugin.h"
 
+#include <nv/host/apple_cg.h>
 #include <nv/host/bound_table.hpp>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
@@ -11,15 +12,6 @@
 namespace nv::toggle::apple {
 
 namespace {
-
-inline void set_rgba_fill(CGContextRef ctx, uint32_t rgba) noexcept {
-  CGContextSetRGBFillColor(
-      ctx,
-      static_cast<CGFloat>(rgba & 0xFFu) / 255.0,
-      static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0);
-}
 
 bool has_visual_children(const nv::host::SceneReader &scene, uint32_t node_index) noexcept {
   const NvNodeRow *row = scene.row(node_index);
@@ -164,7 +156,7 @@ bool render_toggle_to_cgcontext(CGContextRef ctx, CGRect bounds, bool checked, b
   const CGRect track_rect = CGRectMake(ox, oy, track_w, track_h);
   CGPathRef track_path = CGPathCreateWithRoundedRect(track_rect, radius, radius, nullptr);
   if (track_path != nullptr) {
-    set_rgba_fill(ctx, track_rgba);
+    nv_cg_set_rgb_fill(ctx, track_rgba);
     CGContextAddPath(ctx, track_path);
     CGContextFillPath(ctx);
     CGPathRelease(track_path);
@@ -175,7 +167,7 @@ bool render_toggle_to_cgcontext(CGContextRef ctx, CGRect bounds, bool checked, b
   const CGFloat thumb_cx = checked ? (ox + track_w - inset - thumb_r) : (ox + inset + thumb_r);
   const CGFloat thumb_cy = oy + track_h * 0.5;
   const CGRect thumb_rect = CGRectMake(thumb_cx - thumb_r, thumb_cy - thumb_r, thumb_r * 2.0, thumb_r * 2.0);
-  set_rgba_fill(ctx, disabled ? 0xB4FFFFFFu : 0xFFFFFFFFu);
+  nv_cg_set_rgb_fill(ctx, disabled ? 0xB4FFFFFFu : 0xFFFFFFFFu);
   CGContextFillEllipseInRect(ctx, thumb_rect);
 
   CGContextRestoreGState(ctx);

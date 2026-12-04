@@ -1,8 +1,6 @@
 package io.github.nativeview.modules.datetext;
 
 import android.graphics.Canvas;
-import android.os.Handler;
-import android.os.Looper;
 import io.github.nativeview.android.NvAndroidPaintComponent;
 import io.github.nativeview.android.NvPaintLayer;
 import io.github.nativeview.android.TablePaintCache;
@@ -11,9 +9,7 @@ import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
-import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.datetext.generated.NvDateTextTables;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
@@ -38,19 +34,13 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
         float letterSpacingDp;
     }
 
-    private final LongSupplier nowEpochMillis;
-    private final boolean liveClock;
+    private final LiveSecondTicker ticker;
     private final DateTextCanvasPainter painter = new DateTextCanvasPainter();
     private final SceneSemantics.TextStyle scratchStyle = new SceneSemantics.TextStyle();
-    private final HashSet<Integer> liveNodes = new HashSet<>();
     private final TablePaintCache<Entry> cache =
             new TablePaintCache<>(Entry::new, this::bindRow, true, false, this::onDrop);
-    private final Runnable tickRunnable = this::onTick;
 
     private TableReader currentTypo;
-    private IntConsumer lastInvalidate;
-    private Handler mainHandler;
-    private boolean tickScheduled;
 
     /** Creates a component reading the system wall clock with a coalesced 1 Hz live repaint driver. */
     public NvDateTextAndroidComponent() {
@@ -63,8 +53,7 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
     }
 
     private NvDateTextAndroidComponent(LongSupplier nowEpochMillis, boolean liveClock) {
-        this.nowEpochMillis = Objects.requireNonNull(nowEpochMillis, "nowEpochMillis");
-        this.liveClock = liveClock;
+        this.ticker = new LiveSecondTicker(nowEpochMillis, liveClock);
     }
 
     /** Creates a component pinned to {@code epochSeconds} for deterministic tests and snapshots. */
@@ -82,30 +71,20 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
         return () -> nowEpochSeconds.getAsLong() * 1000L;
     }
 
-    boolean isTickScheduledForTest() {
-        return tickScheduled;
-    }
+    boolean isTickScheduledForTest() { return ticker.isScheduled(); }
 
-    int liveNodeCountForTest() {
-        return liveNodes.size();
-    }
+    int liveNodeCountForTest() { return ticker.liveNodeCount(); }
 
     @Override
-    public Key64 tableKey() {
-        return NvDateTextTables.DateText.KEY;
-    }
+    public Key64 tableKey() { return NvDateTextTables.DateText.KEY; }
 
     @Override
-    public NvPaintLayer paintLayer() {
-        return NvPaintLayer.BEFORE_BORDERS;
-    }
+    public NvPaintLayer paintLayer() { return NvPaintLayer.BEFORE_BORDERS; }
 
     @Override
     public void clear() {
         cache.clear();
-        liveNodes.clear();
-        cancelTick();
-        lastInvalidate = null;
+        ticker.clear();
     }
 
     @Override
@@ -116,23 +95,10 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
             float density,
             boolean fullSync,
             IntConsumer invalidateNode) {
-        lastInvalidate = invalidateNode;
-        currentTypo = scene.findTable(NvTables.Typography.KEY);
-        try {
-            cache.prepareBatch(scene, table, fullSync, invalidateNode);
-        } finally {
-            currentTypo = null;
-        }
-        if (liveClock && !liveNodes.isEmpty()) {
-            ensureTickScheduled();
-        } else {
-            cancelTick();
-        }
+        ticker.prepareWithTypography(cache, scene, table, fullSync, invalidateNode, typo -> currentTypo = typo);
     }
 
-    private void onDrop(int nodeId, Entry entry) {
-        liveNodes.remove(nodeId);
-    }
+    private void onDrop(int nodeId, Entry entry) { ticker.remove(nodeId); }
 
     private boolean bindRow(
             Entry entry,
@@ -148,13 +114,7 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
                 DateTextModel.Mode.fromWire(table.u32(row, NvDateTextTables.DateText.MODE));
         final String fallback = scene.text(table, row, NvDateTextTables.DateText.FALLBACK);
 
-        if (liveClock) {
-            if (DateTextModel.isTimeVarying(startS, targetS, mode, fallback)) {
-                liveNodes.add(nodeId);
-            } else {
-                liveNodes.remove(nodeId);
-            }
-        }
+        ticker.setLive(nodeId, DateTextModel.isTimeVarying(startS, targetS, mode, fallback));
 
         scratchStyle.resolve(scene, currentTypo, nodeIndex);
         final float fontSizeDp = scratchStyle.hasFontSize ? scratchStyle.fontSize : 0f;
@@ -186,37 +146,6 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
         return changed;
     }
 
-    private void ensureTickScheduled() {
-        if (tickScheduled || !liveClock || liveNodes.isEmpty() || lastInvalidate == null) return;
-        if (mainHandler == null) {
-            final Looper main = Looper.getMainLooper();
-            if (main == null) return;
-            mainHandler = new Handler(main);
-        }
-        final long nowMs = nowEpochMillis.getAsLong();
-        long delayMs = 1000L - Math.floorMod(nowMs, 1000L);
-        if (delayMs <= 0L || delayMs > 1000L) delayMs = 1000L;
-        tickScheduled = true;
-        mainHandler.postDelayed(tickRunnable, delayMs);
-    }
-
-    private void onTick() {
-        tickScheduled = false;
-        final IntConsumer invalidate = lastInvalidate;
-        if (!liveClock || liveNodes.isEmpty() || invalidate == null) return;
-        for (Integer nodeId : liveNodes) {
-            invalidate.accept(nodeId);
-        }
-        ensureTickScheduled();
-    }
-
-    private void cancelTick() {
-        if (tickScheduled && mainHandler != null) {
-            mainHandler.removeCallbacks(tickRunnable);
-        }
-        tickScheduled = false;
-    }
-
     @Override
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
         final Entry entry = cache.get(nodeId);
@@ -230,7 +159,7 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
                 entry.targetEpochS,
                 entry.mode,
                 entry.fallback,
-                Math.floorDiv(nowEpochMillis.getAsLong(), 1000L),
+                ticker.nowEpochSeconds(),
                 entry.colorRgba,
                 entry.fontSizeDp,
                 entry.fontWeight,

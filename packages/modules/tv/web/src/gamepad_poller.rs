@@ -211,7 +211,7 @@ fn tick(state: &LoopState, now_ms: f64) {
             }
             if input.action == RemoteAction::Back {
                 // Back goes app-first like a remote's Back key (and blurs a text control first).
-                let _ = controller.press_back_button(input.repeat, input.timestamp_us);
+                let _ = controller.press_back_button(input.repeat, input.timestamp_us.0);
                 continue;
             }
             // DOM focus moves with every input: re-read it so a second input in the same frame

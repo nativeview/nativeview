@@ -66,6 +66,10 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.app.take_unconsumed_key()
+    }
+
     fn poll_async_work(&mut self) -> bool {
         self.app.poll_work(self.wake.waker())
     }
@@ -138,6 +142,8 @@ pub struct CAbiAppAdapter {
     patch_scratch: Vec<u8>,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
+    /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
+    unconsumed_key: bool,
     /// Shared module handle (`Arc<StagedDylib>` or static `NvGetInterfaceFn`) backing every
     /// pointer above; declared last so it unloads only after `Drop` destroyed the app handle.
     module: Option<NvAppModule>,
@@ -223,6 +229,7 @@ impl CAbiAppAdapter {
             direct_host_api,
             patch_scratch: Vec::new(),
             close_request: false,
+            unconsumed_key: false,
             module: None,
         })
     }
@@ -273,11 +280,16 @@ impl RuntimeApp for CAbiAppAdapter {
         let raw = unsafe { (self.surface_api.dispatch_events)(self.handle, events.as_raw_batch()) };
         let result = DispatchResult::from_bits_truncate(raw);
         self.close_request = result.is_close_request();
+        self.unconsumed_key = result.is_unconsumed_key();
         result.is_dirty()
     }
 
     fn take_close_request(&mut self) -> bool {
         std::mem::take(&mut self.close_request)
+    }
+
+    fn take_unconsumed_key(&mut self) -> bool {
+        std::mem::take(&mut self.unconsumed_key)
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

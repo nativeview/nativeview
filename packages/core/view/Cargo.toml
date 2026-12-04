@@ -1,0 +1,48 @@
+[package]
+name = "nativeview-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "NodeStore-native fine-grained Push-Pull UI view layer with zero VDOM overhead."
+keywords = ["nativeview", "gui", "ui", "reactive", "view"]
+categories = ["gui"]
+
+[features]
+default = ["macros"]
+macros = ["dep:nativeview-view-macros"]
+hot-reload = ["dep:nativeview-hot-reload"]
+probe = []
+
+[dependencies]
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
+nativeview-hash = { workspace = true }
+nativeview-view-macros = { workspace = true, optional = true }
+smallvec = "1"
+rustc-hash = { workspace = true }
+nativeview-hot-reload = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "view_bench"
+harness = false
+
+[[test]]
+name = "hot_reload"
+required-features = ["hot-reload"]
+
+[lints]
+workspace = true

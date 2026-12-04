@@ -434,6 +434,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     let watch_state = WatchLoopState {
+        workspace_root: app.workspace_root.clone(),
         watch_roots,
         web_asset_paths,
         excluded_dirs,

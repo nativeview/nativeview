@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 nativeview-layout = { workspace = true }
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
 [[bench]]

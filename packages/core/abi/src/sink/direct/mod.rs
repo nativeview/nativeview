@@ -496,6 +496,53 @@ impl NvDirectHostEnv {
         Some(unsafe { *env })
     }
 
+    /// Returns `true` when `other` carries the exact same ABI header, `SurfaceToken`, `env_ctx`
+    /// pointer, and direct-host callback pointers.
+    #[must_use]
+    #[inline]
+    pub fn same_binding(&self, other: &Self) -> bool {
+        self.abi_version == other.abi_version
+            && self.struct_size == other.struct_size
+            && self.surface == other.surface
+            && core::ptr::eq(self.env_ctx, other.env_ctx)
+            && self.get_host_ops.map(|f| f as usize) == other.get_host_ops.map(|f| f as usize)
+            && self.alloc_async_slot.map(|f| f as usize)
+                == other.alloc_async_slot.map(|f| f as usize)
+            && self.cancel_async_slot.map(|f| f as usize)
+                == other.cancel_async_slot.map(|f| f as usize)
+            && self.async_done.map(|f| f as usize) == other.async_done.map(|f| f as usize)
+            && self.wake.map(|f| f as usize) == other.wake.map(|f| f as usize)
+    }
+
+    /// Invokes this environment's coalesced host wake callback, if present.
+    ///
+    /// # Safety
+    /// The caller must guarantee `self.env_ctx` is still live (i.e. before `bind_direct_host(None)`
+    /// returns).
+    #[inline]
+    pub unsafe fn wake_host(&self) {
+        if let Some(wake_fn) = self.wake {
+            // SAFETY: Caller upholds `self.env_ctx` liveness for the duration of the call.
+            unsafe { wake_fn(self.env_ctx) };
+        }
+    }
+
+    /// Cancels every host runtime slab slot recorded in `table` against this environment and then
+    /// drops all pending local continuations.
+    ///
+    /// # Safety
+    /// The caller must guarantee `self.env_ctx` is still live (e.g. during `bind_direct_host(None)`
+    /// or before an A->B rebind finishes).
+    pub unsafe fn cancel_async_slots(&self, table: &crate::LocalAsyncTable) {
+        if let Some(cancel_fn) = self.cancel_async_slot {
+            for slab_id in table.drain_slab_ids() {
+                // SAFETY: Caller upholds `self.env_ctx` liveness for each cancellation call.
+                unsafe { cancel_fn(self.env_ctx, slab_id) };
+            }
+        }
+        table.clear();
+    }
+
     /// Resolves a registered `NvMod<Name>HostOps` pointer matching `(interface_id, schema_hash)`
     /// and `size_of::<T>()` from this environment.
     #[inline]

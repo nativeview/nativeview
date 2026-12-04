@@ -5,10 +5,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    batch, create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush,
-    throw_ui_error, untrack, with_component_mount, CopyProp, ErrorContext, FieldSignal,
-    FlushMode, LocalSignal, Memo, MemoState, ReactiveError, ReactiveRuntime, ReactiveStore,
-    ScopeId, Signal, Trigger, MAX_FLUSH_PASSES,
+    batch, create_child_scope, create_effect, create_effect_in_scope, create_effect_with_payload,
+    create_effect_with_payload_in_scope, dispose_scope, dispose_scope_with_payload, flush,
+    in_scope, is_scope_faulted, on_cleanup_in_scope, on_node_cleanup_in_scope, on_post_mount,
+    throw_ui_error, untrack, with_component_mount, CopyProp, ErrorContext, FieldSignal, FlushMode,
+    LocalSignal, Memo, MemoState, ReactiveError, ReactiveRuntime, ReactiveStore, ScopeId, Signal,
+    Trigger, WriteSignal, MAX_FLUSH_PASSES,
 };
 
 #[test]
@@ -398,4 +400,233 @@ fn reactive_store_field_signals_select_eq_and_display_work() {
         assert_eq!(format!("{cp}"), "true");
         assert_eq!(format!("{loc}"), "99");
     });
+}
+
+#[test]
+fn memo_chain_requeues_downstream_effect_after_panic_and_cycle_abort() {
+    #[cfg(panic = "unwind")]
+    {
+        // (a) Recovery of S -> M1 -> M2 -> E after M1 panics and S is later updated to a valid value.
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        rt.run(|| {
+            let boundary = create_child_scope(ScopeId::ROOT).expect("boundary");
+            let child = create_child_scope(boundary).expect("child");
+            let ctx = ErrorContext::provide_in_scope(boundary);
+
+            let s = Signal::new(2i32);
+            let m1 = Memo::new_in_scope(child, move || {
+                let v = s.get();
+                assert!(v != 0, "m1 zero");
+                10 / v
+            });
+            let m2 = Memo::new_in_scope(child, move || m1.get() + 1);
+            let observed = Rc::new(Cell::new(0i32));
+            let obs = Rc::clone(&observed);
+            create_effect_in_scope(child, move || {
+                obs.set(m2.get());
+            });
+
+            flush();
+            assert_eq!(observed.get(), 6);
+
+            // Trigger panic in M1: M1 stays Dirty, M2 stays Check, E is skipped.
+            s.set(0);
+            flush();
+            assert!(ctx.is_tripped_untracked());
+            assert_eq!(m1.state(), Some(MemoState::Dirty));
+            assert_eq!(m2.state(), Some(MemoState::Check));
+
+            // Clear boundary errors and fix S -> push_dirty_from_dep MUST traverse already-Check M2 and re-queue E!
+            ctx.clear_errors();
+            s.set(5);
+            flush();
+            assert_eq!(observed.get(), 3, "S -> M1 -> M2 -> E must recover after M1 panic");
+        });
+    }
+
+    // (b) Recovery after a MAX_FLUSH_PASSES cycle abort leaves memos Check/Dirty.
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    rt2.run(|| {
+        let s = Signal::new(1i32);
+        let m1 = Memo::new(move || s.get() * 2);
+        let m2 = Memo::new(move || m1.get() + 10);
+        let observed = Rc::new(Cell::new(0i32));
+        let obs = Rc::clone(&observed);
+        create_effect(move || {
+            obs.set(m2.get());
+        });
+        flush();
+        assert_eq!(observed.get(), 12);
+
+        let cycle_scope = create_child_scope(ScopeId::ROOT).expect("cycle");
+        let ping = Signal::new_in_scope(cycle_scope, 0u32);
+        create_effect_in_scope(cycle_scope, move || {
+            let p = ping.get();
+            ping.set(p + 1);
+            if p == (MAX_FLUSH_PASSES as u32) - 1 {
+                s.set(3);
+            }
+        });
+        let cyc = flush();
+        assert!(cyc.cycle_detected);
+        dispose_scope(cycle_scope);
+
+        // Now update `s` -> even if M1/M2 were left Dirty/Check by the cycle abort, E must re-run!
+        s.set(7);
+        let res = flush();
+        assert!(!res.cycle_detected);
+        assert_eq!(observed.get(), 24);
+    });
+}
+
+#[test]
+fn auto_flush_inside_component_mount_keeps_frame_zero_and_post_mount_hooks_flush_and_route_panics() {
+    let rt_src = ReactiveRuntime::new();
+    let snap = rt_src.run(|| {
+        let a = Signal::persisted("a", 0i32);
+        let b = Signal::persisted("b", 0i32);
+        a.set(111);
+        b.set(222);
+        rt_src.dump_all_state()
+    });
+
+    // 1. FlushMode::Auto inside `with_component_mount` must NOT prematurely call `finish_frame_zero()`.
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.load_state_snapshot(&snap).expect("load");
+    rt.run(|| {
+        with_component_mount(|| {
+            let a = Signal::persisted("a", 0i32);
+            // Creating an effect in FlushMode::Auto triggers an immediate flush!
+            create_effect(move || {
+                let _ = a.get();
+            });
+            // Signal `b` created AFTER that auto-flush MUST still hydrate from snapshot!
+            let b = Signal::persisted("b", 0i32);
+            assert_eq!(a.get(), 111);
+            assert_eq!(b.get(), 222);
+        });
+        flush();
+    });
+
+    // 2. Post-mount hooks that queue effects must be flushed in the same `flush()`, and panics routed!
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    rt2.run(|| {
+        let sig = Signal::new(0i32);
+        let seen = Rc::new(Cell::new(0i32));
+        let seen_c = Rc::clone(&seen);
+        create_effect(move || {
+            seen_c.set(sig.get());
+        });
+        on_post_mount(move || {
+            sig.set(55);
+        });
+        flush();
+        assert_eq!(
+            seen.get(),
+            55,
+            "effects queued by on_post_mount must flush before flush() returns"
+        );
+
+        #[cfg(panic = "unwind")]
+        {
+            let boundary = create_child_scope(ScopeId::ROOT).expect("boundary");
+            let child = create_child_scope(boundary).expect("child");
+            let ctx = ErrorContext::provide_in_scope(boundary);
+            in_scope(child, || {
+                on_post_mount(|| panic!("post mount boom"));
+            });
+            flush();
+            assert!(ctx.is_tripped_untracked());
+            let err = ctx.take_pending_error().expect("routed post_mount panic");
+            assert!(err.to_string().contains("post mount boom"));
+        }
+    });
+}
+
+#[test]
+fn m2_api_readiness_new_flat_read_only_write_signal_and_flush_with_payload() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+
+    // 1. Signal::new_flat(42i32).read_only().get() must NOT return TypeMismatch!
+    rt.run(|| {
+        let flat = Signal::new_flat(42i32);
+        assert_eq!(flat.read_only().get(), 42);
+        assert_eq!(CopyProp::from_read_signal(flat.read_only()).get(), 42);
+
+        // WriteSignal::from + update + try_write for both flat Signal and LocalSignal.
+        let ws_flat: WriteSignal<i32> = WriteSignal::from(flat);
+        ws_flat.update(|v| *v += 8);
+        assert_eq!(flat.get(), 50);
+        let prev = ws_flat.try_write(|v| {
+            let p = *v;
+            *v *= 2;
+            p
+        });
+        assert_eq!(prev, Ok(50));
+        assert_eq!(flat.get(), 100);
+
+        let local = LocalSignal::new(String::from("hi"));
+        let ws_local: WriteSignal<String> = WriteSignal::from(local);
+        ws_local.update(|s| s.push('!'));
+        assert_eq!(local.get(), "hi!");
+        assert_eq!(ws_local.try_write(|s| s.len()), Ok(3));
+    });
+
+    // 2. on_cleanup_in_scope, on_node_cleanup_in_scope, is_scope_faulted, and flush_with_payload.
+    struct MockTx {
+        ops: Vec<String>,
+    }
+
+    let mut tx = MockTx { ops: Vec::new() };
+    let (sig, child_holder) = rt.run(|| {
+        let sig = Signal::new(1i32);
+        let child_holder = Rc::new(Cell::new(Option::<ScopeId>::None));
+        let ch = Rc::clone(&child_holder);
+        let mut run_count = 0usize;
+
+        create_effect_with_payload(move |payload| {
+            run_count += 1;
+            let val = sig.get();
+            if let Some(old_child) = ch.take() {
+                dispose_scope_with_payload(old_child, payload);
+            }
+            if let Some(t) = payload.downcast_mut::<MockTx>() {
+                t.ops.push(format!("effect#{run_count}:{val}"));
+            }
+            let next_child = create_child_scope(ScopeId::ROOT).expect("child");
+            assert!(!is_scope_faulted(next_child));
+            on_cleanup_in_scope(next_child, || {});
+            on_node_cleanup_in_scope(next_child, next_child, move |p, disposing| {
+                if let Some(t) = p.downcast_mut::<MockTx>() {
+                    t.ops.push(format!("node_cleanup:{val}:disposing={disposing}"));
+                }
+            });
+            ch.set(Some(next_child));
+        });
+
+        let extra_scope = create_child_scope(ScopeId::ROOT).expect("extra");
+        create_effect_with_payload_in_scope(extra_scope, |payload| {
+            if let Some(t) = payload.downcast_mut::<MockTx>() {
+                t.ops.push(String::from("extra"));
+            }
+        });
+
+        (sig, child_holder)
+    });
+
+    rt.flush_with_payload(&mut tx);
+    assert_eq!(tx.ops, vec!["effect#1:1", "extra"]);
+
+    rt.run(|| sig.set(2));
+    rt.flush_with_payload(&mut tx);
+    assert_eq!(
+        tx.ops,
+        vec![
+            "effect#1:1",
+            "extra",
+            "node_cleanup:1:disposing=true",
+            "effect#2:2"
+        ]
+    );
+    assert!(child_holder.get().is_some());
 }

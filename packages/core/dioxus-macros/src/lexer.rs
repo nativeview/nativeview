@@ -271,8 +271,10 @@ impl<'a> Lex<'a> {
     }
 
     pub(crate) fn ident(&self, idx: usize) -> Option<&'a str> {
-        (idx < self.tokens.len() && self.tokens[idx].kind == Tok::Ident)
-            .then(|| self.text(idx))
+        self.tokens
+            .get(idx)
+            .filter(|t| t.kind == Tok::Ident)
+            .map(|t| &self.src[t.start..t.end])
     }
 
     pub(crate) fn is_ident(&self, idx: usize, s: &str) -> bool {

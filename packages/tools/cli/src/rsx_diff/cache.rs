@@ -1,7 +1,7 @@
 //! Cached diff baselines: each watched file keeps its source, compact tokens and lazily built
 //! [`RsxIndex`], so a save only lexes the new text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nativeview_abi::xxh64;
@@ -10,6 +10,8 @@ use super::DiffOutcome;
 use super::lexer::{Lex, Tokens, tokenize};
 use super::matcher::classify;
 use super::parser::RsxIndex;
+pub use super::workspace::workspace_relative_path;
+use super::workspace::workspace_relative_path_in;
 
 /// The last accepted source of one file with its cached tokens and patch index.
 #[derive(Debug)]
@@ -26,6 +28,12 @@ impl Baseline {
             tokens: None,
             index: None,
         }
+    }
+
+    /// Returns the currently accepted baseline source text.
+    #[inline]
+    pub fn source(&self) -> &str {
+        &self.src
     }
 
     /// Classifies `new_src` against this baseline without advancing it (caches fill lazily).
@@ -208,11 +216,39 @@ fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(
     }
 }
 
+/// Classified Tier-1 hot-patch output for one watched `.rs` file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassifiedFilePatch {
+    pub path: PathBuf,
+    pub logs: Vec<String>,
+    pub messages: Vec<nativeview_engine::HotPatchMsg>,
+}
+
+/// Outcome of an optional pluggable `.rs` file classifier invoked before `rsx_diff` inside
+/// [`RsxWatchCache::classify_batch_with`].
+pub enum CustomFileDiff {
+    /// Delegate this file to the built-in `rsx_diff` classifier.
+    UseRsx,
+    /// Delegate a hybrid `view!` + `rsx!` file to `rsx_diff`, preserving this more specific
+    /// `view_diff` Tier-2 reason if `rsx_diff` also falls back to a Tier-2 rebuild.
+    UseRsxOrTier2(String),
+    /// Comment/whitespace-only or semantically identical save.
+    NoOp,
+    /// Tier-1 hot-patch messages plus formatted log lines for watch output.
+    Tier1 {
+        logs: Vec<String>,
+        messages: Vec<nativeview_engine::HotPatchMsg>,
+    },
+    /// Structural/logic edit requiring a Tier-2 rebuild.
+    Tier2(String),
+}
+
 /// Baselines of every watched `.rs` file, content hashes of watched non-`.rs` web assets, and
 /// per-path hashes of the last attempted build so failed Tier-2 builds and repeated `ForceScan`
 /// calls don't loop on unchanged files.
 #[derive(Debug, Default)]
 pub struct RsxWatchCache {
+    workspace_root: Option<PathBuf>,
     files: HashMap<PathBuf, Baseline>,
     asset_hashes: HashMap<PathBuf, u64>,
     last_attempted_hashes: HashMap<PathBuf, Option<u64>>,
@@ -221,6 +257,15 @@ pub struct RsxWatchCache {
 impl RsxWatchCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a watch cache bound to an explicit Cargo `workspace_root` (from `AppContext`) so
+    /// workspace-relative `AnchorKey` paths match `view-macros` without manifest heuristics.
+    pub fn with_workspace_root(root: impl Into<PathBuf>) -> Self {
+        Self {
+            workspace_root: Some(normalize_cache_key(&root.into())),
+            ..Self::default()
+        }
     }
 
     /// Reads all `.rs` files under `roots` into an in-memory snapshot BEFORE starting `cargo build`.
@@ -415,33 +460,65 @@ impl RsxWatchCache {
         changed
     }
 
-    /// Atomic two-phase batch classification: classifies every path WITHOUT mutating any baseline
-    /// first, and only commits updated baselines when every file resolves as `NoOp` or `Tier1Patch`
-    /// (preventing a failing sibling Tier-2 file from poisoning Tier-1 baselines).
-    pub fn classify_batch(
+    /// Atomic two-phase batch classification using an optional pluggable classifier (e.g.
+    /// `view_diff`) with `rsx_diff` fallback: classifies every path WITHOUT mutating any baseline
+    /// first, and only commits updated baselines when every file resolves as `NoOp` or `Tier1`.
+    pub fn classify_batch_with<F>(
         &mut self,
         paths: &[PathBuf],
         generation: u64,
-    ) -> Result<Vec<(PathBuf, super::patch::TypedRsxPatch, Vec<nativeview_engine::HotPatchMsg>)>, String> {
+        mut custom: F,
+    ) -> Result<Vec<ClassifiedFilePatch>, String>
+    where
+        F: FnMut(&str, &str, &str, u64) -> CustomFileDiff,
+    {
         struct StagedClassification {
             key: PathBuf,
             new_src: String,
             new_tokens: Option<Tokens>,
-            patch: Option<(super::patch::TypedRsxPatch, Vec<nativeview_engine::HotPatchMsg>)>,
+            patch: Option<(Vec<String>, Vec<nativeview_engine::HotPatchMsg>)>,
         }
         let mut staged: Vec<StagedClassification> = Vec::with_capacity(paths.len());
+        let mut seen_keys: HashSet<PathBuf> = HashSet::with_capacity(paths.len());
 
         for path in paths {
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 return Err(format!("non-Rust file changed: {}", path.display()));
             }
             let key = normalize_cache_key(path);
+            if !seen_keys.insert(key.clone()) {
+                continue;
+            }
             let new_src = std::fs::read_to_string(&key)
                 .map_err(|err| format!("could not read {}: {err}", path.display()))?;
             let Some(baseline) = self.files.get_mut(&key) else {
                 return Err(format!("new uncached Rust file: {}", path.display()));
             };
-            let rel_file = workspace_relative_path(&key);
+            let rel_file = workspace_relative_path_in(&key, self.workspace_root.as_deref());
+            let fallback_reason = match custom(&rel_file, baseline.source(), &new_src, generation) {
+                CustomFileDiff::NoOp => {
+                    staged.push(StagedClassification {
+                        key,
+                        new_src,
+                        new_tokens: None,
+                        patch: None,
+                    });
+                    continue;
+                }
+                CustomFileDiff::Tier1 { logs, messages } => {
+                    staged.push(StagedClassification {
+                        key,
+                        new_src,
+                        new_tokens: None,
+                        patch: Some((logs, messages)),
+                    });
+                    continue;
+                }
+                CustomFileDiff::Tier2(reason) => return Err(reason),
+                CustomFileDiff::UseRsx => None,
+                CustomFileDiff::UseRsxOrTier2(reason) => Some(reason),
+            };
+
             let (outcome, new_tokens) = baseline.classify(&rel_file, &new_src, generation);
             match outcome {
                 DiffOutcome::NoOp => staged.push(StagedClassification {
@@ -450,13 +527,34 @@ impl RsxWatchCache {
                     new_tokens,
                     patch: None,
                 }),
-                DiffOutcome::Tier1Patch { patch, messages } => staged.push(StagedClassification {
-                    key,
-                    new_src,
-                    new_tokens,
-                    patch: Some((patch, messages)),
-                }),
-                DiffOutcome::RequireTier2Rebuild { reason } => return Err(reason),
+                DiffOutcome::Tier1Patch { patch, messages } => {
+                    let mut logs = Vec::with_capacity(
+                        patch.attr_changes.len() + patch.text_changes.len(),
+                    );
+                    for c in &patch.attr_changes {
+                        logs.push(c.to_string());
+                    }
+                    for c in &patch.text_changes {
+                        logs.push(c.to_string());
+                    }
+                    staged.push(StagedClassification {
+                        key,
+                        new_src,
+                        new_tokens,
+                        patch: Some((logs, messages)),
+                    });
+                }
+                DiffOutcome::RequireTier2Rebuild { reason } => {
+                    if let Some(view_reason) = fallback_reason {
+                        let view_is_generic_outside = view_reason
+                            .starts_with("Rust code outside patchable view!");
+                        let rsx_is_generic_outside = reason.contains("outside rsx");
+                        if !view_is_generic_outside || rsx_is_generic_outside {
+                            return Err(view_reason);
+                        }
+                    }
+                    return Err(reason);
+                }
             }
         }
 
@@ -467,11 +565,26 @@ impl RsxWatchCache {
                 baseline.apply_classified(item.new_src, item.new_tokens);
             }
             self.last_attempted_hashes.insert(item.key.clone(), Some(hash));
-            if let Some((patch, messages)) = item.patch {
-                patches.push((item.key, patch, messages));
+            if let Some((logs, messages)) = item.patch {
+                patches.push(ClassifiedFilePatch {
+                    path: item.key,
+                    logs,
+                    messages,
+                });
             }
         }
         Ok(patches)
+    }
+
+    /// Atomic two-phase RSX-only batch classification (kept for compatibility with `rsx_diff`
+    /// callers).
+    #[allow(dead_code)]
+    pub fn classify_batch(
+        &mut self,
+        paths: &[PathBuf],
+        generation: u64,
+    ) -> Result<Vec<ClassifiedFilePatch>, String> {
+        self.classify_batch_with(paths, generation, |_, _, _, _| CustomFileDiff::UseRsx)
     }
 
     /// Diffs a single saved file against its cached baseline (used by unit tests).
@@ -488,7 +601,7 @@ impl RsxWatchCache {
                 reason: format!("new uncached Rust file: {}", path.display()),
             };
         };
-        let rel_file = workspace_relative_path(&key);
+        let rel_file = workspace_relative_path_in(&key, self.workspace_root.as_deref());
         let out = baseline.diff(&rel_file, new_source, generation);
         if matches!(out, DiffOutcome::NoOp | DiffOutcome::Tier1Patch { .. }) {
             self.last_attempted_hashes
@@ -500,38 +613,4 @@ impl RsxWatchCache {
 
 fn normalize_cache_key(path: &Path) -> PathBuf {
     canonicalize_preserving_missing(path)
-}
-
-/// Normalizes `path` to a workspace-relative POSIX path matching `Span::call_site().file()` in
-/// `nativeview-dioxus-macros` so `hot_patch_template_key(rel_file, ordinal)` hashes identically in
-/// `nv dev` (which receives absolute paths from `notify`) and the compiled app.
-fn workspace_relative_path(path: &Path) -> String {
-    let canon = normalize_cache_key(path);
-    let candidate = if let Some(root) = find_workspace_root(&canon)
-        && let Ok(stripped) = canon.strip_prefix(&root)
-    {
-        stripped.to_string_lossy().into_owned()
-    } else {
-        path.to_string_lossy().into_owned()
-    };
-    let mut norm = candidate.replace('\\', "/");
-    while let Some(rest) = norm.strip_prefix("./") {
-        norm = rest.to_owned();
-    }
-    norm
-}
-
-fn find_workspace_root(path: &Path) -> Option<PathBuf> {
-    let mut cur = path.parent();
-    while let Some(dir) = cur {
-        let manifest = dir.join("Cargo.toml");
-        if manifest.is_file()
-            && let Ok(text) = std::fs::read_to_string(&manifest)
-            && text.contains("[workspace]")
-        {
-            return Some(dir.to_path_buf());
-        }
-        cur = dir.parent();
-    }
-    None
 }

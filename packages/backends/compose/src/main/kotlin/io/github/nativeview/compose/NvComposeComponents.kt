@@ -1,8 +1,12 @@
 package io.github.nativeview.compose
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import io.github.nativeview.host.Key64
@@ -150,5 +154,67 @@ class NvComposeComponentRegistry private constructor(private val immutable: Bool
 
     companion object {
         val EMPTY = NvComposeComponentRegistry(immutable = true)
+    }
+}
+
+/** Shared 1 Hz Compose [RememberObserver] invalidation ticker for live time-varying painters. */
+class NvComposeSecondTicker(
+    private val nowEpochMillis: () -> Long,
+    private val liveClock: Boolean,
+) : RememberObserver {
+    val tickState = mutableLongStateOf(0L)
+    var scheduled = false
+        private set
+    private var remembered = false
+    private var wantsTick = false
+    private var handler: Handler? = null
+    private val tickRunnable = Runnable { onTick() }
+
+    override fun onRemembered() {
+        remembered = true
+        if (wantsTick) scheduleNext()
+    }
+
+    override fun onForgotten() = stop()
+    override fun onAbandoned() = stop()
+
+    fun sync(active: Boolean) {
+        if (liveClock && active) {
+            tickState.longValue // subscribe draw phase to 1 Hz invalidation
+            wantsTick = true
+            if (remembered) scheduleNext()
+        } else {
+            wantsTick = false
+            cancelTick()
+        }
+    }
+
+    private fun stop() {
+        remembered = false
+        wantsTick = false
+        cancelTick()
+    }
+
+    private fun scheduleNext() {
+        if (scheduled || !remembered || !wantsTick || !liveClock) return
+        val h = handler ?: Looper.getMainLooper()?.let { Handler(it) }?.also { handler = it } ?: return
+        var delayMs = 1000L - Math.floorMod(nowEpochMillis(), 1000L)
+        if (delayMs <= 0L || delayMs > 1000L) delayMs = 1000L
+        scheduled = true
+        h.postDelayed(tickRunnable, delayMs)
+    }
+
+    private fun onTick() {
+        scheduled = false
+        if (!remembered || !wantsTick || !liveClock) return
+        tickState.longValue = tickState.longValue + 1L
+        scheduleNext()
+    }
+
+    private fun cancelTick() {
+        if (scheduled) {
+            handler?.removeCallbacks(tickRunnable)
+            scheduled = false
+        }
     }
 }

@@ -184,9 +184,65 @@ public final class EventsJniTest {
         NativeRuntime.destroy(h);
 
         abiV6EndToEnd(c, fx, Path.of(args[1]), Path.of(args[3]));
+        sendExSurfaceEndToEnd(c, fx, Path.of(args[1]));
         attachAppSymbolEndToEnd(c, Path.of(args[1]));
         closeDeadlockRegression(c, Path.of(args[1]));
         c.finish("android_events_jni_test");
+    }
+
+    static void sendExSurfaceEndToEnd(Expect c, Fixtures fx, Path showcaseApp) throws Exception {
+        final ConcurrentLinkedQueue<Runnable> ownerQueue = new ConcurrentLinkedQueue<>();
+        final AtomicInteger frames = new AtomicInteger();
+        final AtomicBoolean deferSendInsideFrame = new AtomicBoolean(false);
+        final int[] inFrameDisp = new int[] {99};
+        final int[] inFrameStatus = new int[] {-1};
+
+        try (RuntimeSurface sf = new RuntimeSurface(9, 360f, 800f, 1f, ownerQueue::add)) {
+            sf.setFrameConsumer((scene, host) -> {
+                frames.incrementAndGet();
+                if (deferSendInsideFrame.compareAndSet(true, false)) {
+                    inFrameStatus[0] = host.sendEx(
+                            r -> r.press(fx.id("button"), 500L, 10f, 10f), inFrameDisp);
+                }
+            });
+            c.eq(sf.attachApp(showcaseApp.toString(), false), NvRuntimeAbi.STATUS_OK, "sendEx attach");
+            sf.render();
+            final int framesBefore = frames.get();
+
+            // 1. Normal sendEx dispatches, populates outDisposition, and triggers render() on change.
+            final int[] disp = new int[] {99};
+            c.eq(sf.sendEx(r -> r.press(fx.id("button"), 100L, 10f, 10f), disp),
+                    NvRuntimeAbi.STATUS_OK, "sendEx press status");
+            c.eq(disp[0], NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH, "sendEx press disposition");
+            c.that(frames.get() > framesBefore, "sendEx triggers render() when app changes");
+
+            // 2. Null outDisposition is accepted and still renders.
+            final int framesNullBefore = frames.get();
+            c.eq(sf.sendEx(r -> r.press(fx.id("button"), 101L, 10f, 10f), null),
+                    NvRuntimeAbi.STATUS_OK, "sendEx null outDisposition status");
+            c.that(frames.get() > framesNullBefore, "sendEx null outDisposition triggers render()");
+
+            // 3. Oversized payload (> initial 4 KiB ring) exercises BufferOverflowException -> growAndRetry!
+            final byte[] big = new byte[6 * 1024];
+            Arrays.fill(big, (byte) 0x42);
+            final int framesBigBefore = frames.get();
+            disp[0] = 99;
+            c.eq(sf.sendEx(r -> r.custom(fx.id("button"), 102L, "big_send_ex", big), disp),
+                    NvRuntimeAbi.STATUS_OK, "sendEx grows ring past 4 KiB");
+            c.eq(disp[0], NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH, "sendEx grown batch disposition");
+            c.that(frames.get() > framesBigBefore, "sendEx grown batch renders");
+
+            // 4. sendEx inside onFrame (inFrame == true) defers dispatch and leaves PASS_THROUGH.
+            deferSendInsideFrame.set(true);
+            c.eq(sf.sendEx(r -> r.press(fx.id("button"), 103L, 10f, 10f), disp),
+                    NvRuntimeAbi.STATUS_OK, "trigger onFrame for deferred sendEx");
+            c.eq(inFrameStatus[0], NvRuntimeAbi.STATUS_OK, "deferred inFrame sendEx returns OK");
+            c.eq(inFrameDisp[0], NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH,
+                    "deferred inFrame sendEx leaves outDisposition at PASS_THROUGH");
+
+            // 5. Null writer is rejected with STATUS_INVALID_ARG.
+            c.eq(sf.sendEx(null, disp), NvRuntimeAbi.STATUS_INVALID_ARG, "sendEx null writer rejected");
+        }
     }
 
     static void drainQueue(ConcurrentLinkedQueue<Runnable> queue) {

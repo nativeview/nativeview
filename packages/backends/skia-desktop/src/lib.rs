@@ -51,7 +51,10 @@ pub use a11y::{
     char_index_to_byte_offset, is_a11y_target_reachable, A11yAction, A11yEventOutcome,
     A11yWindowAdapter, NoopA11yAdapter, ResolvedA11yAction,
 };
-pub use app_adapters::RuntimeAppDesktopBridge;
+pub use app_adapters::{
+    render_reactive_headless_screenshot_with_bridge, run_reactive_app,
+    run_reactive_app_with_bridge, ReactiveSkiaApp, RuntimeAppDesktopBridge,
+};
 pub use debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 pub use host_bridge::{
     resolve_surface_token, scale_to_x100, CoreHostServices, DesktopCloseAction, DesktopHostBridge,
@@ -224,6 +227,10 @@ pub trait DesktopApp {
     /// Takes the close request of the last [`Self::dispatch_events`] (an unconsumed `Escape` /
     /// `GoBack` key down); [`DesktopSession`] routes it (`[INV:close-request-single-path]`).
     fn take_close_request(&mut self) -> bool {
+        false
+    }
+    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed.
+    fn take_unconsumed_key(&mut self) -> bool {
         false
     }
     /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.

@@ -120,12 +120,12 @@ fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
 pub fn write_transition_entry(spec: &TransitionSpec, out: &mut String) {
     out.push_str(property_css(spec.property));
     out.push(' ');
-    write_u64(out, u64::from(spec.duration_ms));
+    write_u64(out, u64::from(spec.duration_ms.0));
     out.push_str("ms ");
     write_easing_css(spec.easing, out);
-    if spec.delay_ms > 0 {
+    if spec.delay_ms.0 > 0 {
         out.push(' ');
-        write_u64(out, u64::from(spec.delay_ms));
+        write_u64(out, u64::from(spec.delay_ms.0));
         out.push_str("ms");
     }
 }
@@ -193,8 +193,8 @@ where
         } else {
             let snapped = |s: &TransitionSpec, ms: u32| if s.reduced_motion_instant { 0 } else { ms };
             let mut buf = String::new();
-            write_ms_list(specs.clone(), "transition-duration", |s| snapped(s, s.duration_ms), &mut buf);
-            write_ms_list(specs.clone(), "transition-delay", |s| snapped(s, s.delay_ms), &mut buf);
+            write_ms_list(specs.clone(), "transition-duration", |s| snapped(s, s.duration_ms.0), &mut buf);
+            write_ms_list(specs.clone(), "transition-delay", |s| snapped(s, s.delay_ms.0), &mut buf);
             buf
         }
     });

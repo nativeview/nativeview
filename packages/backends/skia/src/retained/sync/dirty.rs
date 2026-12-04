@@ -100,7 +100,7 @@ impl CompositorScene {
         }
         self.begin_dirty_queue();
         for &id in nodes {
-            if env.store.is_live(id)
+            if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
             {
                 self.enqueue_dirty(target);
@@ -178,7 +178,7 @@ impl CompositorScene {
             .copied()
             .chain(plugin_dirty_nodes.iter().copied())
         {
-            if env.store.is_live(id)
+            if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
             {
                 self.enqueue_dirty(target);
@@ -186,7 +186,7 @@ impl CompositorScene {
         }
         if let Some(paras) = env.layout_tree.scene().paragraphs() {
             for &pid in paras.dirty_paint_paragraphs() {
-                if env.store.is_live(pid) {
+                if env.store.is_connected(pid) {
                     self.enqueue_dirty(pid);
                 }
             }
@@ -217,7 +217,9 @@ impl CompositorScene {
             for slot in [Visual::slot(), Interaction::slot()] {
                 env.store
                     .for_each_owner_referencing_resources(slot, res_changed, |id| {
-                        if let Some(target) = lift_inline_to_paragraph(env, id) {
+                        if env.store.is_connected(id)
+                            && let Some(target) = lift_inline_to_paragraph(env, id)
+                        {
                             self.enqueue_dirty(target);
                         }
                     });
@@ -382,7 +384,7 @@ impl CompositorScene {
 
             let Some(cidx) = self.live_chunk_idx(id) else {
                 if (!is_layout || propagated)
-                    && env.store.is_live(id)
+                    && env.store.is_connected(id)
                     && is_node_display_contents_effective(env.store, env.layout_tree, id)
                 {
                     self.enqueue_inherited_children(env, id, layout_delta);

@@ -75,7 +75,7 @@ pub fn run_semantic_style_hydration_probe(mount_id: &str) -> Result<usize, JsVal
         tx.set_resource(
             card,
             Visual::BOX_SHADOWS,
-            Some(BoxShadows::new([BoxShadow {
+            Some(&BoxShadows::new([BoxShadow {
                 offset_x: 0.0,
                 offset_y: 8.0,
                 blur_radius: 24.0,
@@ -176,7 +176,7 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
         tx.set_resource(
             n2,
             HtmlDataAttrs::ENTRIES,
-            Some(DataAttrList::from_pairs(vec![
+            Some(&DataAttrList::from_pairs(vec![
                 ("style".into(), "color: rgb(255, 0, 0)".into()),
                 ("class".into(), "evil".into()),
                 ("data-nv-id".into(), "99".into()),
@@ -209,7 +209,7 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
         tx.set_resource(
             NodeId::ROOT,
             HtmlDataAttrs::ENTRIES,
-            Some(DataAttrList::from_pairs(vec![(
+            Some(&DataAttrList::from_pairs(vec![(
                 "data-nv-id".into(),
                 "7".into(),
             )])),

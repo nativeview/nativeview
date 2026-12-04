@@ -116,6 +116,49 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
     }
+
+    /// Content rect inside the clipped overlay host view's coordinate space.
+    var contentRectInClip: CGRect {
+        let outer = visibleClip.map { frame.intersection($0) } ?? frame
+        let offset = CGPoint(x: frame.minX - outer.minX, y: frame.minY - outer.minY)
+        return CGRect(origin: offset, size: frame.size)
+    }
+}
+
+@MainActor
+internal protocol NvClippedOverlayHostView: AnyObject {
+    var contentRect: CGRect { get set }
+}
+
+@MainActor
+internal protocol NvTextInputPlatformCoordinator: AnyObject {
+    associatedtype PlatformTextView
+    associatedtype PlatformTextField
+    var descriptor: NvTextInputDescriptor { get set }
+    var textView: PlatformTextView? { get }
+    var textField: PlatformTextField? { get }
+}
+
+@MainActor
+internal protocol NvTextInputPlatformRepresentable {
+    associatedtype HostView: NvClippedOverlayHostView
+    associatedtype PlatformCoordinator: NvTextInputPlatformCoordinator
+    var descriptor: NvTextInputDescriptor { get }
+    func applyMultilineProps(to tv: PlatformCoordinator.PlatformTextView, coordinator: PlatformCoordinator)
+    func applySingleLineProps(to field: PlatformCoordinator.PlatformTextField, coordinator: PlatformCoordinator)
+}
+
+extension NvTextInputPlatformRepresentable {
+    @MainActor
+    func applyUpdate(to host: HostView, coordinator: PlatformCoordinator) {
+        coordinator.descriptor = descriptor
+        host.contentRect = descriptor.contentRectInClip
+        if let tv = coordinator.textView {
+            applyMultilineProps(to: tv, coordinator: coordinator)
+        } else if let field = coordinator.textField {
+            applySingleLineProps(to: field, coordinator: coordinator)
+        }
+    }
 }
 
 /// Deterministic identity for mounted overlays: toggles of `multiline` recreate `NSTextView`/

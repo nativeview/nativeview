@@ -886,7 +886,7 @@ fn frame0_atomic_failure_preserves_scene_app_guard_and_module_table_schema() {
     const ENV_HASH: u64 = 0x9ABC_DEF0;
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id: BUILD_ID,
+        app_build_id: nativeview_engine::AppBuildId(BUILD_ID),
         env_hash: ENV_HASH,
     };
 

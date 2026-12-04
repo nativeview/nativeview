@@ -223,16 +223,12 @@ impl Default for ChartSpec {
 
 impl ChartSpec {
     pub fn new(kind: ChartKind) -> Self {
-        let is_spark = kind == ChartKind::Sparkline;
-        let is_cartesian = matches!(
-            kind,
-            ChartKind::Bar | ChartKind::StackedBar | ChartKind::Line | ChartKind::Area
-        );
+        let is_cartesian = kind.is_cartesian();
         Self {
             kind,
             horizontal: false,
-            show_grid: is_cartesian && !is_spark,
-            show_axes: is_cartesian && !is_spark,
+            show_grid: is_cartesian,
+            show_axes: is_cartesian,
             show_legend: false,
             y_scale: AxisScale::Linear,
             y_format: AxisFormat::Auto,

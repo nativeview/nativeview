@@ -53,16 +53,6 @@ internal func dispatchTextInputActions(
 
 #if os(macOS)
 
-private func macAlignment(_ align: NvTextAlign) -> NSTextAlignment {
-    switch align {
-    case .center: .center
-    case .right, .end: .right
-    case .justify: .justified
-    case .left: .left
-    case .start: .natural
-    }
-}
-
 private func macFont(for style: NvTextStyle) -> NSFont {
     if let ct = NvTypographyEngine.shared.font(
         size: style.fontSize, weight: style.fontWeight, italic: style.italic, family: style.fontFamily)
@@ -118,8 +108,10 @@ internal final class NvPlatformNSTextView: NSTextView {
     }
 }
 
+extension NvMacClippedOverlayHostView: NvClippedOverlayHostView {}
+
 @MainActor
-internal struct NvMacTextInputRepresentable: NSViewRepresentable {
+internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPlatformRepresentable {
     let descriptor: NvTextInputDescriptor
     let controller: NvSurfaceController
 
@@ -168,31 +160,19 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable {
             content = field
         }
         let host = NvMacClippedOverlayHostView(contentView: content)
-        updateHostGeometry(host)
+        host.contentRect = descriptor.contentRectInClip
         return host
     }
 
     func updateNSView(_ nsView: NvMacClippedOverlayHostView, context: Context) {
-        context.coordinator.descriptor = descriptor
-        updateHostGeometry(nsView)
-        if let tv = context.coordinator.textView {
-            applyMultilineProps(to: tv, coordinator: context.coordinator)
-        } else if let field = context.coordinator.textField {
-            applySingleLineProps(to: field, coordinator: context.coordinator)
-        }
+        applyUpdate(to: nsView, coordinator: context.coordinator)
     }
 
     static func dismantleNSView(_ nsView: NvMacClippedOverlayHostView, coordinator: Coordinator) {
         coordinator.teardown()
     }
 
-    private func updateHostGeometry(_ host: NvMacClippedOverlayHostView) {
-        let outer = descriptor.visibleClip.map { descriptor.frame.intersection($0) } ?? descriptor.frame
-        let offset = CGPoint(x: descriptor.frame.minX - outer.minX, y: descriptor.frame.minY - outer.minY)
-        host.contentRect = CGRect(origin: offset, size: descriptor.frame.size)
-    }
-
-    private func applySingleLineProps(to field: NSTextField, coordinator: Coordinator) {
+    func applySingleLineProps(to field: NSTextField, coordinator: Coordinator) {
         let props = descriptor.props
         let prev = coordinator.lastApplied
         if prev == nil || prev?.props.placeholder != props.placeholder {
@@ -209,7 +189,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable {
         if prev == nil || prev?.style != descriptor.style {
             field.font = macFont(for: descriptor.style)
             field.textColor = macColor(for: descriptor.style.color)
-            field.alignment = macAlignment(descriptor.style.align)
+            field.alignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
         }
         if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
             prev?.accessibilityHint != descriptor.accessibilityHint
@@ -233,7 +213,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable {
         }
     }
 
-    private func applyMultilineProps(to tv: NvPlatformNSTextView, coordinator: Coordinator) {
+    func applyMultilineProps(to tv: NvPlatformNSTextView, coordinator: Coordinator) {
         let props = descriptor.props
         let prev = coordinator.lastApplied
         if prev == nil || prev?.props.disabled != props.disabled || prev?.props.readOnly != props.readOnly {
@@ -248,7 +228,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable {
             tv.font = macFont(for: descriptor.style)
             tv.textColor = fg
             tv.insertionPointColor = fg
-            tv.alignment = macAlignment(descriptor.style.align)
+            tv.alignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
             tv.placeholderColor = fg.withAlphaComponent(0.45)
         }
         if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
@@ -273,7 +253,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate, NvTextInputPlatformCoordinator {
         var descriptor: NvTextInputDescriptor
         var lastApplied: NvTextInputDescriptor?
         let controller: NvSurfaceController

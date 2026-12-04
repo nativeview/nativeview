@@ -22,11 +22,23 @@ pub struct UnsatisfiedConstraint {
     pub reason: &'static str,
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CameraFormatIndex(pub usize);
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CameraFormatId(pub u32);
+
+impl PartialEq<u32> for CameraFormatId {
+    fn eq(&self, other: &u32) -> bool { self.0 == *other }
+}
+
 /// Output of [`negotiate_format`] describing the selected format and resolved effective settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NegotiatedFormat {
-    pub format_index: Option<usize>,
-    pub format_id: Option<u32>,
+    pub format_index: Option<CameraFormatIndex>,
+    pub format_id: Option<CameraFormatId>,
     pub effective_fps: f32,
     pub effective_zoom: f32,
     pub effective_exposure_bias: f32,
@@ -40,8 +52,8 @@ pub struct NegotiatedFormat {
 /// Zero-allocation summary returned by [`negotiate_format_with_sink`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NegotiatedSummary {
-    pub format_index: Option<usize>,
-    pub format_id: Option<u32>,
+    pub format_index: Option<CameraFormatIndex>,
+    pub format_id: Option<CameraFormatId>,
     pub effective_fps: f32,
     pub effective_stabilization: CameraStabilizationMode,
     pub video_hdr: bool,
@@ -546,8 +558,8 @@ pub fn negotiate_format_with_sink(
 
     let effective_fps = clamp_fps(requested_fps.unwrap_or(30.0), chosen);
     NegotiatedSummary {
-        format_index: Some(best_idx),
-        format_id: Some(chosen.format_id),
+        format_index: Some(CameraFormatIndex(best_idx)),
+        format_id: Some(CameraFormatId(chosen.format_id)),
         effective_fps,
         effective_stabilization: resolve_stabilization(
             chosen,

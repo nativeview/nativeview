@@ -10,13 +10,19 @@ use crate::effect::{EffectSlot, WaveKey};
 use crate::executor::TaskExecutor;
 use crate::ids::{
     next_gen, CallbackId, DepId, DerivedPropId, EffectId, FieldId, InlineSubSet, LocalId, MemoId,
-    ObserverId, ScopeId, StoredId, TriggerId,
+    ObserverId, ScopeId, SlotId, StoredId, TriggerId,
 };
 use crate::local_slab::{DeferredSlotDrop, LocalArenas};
 use crate::memo::{MemoSlot, MemoState};
 use crate::scope::ScopeTree;
-use crate::state_slab::StateSlab;
 use crate::store::FieldEntry;
+
+pub(crate) struct FlatDepSlot {
+    pub(crate) generation: u32,
+    pub(crate) live: bool,
+    pub(crate) version: u64,
+    pub(crate) subs: InlineSubSet,
+}
 
 pub(crate) struct LocalEntry {
     pub(crate) generation: u32,
@@ -64,7 +70,7 @@ pub(crate) struct ObserverFrame {
 
 pub(crate) struct RuntimeCore {
     pub(crate) scopes: ScopeTree,
-    pub(crate) state_slab: StateSlab,
+    pub(crate) flat_deps: Vec<FlatDepSlot>,
     pub(crate) local_arenas: LocalArenas,
     pub(crate) local_entries: Vec<LocalEntry>,
     pub(crate) free_local: VecDeque<u32>,
@@ -88,10 +94,11 @@ pub(crate) struct RuntimeCore {
     pub(crate) next_wave: Vec<WaveKey>,
     pub(crate) is_flushing: bool,
     pub(crate) next_creation_order: u64,
+    pub(crate) push_epoch: u64,
     pub(crate) propagate_stack: Vec<MemoId>,
     pub(crate) notify_obs_scratch: Vec<ObserverId>,
     pub(crate) external_dirty: bool,
-    pub(crate) post_mount_hooks: Vec<Box<dyn FnOnce()>>,
+    pub(crate) post_mount_hooks: Vec<(ScopeId, Box<dyn FnOnce()>)>,
     pub(crate) end_of_wave_hook: Option<Rc<std::cell::RefCell<dyn FnMut()>>>,
     pub(crate) executor: TaskExecutor,
     pub(crate) unhandled_error: Option<CapturedError>,
@@ -105,7 +112,7 @@ impl RuntimeCore {
         }
         Self {
             scopes: ScopeTree::new(),
-            state_slab: StateSlab::new(),
+            flat_deps: Vec::new(),
             local_arenas: LocalArenas::new(),
             local_entries: Vec::new(),
             free_local: VecDeque::new(),
@@ -129,6 +136,7 @@ impl RuntimeCore {
             next_wave: Vec::with_capacity(32),
             is_flushing: false,
             next_creation_order: 1,
+            push_epoch: 0,
             propagate_stack: Vec::with_capacity(16),
             notify_obs_scratch: Vec::with_capacity(16),
             external_dirty: false,
@@ -136,6 +144,47 @@ impl RuntimeCore {
             end_of_wave_hook: None,
             executor: TaskExecutor::new(),
             unhandled_error: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn register_flat_dep(&mut self, id: SlotId) {
+        let idx = id.index as usize;
+        if idx >= self.flat_deps.len() {
+            self.flat_deps.resize_with(idx + 1, || FlatDepSlot {
+                generation: 0,
+                live: false,
+                version: 0,
+                subs: InlineSubSet::new(),
+            });
+        }
+        let slot = &mut self.flat_deps[idx];
+        slot.generation = id.generation;
+        slot.live = true;
+        slot.version = slot.version.wrapping_add(1).max(1);
+        slot.subs.clear();
+    }
+
+    #[inline]
+    pub(crate) fn bump_flat_dep_and_push(&mut self, id: SlotId) {
+        if let Some(slot) = self.flat_deps.get_mut(id.index as usize)
+            && slot.live
+            && slot.generation == id.generation
+        {
+            slot.version = slot.version.wrapping_add(1);
+            self.push_dirty_from_dep(DepId::Flat(id));
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dispose_flat_dep(&mut self, id: SlotId) {
+        if let Some(slot) = self.flat_deps.get_mut(id.index as usize)
+            && slot.live
+            && slot.generation == id.generation
+        {
+            slot.live = false;
+            slot.generation = next_gen(slot.generation);
+            slot.subs.clear();
         }
     }
 
@@ -160,13 +209,11 @@ impl RuntimeCore {
     #[inline]
     pub(crate) fn dep_version(&self, dep: DepId) -> u64 {
         match dep {
-            DepId::Flat(id) => {
-                if self.state_slab.is_alive(id) {
-                    self.state_slab.meta[id.index as usize].version
-                } else {
-                    0
-                }
-            }
+            DepId::Flat(id) => self
+                .flat_deps
+                .get(id.index as usize)
+                .filter(|s| s.live && s.generation == id.generation)
+                .map_or(0, |s| s.version),
             DepId::Local(id) => self
                 .local_entries
                 .get(id.index as usize)
@@ -189,8 +236,11 @@ impl RuntimeCore {
     pub(crate) fn subscribe_dep(&mut self, dep: DepId, obs: ObserverId) {
         match dep {
             DepId::Flat(id) => {
-                if self.state_slab.is_alive(id) {
-                    self.state_slab.meta[id.index as usize].subs.insert(obs);
+                if let Some(s) = self.flat_deps.get_mut(id.index as usize)
+                    && s.live
+                    && s.generation == id.generation
+                {
+                    s.subs.insert(obs);
                 }
             }
             DepId::Local(id) => {
@@ -224,8 +274,11 @@ impl RuntimeCore {
     pub(crate) fn unsubscribe_dep(&mut self, dep: DepId, obs: ObserverId) {
         match dep {
             DepId::Flat(id) => {
-                if self.state_slab.is_alive(id) {
-                    self.state_slab.meta[id.index as usize].subs.remove(obs);
+                if let Some(s) = self.flat_deps.get_mut(id.index as usize)
+                    && s.live
+                    && s.generation == id.generation
+                {
+                    s.subs.remove(obs);
                 }
             }
             DepId::Local(id) => {
@@ -268,15 +321,18 @@ impl RuntimeCore {
     }
 
     /// Push phase (0 heap allocs in steady state): marks direct subscriber `Memo`s `Dirty`,
-    /// transitive `Memo`s `Check`, and enqueues reachable `Effect`s into the active wave.
+    /// transitive `Memo`s `Check` (upgrading `Clean -> Check` without downgrading `Dirty`),
+    /// visits every reachable `Memo` once per push via `visit_epoch`, and re-queues reachable
+    /// `Effect`s even when intermediate memos were already `Check`/`Dirty`.
     pub(crate) fn push_dirty_from_dep(&mut self, dep: DepId) {
         self.notify_obs_scratch.clear();
         match dep {
             DepId::Flat(id) => {
-                if self.state_slab.is_alive(id) {
-                    self.state_slab.meta[id.index as usize]
-                        .subs
-                        .copy_into(&mut self.notify_obs_scratch);
+                if let Some(s) = self.flat_deps.get(id.index as usize)
+                    && s.live
+                    && s.generation == id.generation
+                {
+                    s.subs.copy_into(&mut self.notify_obs_scratch);
                 }
             }
             DepId::Local(id) => {
@@ -305,6 +361,15 @@ impl RuntimeCore {
             }
         }
 
+        self.push_epoch = self.push_epoch.wrapping_add(1);
+        if self.push_epoch == 0 {
+            self.push_epoch = 1;
+            for m in &mut self.memos {
+                m.visit_epoch = 0;
+            }
+        }
+        let epoch = self.push_epoch;
+
         self.propagate_stack.clear();
         let direct_len = self.notify_obs_scratch.len();
         for i in 0..direct_len {
@@ -317,10 +382,12 @@ impl RuntimeCore {
                         && m.generation == mid.generation
                         && m.state != MemoState::Evaluating
                     {
-                        let was_clean = m.state == MemoState::Clean;
                         m.state = MemoState::Dirty;
-                        if was_clean || !m.subs.is_empty() {
-                            self.propagate_stack.push(mid);
+                        if m.visit_epoch != epoch {
+                            m.visit_epoch = epoch;
+                            if !m.subs.is_empty() {
+                                self.propagate_stack.push(mid);
+                            }
                         }
                     }
                 }
@@ -344,10 +411,17 @@ impl RuntimeCore {
                         if let Some(cm) = self.memos.get_mut(child_mid.index as usize)
                             && cm.live
                             && cm.generation == child_mid.generation
-                            && cm.state == MemoState::Clean
+                            && cm.state != MemoState::Evaluating
                         {
-                            cm.state = MemoState::Check;
-                            self.propagate_stack.push(child_mid);
+                            if cm.state == MemoState::Clean {
+                                cm.state = MemoState::Check;
+                            }
+                            if cm.visit_epoch != epoch {
+                                cm.visit_epoch = epoch;
+                                if !cm.subs.is_empty() {
+                                    self.propagate_stack.push(child_mid);
+                                }
+                            }
                         }
                     }
                 }

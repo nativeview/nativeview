@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::ids::ScopeId;
-use crate::runtime::{with_runtime, RuntimeInner};
+use crate::runtime::{has_current_runtime, try_with_runtime, with_runtime, RuntimeInner};
 use crate::scope::{provide_context, provide_context_in_scope};
 use crate::signal::{Callback, Trigger};
 
@@ -267,15 +267,18 @@ impl ErrorContext {
         trigger.notify();
     }
 
-    /// Clears captured errors, resets `tripped = false`, and notifies subscribers so the
-    /// boundary cleanly remounts its protected subtree.
+    /// Clears captured errors, resets `tripped = false`, clears fault state across this boundary's
+    /// subtree, and notifies subscribers so the boundary cleanly remounts or recovers.
     pub fn clear_errors(&self) {
-        let trigger = {
+        let (boundary_scope, trigger) = {
             let mut g = self.inner.borrow_mut();
             g.pending_error = None;
             g.tripped = false;
-            g.trigger
+            (g.boundary_scope, g.trigger)
         };
+        let _ = try_with_runtime(|rt| {
+            rt.core.borrow_mut().scopes.clear_subtree_faults(boundary_scope);
+        });
         trigger.notify();
     }
 }
@@ -342,11 +345,17 @@ pub fn throw_ui_error(message: impl Into<String>) {
 pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
     let target_ctx = {
         let mut core = rt.core.borrow_mut();
-        core.mark_scope_faulted(scope);
-        core.scopes
-            .find_context_matching::<ErrorContext, ErrorContext>(scope, |_sid, ctx| {
-                (!ctx.is_tripped_untracked()).then(|| ctx.clone())
-            })
+        let ctx = core.scopes.find_context_matching::<ErrorContext, ErrorContext>(
+            scope,
+            |_sid, ctx| (!ctx.is_tripped_untracked()).then(|| ctx.clone()),
+        );
+        // Never mark `target_ctx.boundary_scope()` itself faulted so the boundary's own
+        // fallback/recovery effects remain live!
+        let is_own_boundary = ctx.as_ref().is_some_and(|c| c.boundary_scope() == scope);
+        if !is_own_boundary {
+            core.mark_scope_faulted(scope);
+        }
+        ctx
     };
     if let Some(ctx) = target_ctx {
         ctx.record_error(error);
@@ -376,7 +385,8 @@ pub fn catch_boundary_panic<R>(f: impl FnOnce() -> R) -> Result<R, CapturedError
 
 struct SuspenseInner {
     pending_count: usize,
-    trigger: Trigger,
+    state_trigger: Trigger,
+    count_trigger: Trigger,
 }
 
 /// Many-to-many suspense boundary context tracking active descendant [`SuspendGuard`]s.
@@ -406,7 +416,8 @@ impl SuspenseContext {
         Self {
             inner: Rc::new(RefCell::new(SuspenseInner {
                 pending_count: 0,
-                trigger: Trigger::new_in_scope(scope),
+                state_trigger: Trigger::new_in_scope(scope),
+                count_trigger: Trigger::new_in_scope(scope),
             })),
         }
     }
@@ -418,23 +429,23 @@ impl SuspenseContext {
         ctx
     }
 
-    /// Returns `true` while `pending_count > 0`, subscribing the active observer to transitions.
+    /// Returns `true` while `pending_count > 0`, subscribing the active observer to `0 <-> 1` transitions.
     #[inline]
     pub fn is_suspended(&self) -> bool {
         let (count, trigger) = {
             let g = self.inner.borrow();
-            (g.pending_count, g.trigger)
+            (g.pending_count, g.state_trigger)
         };
         trigger.track();
         count > 0
     }
 
-    /// Current active [`SuspendGuard`] count (tracks reactive trigger).
+    /// Current active [`SuspendGuard`] count (tracks reactive `count_trigger` on every change).
     #[inline]
     pub fn pending_count(&self) -> usize {
         let (count, trigger) = {
             let g = self.inner.borrow();
-            (g.pending_count, g.trigger)
+            (g.pending_count, g.count_trigger)
         };
         trigger.track();
         count
@@ -448,19 +459,33 @@ impl SuspenseContext {
 
     /// Acquires an RAII [`SuspendGuard`] owned by the calling descendant scope/effect.
     pub fn suspend(&self) -> SuspendGuard {
-        let notify_trigger = {
+        let (notify_state, count_trigger) = {
             let mut g = self.inner.borrow_mut();
             let prev = g.pending_count;
             g.pending_count = prev.saturating_add(1);
-            (prev == 0).then_some(g.trigger)
+            ((prev == 0).then_some(g.state_trigger), g.count_trigger)
         };
-        if let Some(t) = notify_trigger {
-            t.notify();
-        }
+        notify_suspense_triggers(notify_state, count_trigger);
         SuspendGuard {
             inner: Rc::clone(&self.inner),
             active: true,
         }
+    }
+}
+
+fn notify_suspense_triggers(state_trigger: Option<Trigger>, count_trigger: Trigger) {
+    if let Some(st) = state_trigger {
+        if has_current_runtime() {
+            crate::effect::batch(|| {
+                st.notify();
+                count_trigger.notify();
+            });
+        } else {
+            st.notify();
+            count_trigger.notify();
+        }
+    } else {
+        count_trigger.notify();
     }
 }
 
@@ -489,14 +514,15 @@ impl SuspendGuard {
             return;
         }
         self.active = false;
-        let notify_trigger = {
+        let (notify_state, count_trigger) = {
             let mut g = self.inner.borrow_mut();
             g.pending_count = g.pending_count.saturating_sub(1);
-            (g.pending_count == 0).then_some(g.trigger)
+            (
+                (g.pending_count == 0).then_some(g.state_trigger),
+                g.count_trigger,
+            )
         };
-        if let Some(t) = notify_trigger {
-            t.notify();
-        }
+        notify_suspense_triggers(notify_state, count_trigger);
     }
 }
 

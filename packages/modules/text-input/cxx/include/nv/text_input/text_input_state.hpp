@@ -103,4 +103,12 @@ struct TextInputSnapshot {
   return tag;
 }
 
+/// Finds a `std::unique_ptr`-valued entry by key and returns its raw pointer, or `nullptr`.
+template <typename Map>
+[[nodiscard]] inline auto find_unique_ptr(Map& map, const typename Map::key_type& key) noexcept
+    -> decltype(map.begin()->second.get()) {
+  const auto it = map.find(key);
+  return it != map.end() ? it->second.get() : nullptr;
+}
+
 }  // namespace nv::text_input

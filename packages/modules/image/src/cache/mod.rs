@@ -122,12 +122,16 @@ impl ImageSlot {
 /// Compact 16-byte `Copy` handle referencing a quantized decoded image slot in [`ImageCache`]
 /// without pinning `Arc<DecodedImage>`. Warm frames validate liveness in one lock-free `Acquire`
 /// load on the per-slot atomic `decoded_id` table plus an inline [`Self::satisfies`] bucket check.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct DecodedImageId(u64);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageSlotHandle {
     slot: ImageSlot,
     bucket_px: u16,
     flags: u16,
-    decoded_id: u64,
+    decoded_id: DecodedImageId,
 }
 
 const _: () = assert!(std::mem::size_of::<ImageSlotHandle>() == 16);
@@ -148,7 +152,7 @@ impl ImageSlotHandle {
             } else {
                 0
             },
-            decoded_id,
+            decoded_id: DecodedImageId(decoded_id),
         }
     }
 
@@ -174,7 +178,7 @@ impl ImageSlotHandle {
 
     #[inline]
     pub const fn decoded_id(self) -> u64 {
-        self.decoded_id
+        self.decoded_id.0
     }
 
     /// Returns `true` iff this handle satisfies `needed_bucket` without re-decoding (natural-size

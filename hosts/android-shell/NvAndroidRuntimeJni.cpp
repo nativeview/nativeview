@@ -250,6 +250,28 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_hitTestPaint
   return status_of(*s, st);
 }
 
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_focusTraverse(
+    JNIEnv* env, jclass, jlong handle, jint current_focused, jint direction, jint flags,
+    jintArray out_target, jintArray out_flags) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  if (direction < 0 || direction > 255 || out_target == nullptr || env->GetArrayLength(out_target) < 1) {
+    s->last_error = "focusTraverse: invalid direction or outTarget";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  release_scene(*s);
+  uint32_t target = 0u;
+  uint32_t out_f = 0u;
+  const NvRuntimeStatus st = s->session.focus_traverse(
+      static_cast<uint32_t>(current_focused), static_cast<uint8_t>(direction),
+      static_cast<uint32_t>(flags), &target, &out_f);
+  if (st == NV_RUNTIME_OK) {
+    write_out(env, out_target, static_cast<jint>(target));
+    write_out(env, out_flags, static_cast<jint>(out_f));
+  }
+  return status_of(*s, st);
+}
+
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_scrollBy(JNIEnv* env, jclass, jlong handle, jint node_id,
                                                                jfloat dx, jfloat dy, jfloatArray out_xy) {
   AndroidSurface* s = owned_surface(handle);

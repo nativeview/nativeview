@@ -622,8 +622,8 @@ fn ill_typed_values_and_unhonoured_integers_rebuild() {
         ),
         (
             "nv_style: TypedStyle::new().position(PositionMode::Relative),",
-            "nv_style: TypedStyle::new().position(PositionMode::Fixed),",
-            "does not accept PositionMode::Fixed",
+            "nv_style: TypedStyle::new().position(PositionMode::Floating),",
+            "does not accept PositionMode::Floating",
         ),
     ];
     for (old_attr, new_attr, needle) in cases {

@@ -446,7 +446,7 @@ fn frame0_nv02_save_cold_prewarm_and_meta_enforcement() {
         std::env::temp_dir().join(format!("nv_skia_shell_test_{}.nv02", std::process::id()));
     let meta = Frame0Meta {
         table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-        app_build_id: 7,
+        app_build_id: nativeview_engine::AppBuildId(7),
         env_hash: 0,
     };
     let footer = session
@@ -456,7 +456,7 @@ fn frame0_nv02_save_cold_prewarm_and_meta_enforcement() {
     assert!(footer.node_count >= 4);
 
     let wrong_meta = Frame0Meta {
-        app_build_id: 8,
+        app_build_id: nativeview_engine::AppBuildId(8),
         ..meta
     };
     let mismatch = prewarm_frame0_into_replica(

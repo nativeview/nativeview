@@ -24,7 +24,7 @@ pub(crate) fn validate_record_security(
                     },
                 ));
             }
-            let ts_peer = PeerId::new(timestamp.peer_id);
+            let ts_peer = timestamp.peer_id;
             if ts_peer != session_peer {
                 return Err((
                     SyncRejectReason::Unauthorized,
@@ -35,11 +35,11 @@ pub(crate) fn validate_record_security(
                 ));
             }
             let max_allowed = now_ms.saturating_add(max_clock_drift_ms);
-            if timestamp.physical_ms > max_allowed {
+            if timestamp.physical_ms.0 > max_allowed {
                 return Err((
                     SyncRejectReason::ClockDriftExceeded,
                     SyncError::ClockDriftExceeded {
-                        record_ms: timestamp.physical_ms,
+                        record_ms: timestamp.physical_ms.0,
                         server_ms: now_ms,
                         max_drift_ms: max_clock_drift_ms,
                     },

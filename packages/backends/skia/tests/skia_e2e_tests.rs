@@ -72,7 +72,7 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
     // Export Frame-0 NV02 keyframe and boot into a cold SkiaBackend replica with live layout.
     let meta = Frame0Meta {
         table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-        app_build_id: 1,
+        app_build_id: nativeview_engine::AppBuildId(1),
         env_hash: 0,
     };
     let frame0 = Frame0File::encode(&store, meta).unwrap();

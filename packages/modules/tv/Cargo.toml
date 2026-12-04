@@ -12,10 +12,15 @@ categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [features]
-default = []
+default = ["runtime"]
+runtime = ["dep:nativeview-abi", "dep:nativeview-engine", "dep:nativeview-runtime"]
 
 [dependencies]
+nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-abi = { workspace = true, optional = true }
+nativeview-engine = { workspace = true, optional = true }
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -25,6 +30,8 @@ name = "tv_bench"
 harness = false
 
 [dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

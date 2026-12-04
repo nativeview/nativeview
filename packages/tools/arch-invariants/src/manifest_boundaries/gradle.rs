@@ -278,9 +278,7 @@ fn is_id_call_context(before: &str) -> bool {
     lead.is_empty() || !lead.ends_with('.')
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
+use nativeview_progress_schema::is_ident_byte;
 
 fn starts_with_keyword(s: &str, kw: &str) -> bool {
     s.strip_prefix(kw)
