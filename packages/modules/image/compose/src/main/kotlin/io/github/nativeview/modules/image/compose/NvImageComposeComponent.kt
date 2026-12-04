@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -120,10 +119,6 @@ class NvImageComposeComponent(
             return
         }
         val appContext = LocalContext.current.let { it.applicationContext ?: it }
-        DisposableEffect(appContext, cache) {
-            val unregister = cache.registerComponentCallbacks(appContext)
-            onDispose { unregister.run() }
-        }
         val density = LocalDensity.current.density
         val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
         val reqH = (node.height * density).roundToInt().coerceAtLeast(0)

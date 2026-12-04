@@ -114,6 +114,16 @@ fn c_abi_notify_memory_pressure_validates_args_allows_any_thread_and_nullable_re
     let handle = unsafe { (api.create)(std::ptr::null()) };
     assert!(!handle.is_null());
 
+    // Misaligned non-null `out_report` rejected cleanly before dereference.
+    let mut raw_buf = [0u8; std::mem::size_of::<NvMemoryTrimReport>() + 8];
+    let unaligned_ptr = raw_buf.as_mut_ptr().wrapping_add(1).cast::<NvMemoryTrimReport>();
+    assert!(!unaligned_ptr.is_aligned());
+    // SAFETY: `handle` is live; function rejects misaligned `out_report` without writing to it.
+    let st_misaligned = unsafe {
+        (api.notify_memory_pressure)(handle, MemoryPressureLevel::Moderate as u8, unaligned_ptr)
+    };
+    assert_eq!(st_misaligned, NvRuntimeStatus::InvalidArg.as_i32());
+
     // Invalid pressure levels 0 and 4 rejected.
     for bad in [0u8, 4u8, 255u8] {
         // SAFETY: `handle` is live and `report` is a valid stack pointer.

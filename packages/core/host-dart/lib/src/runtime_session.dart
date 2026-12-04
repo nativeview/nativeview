@@ -521,7 +521,8 @@ final class RuntimeSession {
 
   /// Broadcasts a raw `NV_MEMORY_PRESSURE_*` level code (`1=Moderate`, `2=Background`, `3=Critical`).
   MemoryTrimReport notifyMemoryPressureCode(int levelCode) {
-    api.check(api.notifyMemoryPressure(_live, levelCode, _memoryTrimReport), 'notify_memory_pressure');
+    final safeCode = (levelCode < 0 || levelCode > 255) ? 0 : levelCode;
+    api.check(api.notifyMemoryPressure(_live, safeCode, _memoryTrimReport), 'notify_memory_pressure');
     final r = _memoryTrimReport.ref;
     return MemoryTrimReport(
       participantsNotified: r.participantsNotified,

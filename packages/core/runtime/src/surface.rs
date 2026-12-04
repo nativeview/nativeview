@@ -146,7 +146,8 @@ impl SurfaceRuntime {
         level: MemoryPressureLevel,
     ) -> Result<MemoryTrimReport, RuntimeError> {
         self.check_not_poisoned()?;
-        Ok(self.core.memory_pressure.notify(level))
+        let hub = Arc::clone(&self.core.memory_pressure);
+        Ok(hub.notify(level))
     }
 
     pub fn attach_app(&mut self, app: Box<dyn RuntimeApp>) -> Result<(), RuntimeError> {

@@ -2,7 +2,7 @@
 //! [`nativeview_resources::MemoryPressureHub`].
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use nativeview_resources::{
     MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant,
@@ -248,4 +248,43 @@ fn notify_report_saturates_overflowing_totals() {
     assert_eq!(report.participants_notified, 2);
     assert_eq!(report.bytes_freed, usize::MAX);
     assert_eq!(report.entries_evicted, usize::MAX);
+}
+
+#[test]
+fn dead_weaks_beyond_single_chunk_prune_with_zero_allocs_and_notify_live_tail() {
+    assert_counts_only_this_thread();
+    let hub = MemoryPressureHub::new();
+
+    // Register 40 weak participants (> 32-slot stack chunk) and drop them all.
+    let mut dead_arcs = Vec::with_capacity(40);
+    for _ in 0..40 {
+        let p = CountingParticipant::new("dead", 16, 1);
+        let weak: Weak<dyn MemoryTrimParticipant> =
+            Arc::downgrade(&(Arc::clone(&p) as Arc<dyn MemoryTrimParticipant>));
+        hub.register_weak(weak);
+        dead_arcs.push(p);
+    }
+    drop(dead_arcs);
+
+    // Register 5 live participants after the 40 dead entries.
+    let mut live_arcs = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let p = CountingParticipant::new("live", 128, 2);
+        hub.register(Arc::clone(&p) as Arc<dyn MemoryTrimParticipant>);
+        live_arcs.push(p);
+    }
+    assert_eq!(hub.len(), 45);
+
+    let (report, allocs) = count_allocs(|| hub.notify(MemoryPressureLevel::Background));
+    assert_eq!(
+        allocs, 0,
+        "pruning > 32 dead weaks allocated {allocs} times"
+    );
+    assert_eq!(report.participants_notified, 5);
+    assert_eq!(report.bytes_freed, 5 * 128);
+    assert_eq!(report.entries_evicted, 5 * 2);
+    assert_eq!(hub.len(), 5, "all 40 dead weak entries must be pruned");
+    for p in &live_arcs {
+        assert_eq!(p.calls.load(Ordering::Relaxed), 1);
+    }
 }

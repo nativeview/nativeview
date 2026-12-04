@@ -48,6 +48,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   final NvTreeWalk _overlayWalk = NvTreeWalk();
   NvOverlayCapture _captured = NvOverlayCapture.empty;
   bool _listening = false;
+  bool _inBackground = false;
 
   bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
 
@@ -77,7 +78,12 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-      _dispatchMemoryPressure(NvMemoryPressureLevel.background);
+      if (!_inBackground) {
+        _inBackground = true;
+        _dispatchMemoryPressure(NvMemoryPressureLevel.background);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
     }
   }
 

@@ -562,6 +562,8 @@ void main() {
   }
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(0), 'pressure level 0');
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(4), 'pressure level 4');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(257), 'pressure level 257');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(-1), 'pressure level -1');
 
   session.detachApp();
   c.eq(session.appLibrary, null, 'detach drops the module');

@@ -16,12 +16,12 @@ final class MemoryPressureTest {
         c.eq(RuntimeSurface.mapTrimMemoryLevel(0), 0L, "zero trim level ignored");
         c.eq(RuntimeSurface.mapTrimMemoryLevel(4), 0L, "below RUNNING_MODERATE ignored");
 
-        // Running moderate / low / UI hidden -> MODERATE
+        // Running moderate / low -> MODERATE
         c.eq(RuntimeSurface.mapTrimMemoryLevel(5), NvAbi.MEMORY_PRESSURE_MODERATE, "TRIM_MEMORY_RUNNING_MODERATE");
         c.eq(RuntimeSurface.mapTrimMemoryLevel(10), NvAbi.MEMORY_PRESSURE_MODERATE, "TRIM_MEMORY_RUNNING_LOW");
-        c.eq(RuntimeSurface.mapTrimMemoryLevel(20), NvAbi.MEMORY_PRESSURE_MODERATE, "TRIM_MEMORY_UI_HIDDEN");
 
-        // Background / moderate -> BACKGROUND
+        // UI hidden / background / moderate -> BACKGROUND
+        c.eq(RuntimeSurface.mapTrimMemoryLevel(20), NvAbi.MEMORY_PRESSURE_BACKGROUND, "TRIM_MEMORY_UI_HIDDEN");
         c.eq(RuntimeSurface.mapTrimMemoryLevel(40), NvAbi.MEMORY_PRESSURE_BACKGROUND, "TRIM_MEMORY_BACKGROUND");
         c.eq(RuntimeSurface.mapTrimMemoryLevel(60), NvAbi.MEMORY_PRESSURE_BACKGROUND, "TRIM_MEMORY_MODERATE");
 

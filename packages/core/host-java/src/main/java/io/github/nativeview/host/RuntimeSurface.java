@@ -232,7 +232,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         if (androidTrimLevel >= 80 || androidTrimLevel == 15) {
             return NvAbi.MEMORY_PRESSURE_CRITICAL;
         }
-        if (androidTrimLevel >= 40) {
+        if (androidTrimLevel >= 20) {
             return NvAbi.MEMORY_PRESSURE_BACKGROUND;
         }
         if (androidTrimLevel >= 5) {

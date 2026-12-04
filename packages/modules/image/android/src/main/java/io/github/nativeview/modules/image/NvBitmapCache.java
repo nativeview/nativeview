@@ -486,7 +486,7 @@ public final class NvBitmapCache implements AutoCloseable {
 
     /** Trims decoded bitmaps for a canonical {@code NvAbi.MEMORY_PRESSURE_*} level. */
     public void trimMemory(int nvPressureLevel) {
-        if (nvPressureLevel >= NvAbi.MEMORY_PRESSURE_CRITICAL) {
+        if (nvPressureLevel == NvAbi.MEMORY_PRESSURE_CRITICAL) {
             clear();
         } else if (nvPressureLevel == NvAbi.MEMORY_PRESSURE_BACKGROUND) {
             synchronized (nativeLock) {

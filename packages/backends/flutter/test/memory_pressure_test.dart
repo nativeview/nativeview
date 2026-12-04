@@ -50,11 +50,12 @@ void main() {
     expect(direct, isNotNull);
     expect(direct!.participantsNotified, greaterThanOrEqualTo(0));
 
-    // App lifecycle background/hidden forwards Background to table painters & runtime.
+    // App lifecycle hidden -> paused coalesces to a single Background notification.
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    // Resumed does not emit memory pressure.
+    // Resumed resets background latch without emitting pressure; next hidden emits again.
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     // OS memory pressure forwards Critical.
     tester.binding.handleMemoryPressure();
 

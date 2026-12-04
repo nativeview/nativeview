@@ -337,9 +337,10 @@ pub struct NvRuntimeApi {
         now_ms: u64,
         out_outcome: *mut NvTickOutcome,
     ) -> i32,
-    /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`: 1=Moderate,
-    /// 2=Background, 3=Critical) to this surface's `MemoryPressureHub` and optionally writes
-    /// aggregate trim telemetry into `out_report` (nullable).
+    /// Any thread (caller must not race `destroy` of the same handle); broadcasts OS memory
+    /// pressure (`NV_MEMORY_PRESSURE_*`: 1=Moderate, 2=Background, 3=Critical) to this surface's
+    /// `MemoryPressureHub` and optionally writes aggregate trim telemetry into `out_report`
+    /// (nullable; must be properly aligned when non-null).
     pub notify_memory_pressure: unsafe extern "C" fn(
         handle: NvRuntimeHandle,
         level: u8,

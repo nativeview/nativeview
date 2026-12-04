@@ -541,8 +541,8 @@ void main() {
       expect(byLabel['Explicit aria']!.flagsCollection.isImage, isTrue);
     });
 
-    test('trimMemory evicts LRU entries progressively and disposes evicted ui.Images', () async {
-      final cache = NvSceneImageCache(maxEntries: 8);
+    test('trimMemory evicts LRU entries idempotently by capacity and disposes evicted ui.Images', () async {
+      final cache = NvSceneImageCache(maxEntries: 4);
       addTearDown(cache.dispose);
 
       final imgs = <ui.Image>[];
@@ -555,7 +555,7 @@ void main() {
       }
       expect(cache.length, 4);
 
-      // Moderate trims down to half (oldest 2 evicted and disposed, newest 2 kept).
+      // Moderate trims down to maxEntries ~/ 2 == 2 (oldest 2 evicted and disposed, newest 2 kept).
       cache.trimMemory(NvMemoryPressureLevel.moderate);
       expect(cache.length, 2);
       expect(imgs[0].debugDisposed, isTrue);
@@ -563,7 +563,13 @@ void main() {
       expect(imgs[2].debugDisposed, isFalse);
       expect(imgs[3].debugDisposed, isFalse);
 
-      // Background trims down to 25% (2 ~/ 4 == 0) via NvScenePainter -> NvImageTablePainter.
+      // Repeated Moderate trim is idempotent (stays at maxEntries ~/ 2 == 2).
+      cache.trimMemory(NvMemoryPressureLevel.moderate);
+      expect(cache.length, 2);
+      expect(imgs[2].debugDisposed, isFalse);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Background trims down to maxEntries ~/ 4 == 1 via NvScenePainter -> NvImageTablePainter.
       final imgPainter = NvImageTablePainter(cache);
       final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[imgPainter], ownsTablePainters: false);
       addTearDown(() {
@@ -571,19 +577,19 @@ void main() {
         imgPainter.dispose();
       });
       scenePainter.trimMemory(NvMemoryPressureLevel.background);
-      expect(cache.length, 0);
-      expect(imgs[2].debugDisposed, isTrue);
-      expect(imgs[3].debugDisposed, isTrue);
-
-      // Critical clears cache and invalidates any in-flight decode.
-      final png5 = makeSolidPngBytes(99, 88, 77, width: 2, height: 2);
-      final uri5 = 'data:image/png;base64,${base64.encode(png5)}';
-      final img5 = await cache.load(uri5);
-      expect(img5, isNotNull);
       expect(cache.length, 1);
+      expect(imgs[2].debugDisposed, isTrue);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Repeated Background trim is idempotent (stays at maxEntries ~/ 4 == 1).
+      scenePainter.trimMemory(NvMemoryPressureLevel.background);
+      expect(cache.length, 1);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Critical clears remaining entries and disposes their GPU handles.
       scenePainter.trimMemory(NvMemoryPressureLevel.critical);
       expect(cache.length, 0);
-      expect(img5!.debugDisposed, isTrue);
+      expect(imgs[3].debugDisposed, isTrue);
     });
   });
 }

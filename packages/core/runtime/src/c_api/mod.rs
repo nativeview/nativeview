@@ -294,13 +294,16 @@ unsafe extern "C" fn rt_notify_memory_pressure(
     out_report: *mut NvMemoryTrimReport,
 ) -> i32 {
     with_runtime("nv_runtime::notify_memory_pressure", handle, |rt| {
+        if !out_report.is_null() && !out_report.is_aligned() {
+            return Err(RuntimeError::InvalidArg("misaligned out_report"));
+        }
         let Some(parsed) = MemoryPressureLevel::try_from_u8(level) else {
             return Err(RuntimeError::InvalidArg(
                 "invalid memory pressure level (expected 1=Moderate, 2=Background, 3=Critical)",
             ));
         };
         let report = rt.notify_memory_pressure(parsed)?;
-        // SAFETY: `out_report` is null or a valid caller out slot.
+        // SAFETY: `out_report` is null or an aligned, valid caller out slot.
         unsafe { write_opt(out_report, report.to_abi()) };
         Ok(())
     })

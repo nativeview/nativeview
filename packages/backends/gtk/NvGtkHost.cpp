@@ -230,7 +230,9 @@ void NvGtkHost::on_low_memory_warning(GMemoryMonitor*, GMemoryMonitorWarningLeve
   const NvMemoryPressureLevel mapped =
       level >= G_MEMORY_MONITOR_WARNING_LEVEL_CRITICAL
           ? NV_MEMORY_PRESSURE_CRITICAL
-          : NV_MEMORY_PRESSURE_MODERATE;
+          : level >= G_MEMORY_MONITOR_WARNING_LEVEL_MEDIUM
+                ? NV_MEMORY_PRESSURE_BACKGROUND
+                : NV_MEMORY_PRESSURE_MODERATE;
   host->notify_memory_pressure(mapped);
 }
 #endif
