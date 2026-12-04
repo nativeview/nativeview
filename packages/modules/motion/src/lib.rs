@@ -9,7 +9,6 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod clock;
-mod easing;
 mod interpolate;
 mod spring;
 mod table;
@@ -18,10 +17,10 @@ mod tests;
 mod tick_hook;
 
 pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTransition};
-pub use easing::EasingCurve;
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };
+pub use nativeview_physics::{CubicBezier, EasingCurve, StepPosition};
 pub use spring::{
     MotionPreference, SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY,
 };

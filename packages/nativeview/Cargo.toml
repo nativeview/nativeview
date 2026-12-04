@@ -17,6 +17,7 @@ core = [
     "dep:nativeview-abi",
     "dep:nativeview-codec",
     "dep:nativeview-hash",
+    "dep:nativeview-physics",
     "dep:nativeview-store",
     "dep:nativeview-tables",
     "dep:nativeview-engine",
@@ -196,6 +197,7 @@ nativeview-hybrid-spec = { workspace = true, optional = true }
 nativeview-interop = { workspace = true, optional = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-module-build = { workspace = true, optional = true }
+nativeview-physics = { workspace = true, optional = true }
 nativeview-resources = { workspace = true, optional = true }
 nativeview-runtime = { workspace = true, optional = true }
 nativeview-store = { workspace = true, optional = true }

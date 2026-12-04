@@ -449,6 +449,11 @@ fn layout_tokens_are_consistent() {
     let m = Theme::LIGHT.motion;
     assert!((110..=150).contains(&m.fast_ms) && (110..=150).contains(&m.base_ms));
     assert_eq!(m.reduced().base_ms, 0);
+    assert!(m.ease_out.evaluate(0.5) > 0.5);
+    assert!(m.ease_in_out.evaluate(0.5) > 0.0 && m.ease_in_out.evaluate(0.5) < 1.0);
+    let mut drag_spring = nativeview_physics::SpringState::new(0.0, 100.0);
+    assert!(!drag_spring.step(&m.drag, 1.0 / 60.0));
+    assert!(drag_spring.value > 0.0 && drag_spring.value < 100.0);
 }
 
 /// Runtime half of `[INV:ui-state-invariant-border-width]` (the AST guard in

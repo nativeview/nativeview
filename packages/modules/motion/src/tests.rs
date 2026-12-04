@@ -37,7 +37,7 @@ fn spring_regimes_converge_across_variable_dt_without_nan_or_explosion() {
             let mut steps = 0usize;
             let mut max_abs = 0.0_f32;
             while !s.is_settled(&spec) && steps < 20_000 {
-                s.step(&spec, dt, MotionPreference::Full);
+                s.step(&spec, dt);
                 assert!(s.value.is_finite(), "{name} dt={dt} produced NaN/Inf value");
                 assert!(s.velocity.is_finite(), "{name} dt={dt} produced NaN/Inf velocity");
                 max_abs = max_abs.max(s.value.abs());
@@ -66,10 +66,10 @@ fn closed_form_spring_is_step_size_invariant() {
     for spec in specs {
         let mut fine = SpringState::with_velocity(10.0, 45.0, 100.0);
         for _ in 0..10 {
-            fine.step(&spec, 0.016, MotionPreference::Full);
+            fine.step(&spec, 0.016);
         }
         let mut coarse = SpringState::with_velocity(10.0, 45.0, 100.0);
-        coarse.step(&spec, 0.16, MotionPreference::Full);
+        coarse.step(&spec, 0.16);
 
         assert!(
             (fine.value - coarse.value).abs() < 1e-3,
@@ -93,14 +93,14 @@ fn spring_handles_extreme_hitches_and_invalid_inputs_safely() {
     let spec = SpringSpec::from_duration_bounce(0.3, -0.9);
     let mut s = SpringState::new(0.0, 50.0);
     // Negative and NaN dt are no-ops without corrupting state.
-    assert!(!s.step(&spec, -0.1, MotionPreference::Full));
-    assert!(!s.step(&spec, f32::NAN, MotionPreference::Full));
+    assert!(!s.step(&spec, -0.1));
+    assert!(!s.step(&spec, f32::NAN));
     assert_eq!(s.value, 0.0);
     // Large 10s hitch stays finite and monotonically approaches target (for zeta=10, slow mode
     // is ~0.0014 away at 10s), and a 20s hitch settles cleanly to exact target.
-    s.step(&spec, 10.0, MotionPreference::Full);
+    s.step(&spec, 10.0);
     assert!(s.value.is_finite() && (s.value - 50.0).abs() < 0.01);
-    assert!(s.step(&spec, 20.0, MotionPreference::Full));
+    assert!(s.step(&spec, 20.0));
     assert_eq!(s.value, 50.0);
     assert_eq!(s.velocity, 0.0);
 
@@ -108,7 +108,7 @@ fn spring_handles_extreme_hitches_and_invalid_inputs_safely() {
     let crit = SpringSpec::from_duration_bounce(0.35, 0.0);
     let mut hi = SpringState::new(0.0, 10_000.0);
     for _ in 0..5_000 {
-        if hi.step(&crit, 0.001, MotionPreference::Full) {
+        if hi.step(&crit, 0.001) {
             break;
         }
     }
@@ -123,7 +123,7 @@ fn mid_flight_retargeting_preserves_exact_live_velocity_without_teleporting() {
     let mut s = SpringState::new(0.0, 100.0);
     // Advance 50ms so the spring is moving rapidly toward 100.
     for _ in 0..3 {
-        s.step(&spec, 1.0 / 60.0, MotionPreference::Full);
+        s.step(&spec, 1.0 / 60.0);
     }
     let pos_before = s.value;
     let vel_before = s.velocity;
@@ -137,7 +137,7 @@ fn mid_flight_retargeting_preserves_exact_live_velocity_without_teleporting() {
     assert_eq!(s.target, 0.0);
 
     // Over the next tiny 2ms step, positive momentum carries value slightly forward before turning.
-    s.step(&spec, 0.002, MotionPreference::Full);
+    s.step(&spec, 0.002);
     assert!(
         s.value > pos_before,
         "positive momentum should carry position briefly past {pos_before}, got {}",
@@ -147,7 +147,7 @@ fn mid_flight_retargeting_preserves_exact_live_velocity_without_teleporting() {
 
     // Eventually converges cleanly to 0.0.
     for _ in 0..500 {
-        if s.step(&spec, 1.0 / 60.0, MotionPreference::Full) {
+        if s.step(&spec, 1.0 / 60.0) {
             break;
         }
     }
@@ -291,11 +291,13 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
             .delay_ms(25)
             .reduced_motion_instant(false),
         TransitionSpec::spring(TransitionProperty::Transform, SpringSpec::bouncy()),
+        TransitionSpec::new(TransitionProperty::BorderRadius, 120)
+            .easing(EasingCurve::steps(4, crate::StepPosition::JumpEnd)),
     ];
     let mut words = Vec::new();
     assert!(Transitions::new(specs).write_words(&mut words));
     let view = Transitions::view(ValidatedWords::try_new(&words).expect("valid"));
-    assert_eq!(view.len(), 3);
+    assert_eq!(view.len(), 4);
     assert_eq!(view.iter().collect::<Vec<_>>(), specs.to_vec());
 
     let winner = |p| resolve_transition_for(view.iter(), p).map(|s| s.duration_ms);
@@ -308,7 +310,7 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
     }
     let hostile: [(usize, u32); 6] = [
         (1, 11),                         // unknown property
-        (1, 7 << 8),                     // unknown easing tag
+        (1, 8 << 8),                     // unknown easing tag
         (1, 2 << 16),                    // reduced-motion flag out of range
         (12, f32::NAN.to_bits()),        // cubic-bezier y1 = NaN
         (11, 2.0f32.to_bits()),          // cubic-bezier x1 > 1

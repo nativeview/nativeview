@@ -155,6 +155,12 @@
         "summary": "Shared cc-only build.rs helper consolidating Apple ObjC, Win32 C, plain Linux C, and pkg-config-probed Linux C core compilation across native OS capability modules and scaffold templates, with CountingAlloc guards and Criterion bench."
       },
       {
+        "id": "physics",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Zero-dependency, zero-allocation closed-form f64/f32 physics and timing-curve solvers (SpringSpec/SpringState, DecaySpec/DecayState, RubberBandSpec, SmoothWheelSpec, VelocityTracker, CubicBezier/EasingCurve) shared across layout, motion, and UI with CountingAlloc 0-alloc guards and Criterion benches."
+      },
+      {
         "id": "resources",
         "level": "L2",
         "disposition": "keep",

@@ -118,7 +118,7 @@ pub use theme::{
     apca_contrast, composite, relative_luminance, use_theme, use_theme_signal, wcag_contrast,
     with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint, ChartPalette, ColorHex,
     CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch, Polarity, Radius, Scale, Spacing,
-    Spring, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
+    SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
     ThemeProvider, Tone, TypeStyle, Typography,
 };
 

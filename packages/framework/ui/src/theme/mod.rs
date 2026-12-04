@@ -24,8 +24,8 @@ pub use nativeview_charts::ChartPalette;
 pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use tokens::{
-    Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing, Spring,
-    StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
+    Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing,
+    SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
 };
 
 /// Zero-allocation `#rrggbb` / `#rrggbbaa` formatter for the remaining Phase-0 `style:` string

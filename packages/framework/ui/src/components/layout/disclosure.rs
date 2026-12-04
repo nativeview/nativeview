@@ -60,7 +60,8 @@ impl DisclosureSpring {
 
     /// Advances the disclosure spring by `dt_secs`, returning the clamped `[0.0, 1.0]` progress.
     pub fn step(&mut self, dt_secs: f32) -> f32 {
-        self.state.step(&self.spec, dt_secs, self.motion_preference);
+        self.state
+            .step_or_snap(&self.spec, dt_secs, self.motion_preference.is_reduced());
         self.progress()
     }
 

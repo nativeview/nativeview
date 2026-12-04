@@ -29,6 +29,7 @@ nativeview-gauge = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-tables = { workspace = true }

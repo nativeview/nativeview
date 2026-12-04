@@ -11,8 +11,7 @@ mod native {
     use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::NodeId;
     use nativeview_motion::{
-        EasingCurve, MotionClock, MotionPreference, SpringSpec, SpringState, TransitionProperty,
-        TransitionSpec,
+        EasingCurve, MotionClock, SpringSpec, SpringState, TransitionProperty, TransitionSpec,
     };
 
     fn bench_motion(c: &mut Criterion) {
@@ -21,7 +20,7 @@ mod native {
             b.iter(|| {
                 let mut state = SpringState::new(0.0, 1.0);
                 for _ in 0..60 {
-                    state.step(black_box(&spec), black_box(1.0 / 60.0), MotionPreference::Full);
+                    state.step(black_box(&spec), black_box(1.0 / 60.0));
                 }
                 black_box(state.value)
             });

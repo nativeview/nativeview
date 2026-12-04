@@ -310,17 +310,7 @@ impl Elevation {
     pub const FLAT: Self = Self { raised: None, overlay: None, modal: None };
 }
 
-/// CSS-style cubic Bézier easing control points.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CubicBezier(pub [f32; 4]);
-
-/// Critically-damped-ish spring for direct manipulation (drag release, sheet detents).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spring {
-    pub stiffness: f32,
-    pub damping: f32,
-    pub mass: f32,
-}
+pub use nativeview_physics::{CubicBezier, SpringSpec};
 
 /// Functional motion: 110–150 ms ease-out for state changes, springs only for drags.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -330,7 +320,7 @@ pub struct Motion {
     pub slow_ms: u16,
     pub ease_out: CubicBezier,
     pub ease_in_out: CubicBezier,
-    pub drag: Spring,
+    pub drag: SpringSpec,
 }
 
 impl Motion {
@@ -338,9 +328,9 @@ impl Motion {
         fast_ms: 110,
         base_ms: 150,
         slow_ms: 240,
-        ease_out: CubicBezier([0.2, 0.0, 0.0, 1.0]),
-        ease_in_out: CubicBezier([0.4, 0.0, 0.2, 1.0]),
-        drag: Spring { stiffness: 520.0, damping: 42.0, mass: 1.0 },
+        ease_out: CubicBezier::new(0.2, 0.0, 0.0, 1.0),
+        ease_in_out: CubicBezier::new(0.4, 0.0, 0.2, 1.0),
+        drag: SpringSpec::from_raw(520.0, 42.0, 1.0),
     };
 
     /// `prefers-reduced-motion`: durations collapse to zero, springs become critically damped.
@@ -349,7 +339,7 @@ impl Motion {
             fast_ms: 0,
             base_ms: 0,
             slow_ms: 0,
-            drag: Spring { stiffness: 1000.0, damping: 63.3, mass: 1.0 },
+            drag: SpringSpec::from_raw(1000.0, 63.3, 1.0),
             ..self
         }
     }

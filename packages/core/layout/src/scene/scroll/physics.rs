@@ -5,16 +5,18 @@
 //! Strictly scoped to custom-drawn surfaces (`SkiaBackend` / `skia-shell`); OS-native scroll
 //! widget hosts never drive synthetic scroll physics.
 
+use nativeview_physics::{
+    DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec, SpringState, VelocityTracker,
+    VelocityTrackerConfig,
+};
 use nativeview_tables::tables::OverscrollBehavior;
 
 use super::physics_pool::ScrollTimestampMs;
 
-const RUBBER_BAND_C: f32 = 0.55;
-const MIN_RUBBER_VIEWPORT: f32 = 200.0;
-const MAX_VELOCITY_PX_S: f32 = 6000.0;
+const MAX_VELOCITY_PX_S: f32 = VelocityTrackerConfig::SCROLL.max_velocity;
 const MIN_FLING_VELOCITY_PX_S: f32 = 40.0;
 const VELOCITY_STOP_EPS_PX_S: f32 = 10.0;
-const VELOCITY_PAUSE_RESET_MS: u64 = 80;
+const VELOCITY_PAUSE_RESET_MS: u64 = VelocityTrackerConfig::SCROLL.pause_reset_ms;
 const SPRING_POS_EPS_PX: f32 = 0.25;
 const SPRING_VEL_EPS_PX_S: f32 = 5.0;
 const SMOOTH_WHEEL_EPS_PX: f32 = 0.25;
@@ -102,6 +104,26 @@ impl ScrollPhysicsProfile {
     pub const fn rubber_band_default(self) -> bool {
         matches!(self, Self::Apple | Self::Android)
     }
+
+    #[inline]
+    pub const fn decay_spec(self) -> DecaySpec {
+        DecaySpec {
+            deceleration_per_ms: self.deceleration_per_ms(),
+            stop_velocity_eps: VELOCITY_STOP_EPS_PX_S,
+            max_velocity: MAX_VELOCITY_PX_S,
+        }
+    }
+
+    #[inline]
+    pub fn spring_spec(self) -> SpringSpec {
+        SpringSpec::from_omega(self.spring_omega())
+            .with_rest_thresholds(SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S)
+    }
+
+    #[inline]
+    pub const fn smooth_wheel_spec(self) -> SmoothWheelSpec {
+        SmoothWheelSpec::new(self.wheel_smooth_tau(), SMOOTH_WHEEL_EPS_PX)
+    }
 }
 
 /// Normalized trackpad/touch gesture phase for smooth pixel deltas.
@@ -148,23 +170,13 @@ pub fn normalize_shift_wheel(dx: f32, dy: f32, shift: bool) -> (f32, f32) {
 /// Apple asymptote rubber-band drag resistance: `sign(raw) * c*|raw|*D / (D + c*|raw|)`.
 #[inline]
 pub fn rubber_band_forward(raw: f32, viewport: f32) -> f32 {
-    if !raw.is_finite() || raw == 0.0 {
-        return 0.0;
-    }
-    let d = viewport.max(MIN_RUBBER_VIEWPORT);
-    let c_abs = RUBBER_BAND_C * raw.abs();
-    raw.signum() * (c_abs * d) / (d + c_abs)
+    RubberBandSpec::APPLE.forward(raw, viewport)
 }
 
 /// Exact inverse of [`rubber_band_forward`] for smooth drag unwinding.
 #[inline]
 pub fn rubber_band_inverse(visual: f32, viewport: f32) -> f32 {
-    if !visual.is_finite() || visual == 0.0 {
-        return 0.0;
-    }
-    let d = viewport.max(MIN_RUBBER_VIEWPORT);
-    let v = visual.abs().min(d * 0.95);
-    visual.signum() * (v * d) / (RUBBER_BAND_C * (d - v))
+    RubberBandSpec::APPLE.inverse(visual, viewport)
 }
 
 #[repr(u8)]
@@ -231,20 +243,9 @@ impl ActiveScrollAxis {
     /// Updates exponentially-weighted release velocity estimator during `Dragging`.
     #[inline]
     pub(crate) fn record_drag_velocity(&mut self, delta: f32, dt_ms: u64) {
-        if dt_ms == 0 {
-            return;
-        }
-        if dt_ms > VELOCITY_PAUSE_RESET_MS {
-            self.vel = 0.0;
-            return;
-        }
-        let dt_s = (dt_ms as f32) * 0.001;
-        let inst = (delta / dt_s).clamp(-MAX_VELOCITY_PX_S, MAX_VELOCITY_PX_S);
-        self.vel = if self.vel == 0.0 {
-            inst
-        } else {
-            (0.7 * inst + 0.3 * self.vel).clamp(-MAX_VELOCITY_PX_S, MAX_VELOCITY_PX_S)
-        };
+        let mut tracker = VelocityTracker::with_velocity(VelocityTrackerConfig::SCROLL, self.vel);
+        tracker.record_dt(delta, dt_ms);
+        self.vel = tracker.velocity();
     }
 
     /// Unwinds active overscroll before consuming clamped motion; returns `(changed, leftover)`.
@@ -400,25 +401,17 @@ impl ActiveScrollAxis {
     fn step_rubber_band(&mut self, dt_s: f32, omega: f32) -> bool {
         let prev = self.overscroll;
         self.elapsed_s += dt_s;
-        let t = f64::from(self.elapsed_s);
-        let w = f64::from(omega);
-        let e0 = f64::from(self.start_pos);
-        let v0 = f64::from(self.start_vel);
-        let decay = (-w * t).exp();
-        let coeff = v0 + w * e0;
-        let mut e = decay * (e0 + coeff * t);
-        let mut v = decay * (v0 - w * coeff * t);
-        if e0 != 0.0 && e * e0 < 0.0 {
-            e = 0.0;
-            v = 0.0;
-        }
-        if e.abs() < f64::from(SPRING_POS_EPS_PX) && v.abs() < f64::from(SPRING_VEL_EPS_PX_S) {
+        let spec = SpringSpec::from_omega(omega)
+            .with_rest_thresholds(SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S);
+        let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, 0.0);
+        let settled = state.step(&spec, self.elapsed_s);
+        if settled || (self.start_pos != 0.0 && state.value * self.start_pos < 0.0) {
             self.overscroll = 0.0;
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
         } else {
-            self.overscroll = e as f32;
-            self.vel = v as f32;
+            self.overscroll = state.value;
+            self.vel = state.velocity;
         }
         (self.overscroll - prev).abs() > 1e-4 || self.phase == AxisPhase::Idle
     }
@@ -437,17 +430,11 @@ impl ActiveScrollAxis {
             AxisPhase::Idle | AxisPhase::Dragging => (false, false, None),
             AxisPhase::SmoothWheel => {
                 let prev = self.pos;
-                let tau = f64::from(profile.wheel_smooth_tau());
-                let alpha = 1.0 - (-f64::from(dt_s) / tau).exp();
-                let next = (f64::from(self.pos)
-                    + (f64::from(self.target) - f64::from(self.pos)) * alpha)
-                    as f32;
-                if (self.target - next).abs() < SMOOTH_WHEEL_EPS_PX {
-                    self.pos = self.target.clamp(0.0, self.max);
+                let (next, settled) = profile.smooth_wheel_spec().step(self.pos, self.target, dt_s);
+                self.pos = next.clamp(0.0, self.max);
+                if settled {
                     self.vel = 0.0;
                     self.phase = AxisPhase::Idle;
-                } else {
-                    self.pos = next.clamp(0.0, self.max);
                 }
                 let changed = (self.pos - prev).abs() > 1e-4;
                 (changed || self.phase == AxisPhase::Idle, changed, None)
@@ -456,28 +443,18 @@ impl ActiveScrollAxis {
                 let prev_pos = self.pos;
                 let prev_ov = self.overscroll;
                 self.elapsed_s += dt_s;
-                let k = 1000.0 * f64::from(profile.deceleration_per_ms()).ln();
-                let t = f64::from(self.elapsed_s);
-                let v0 = f64::from(self.start_vel);
-                let x0 = f64::from(self.start_pos);
-                let cur_v = v0 * (k * t).exp();
-                let cur_x = x0 + (v0 / k) * (k * t).exp_m1();
+                let decay = profile.decay_spec();
+                let (cur_x, cur_v) =
+                    decay.evaluate(self.start_pos, self.start_vel, self.elapsed_s);
 
-                if cur_x < 0.0 || cur_x > f64::from(self.max) {
-                    let bound = if cur_x < 0.0 { 0.0 } else { f64::from(self.max) };
-                    let q = if v0.abs() > 1e-6 {
-                        1.0 + k * (bound - x0) / v0
-                    } else {
-                        0.0
-                    };
-                    let t_hit = if q > 0.0 {
-                        (q.ln() / k).clamp(0.0, t)
-                    } else {
-                        t
-                    };
-                    let v_hit = (v0 * (k * t_hit).exp()) as f32;
-                    let t_rem = (t - t_hit).max(0.0) as f32;
-                    self.pos = bound as f32;
+                if cur_x < 0.0 || cur_x > self.max {
+                    let bound = if cur_x < 0.0 { 0.0 } else { self.max };
+                    let t_hit = decay
+                        .time_to_reach(self.start_pos, self.start_vel, bound)
+                        .map_or(self.elapsed_s, |th| th.clamp(0.0, self.elapsed_s));
+                    let (_, v_hit) = decay.evaluate(self.start_pos, self.start_vel, t_hit);
+                    let t_rem = (self.elapsed_s - t_hit).max(0.0);
+                    self.pos = bound;
 
                     if self.overscroll_behavior == OverscrollBehavior::Auto
                         && can_chain_ancestor
@@ -503,8 +480,8 @@ impl ActiveScrollAxis {
                         self.phase = AxisPhase::Idle;
                     }
                 } else {
-                    self.pos = (cur_x as f32).clamp(0.0, self.max);
-                    self.vel = cur_v as f32;
+                    self.pos = cur_x.clamp(0.0, self.max);
+                    self.vel = cur_v;
                     if self.vel.abs() < VELOCITY_STOP_EPS_PX_S {
                         self.vel = 0.0;
                         self.phase = AxisPhase::Idle;

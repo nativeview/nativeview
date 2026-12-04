@@ -7,6 +7,7 @@ use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_dioxus::prelude::*;
+use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
 pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
@@ -17,14 +18,25 @@ use crate::components::overlay_close::use_modal_close_latch;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct SheetDragState {
     dragging: bool,
     start_y: f32,
     start_fraction: f32,
     last_y: f32,
-    last_ms: f64,
-    velocity_px_per_sec: f32,
+    velocity: VelocityTracker,
+}
+
+impl Default for SheetDragState {
+    fn default() -> Self {
+        Self {
+            dragging: false,
+            start_y: 0.0,
+            start_fraction: 0.0,
+            last_y: 0.0,
+            velocity: VelocityTracker::new(VelocityTrackerConfig::DRAG),
+        }
+    }
 }
 
 /// Accessible multi-detent bottom sheet component rendered in the top layer (`<dialog>` +
@@ -213,13 +225,14 @@ pub fn BottomSheet(
                     let d = ev.data();
                     if d.button == 0 {
                         let start_frac = state.peek().height_fraction();
+                        let mut velocity = VelocityTracker::new(VelocityTrackerConfig::DRAG);
+                        velocity.start(monotonic_now_ms().max(0.0) as u64);
                         drag.set(SheetDragState {
                             dragging: true,
                             start_y: d.y,
                             start_fraction: start_frac,
                             last_y: d.y,
-                            last_ms: monotonic_now_ms(),
-                            velocity_px_per_sec: 0.0,
+                            velocity,
                         });
                     }
                 },
@@ -237,20 +250,17 @@ pub fn BottomSheet(
                     }
                     let dy = d.y - cur.last_y;
                     let total_dy = d.y - cur.start_y;
-                    let now = monotonic_now_ms();
-                    let dt_s = ((now - cur.last_ms) * 0.001).max(0.008) as f32;
-                    let vel = if dy.abs() > 1e-3 {
-                        dy / dt_s
-                    } else {
-                        cur.velocity_px_per_sec
-                    };
+                    let now_ms = monotonic_now_ms().max(0.0) as u64;
+                    let mut velocity = cur.velocity;
+                    if dy.abs() > 1e-3 {
+                        velocity.record_at(dy, now_ms);
+                    }
                     drag.set(SheetDragState {
                         dragging: true,
                         start_y: cur.start_y,
                         start_fraction: cur.start_fraction,
                         last_y: d.y,
-                        last_ms: now,
-                        velocity_px_per_sec: vel,
+                        velocity,
                     });
                     if dy.abs() > 1e-3 {
                         let _ = state.write().set_drag_from_start(
@@ -267,12 +277,8 @@ pub fn BottomSheet(
                     let cur = *drag.peek();
                     if cur.dragging {
                         drag.set(SheetDragState::default());
-                        let idle_ms = (monotonic_now_ms() - cur.last_ms).max(0.0);
-                        let release_vel = if idle_ms > 100.0 {
-                            0.0
-                        } else {
-                            cur.velocity_px_per_sec
-                        };
+                        let release_vel =
+                            cur.velocity.velocity_at(monotonic_now_ms().max(0.0) as u64);
                         let outcome = state.write().end_drag(release_vel);
                         apply_outcome(outcome);
                     }

@@ -14,6 +14,7 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 

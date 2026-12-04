@@ -3,7 +3,8 @@
 
 use nativeview_abi::{Key64, NodeId};
 
-use crate::easing::EasingCurve;
+use nativeview_physics::EasingCurve;
+
 use crate::interpolate::lerp_f32;
 use crate::spring::{MotionPreference, SpringSpec, SpringState};
 use crate::table::{TransitionProperty, TransitionSpec};
@@ -153,7 +154,7 @@ impl MotionTrack {
     #[inline]
     pub fn step(&mut self, dt_s: f32, preference: MotionPreference) -> bool {
         match self {
-            Self::Spring { spec, state } => state.step(spec, dt_s, preference),
+            Self::Spring { spec, state } => state.step_or_snap(spec, dt_s, preference.is_reduced()),
             Self::Timed(t) => t.step(dt_s, preference),
         }
     }

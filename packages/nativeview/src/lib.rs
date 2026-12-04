@@ -18,6 +18,8 @@ pub use nativeview_host_services as host_services;
 #[cfg(feature = "core")]
 pub use nativeview_interop as interop;
 #[cfg(feature = "core")]
+pub use nativeview_physics as physics;
+#[cfg(feature = "core")]
 pub use nativeview_store as store;
 #[cfg(feature = "core")]
 pub use nativeview_tables as tables;

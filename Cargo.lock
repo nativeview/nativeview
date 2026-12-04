@@ -2769,6 +2769,7 @@ dependencies = [
  "nativeview-media-fit",
  "nativeview-module-build",
  "nativeview-motion",
+ "nativeview-physics",
  "nativeview-progress",
  "nativeview-query",
  "nativeview-query-dioxus",
@@ -3992,6 +3993,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
+ "nativeview-physics",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4081,6 +4083,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
+ "nativeview-physics",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4110,6 +4113,14 @@ dependencies = [
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-physics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-test-support",
 ]
 
 [[package]]
@@ -4824,6 +4835,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-linking",
  "nativeview-motion",
+ "nativeview-physics",
  "nativeview-progress",
  "nativeview-rpc",
  "nativeview-shortcuts",
