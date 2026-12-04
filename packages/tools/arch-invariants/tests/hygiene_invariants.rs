@@ -260,3 +260,13 @@ fn no_flat_dir_clutter_in_rust_src_trees() {
         &hygiene::dir_clutter::check_no_flat_dir_clutter(idx),
     );
 }
+
+/// Enforces [INV:zero-legacy-prefix].
+#[test]
+fn zero_legacy_prefix_repo_wide() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero occurrences of the retired three-letter legacy prefix in tracked paths, tracked text files, or generated ABI outputs ([INV:zero-legacy-prefix])",
+        &hygiene::legacy_prefix::check_zero_legacy_prefix(idx),
+    );
+}

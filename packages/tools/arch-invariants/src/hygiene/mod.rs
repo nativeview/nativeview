@@ -8,6 +8,7 @@ pub mod dir_clutter;
 pub mod extension_points;
 pub mod handles;
 pub mod hot_path;
+pub mod legacy_prefix;
 pub mod purity;
 pub mod theme;
 
