@@ -58,3 +58,53 @@ fn anchored_view_registers_patches_in_o1_and_unbinds_on_unmount() {
         .nodes_for(AnchorKey::new(ANCHOR_KEY))
         .is_empty());
 }
+
+#[test]
+fn nested_anchored_view_keeps_innermost_anchor_key() {
+    const OUTER_KEY: u64 = 0x1111_2222_3333_4444;
+    const INNER_KEY: u64 = 0x5555_6666_7777_8888;
+    const SIBLING_OUTER: u64 = 0x9999_AAAA_BBBB_CCCC;
+    const SIBLING_INNER: u64 = 0xDDDD_EEEE_FFFF_0001;
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        Node::new()
+            .child(AnchoredView::new(
+                OUTER_KEY,
+                AnchoredView::new(INNER_KEY, Node::new().child(Text("inner"))),
+            ))
+            .child(AnchoredView::new(
+                SIBLING_OUTER,
+                (
+                    AnchoredView::new(SIBLING_INNER, Node::new()),
+                    Node::new(),
+                ),
+            ))
+    });
+
+    surface.reconcile(1);
+
+    // Nested single-node AnchoredView: innermost key wins and outer does not overwrite it.
+    let inner_nodes = surface
+        .hot_patch_index()
+        .nodes_for(AnchorKey::new(INNER_KEY));
+    assert_eq!(inner_nodes.len(), 1);
+    assert_eq!(
+        surface.hot_patch_index().anchor_of(inner_nodes[0]),
+        Some(AnchorKey::new(INNER_KEY))
+    );
+    assert!(surface
+        .hot_patch_index()
+        .nodes_for(AnchorKey::new(OUTER_KEY))
+        .is_empty());
+
+    // Sibling case: inner claims the first node, outer claims the unanchored second sibling.
+    let sib_inner = surface
+        .hot_patch_index()
+        .nodes_for(AnchorKey::new(SIBLING_INNER));
+    let sib_outer = surface
+        .hot_patch_index()
+        .nodes_for(AnchorKey::new(SIBLING_OUTER));
+    assert_eq!(sib_inner.len(), 1);
+    assert_eq!(sib_outer.len(), 1);
+    assert_ne!(sib_inner[0], sib_outer[0]);
+}

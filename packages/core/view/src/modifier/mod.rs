@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    on_node_cleanup_in_scope, ScopeId,
+    on_node_cleanup_in_scope, untrack, ScopeId,
 };
 use nativeview_store::{NodeId, NvTable, Transaction};
 use smallvec::SmallVec;
@@ -95,6 +95,9 @@ impl Modifier for ModifierList {
     #[inline]
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         for item in self.items {
+            if cx.scope_is_faulted() {
+                return;
+            }
             item.apply(cx, node);
         }
     }
@@ -119,7 +122,12 @@ macro_rules! impl_modifier_tuple {
         impl<$($T: Modifier),+> Modifier for ($($T,)+) {
             #[inline]
             fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-                $(self.$idx.apply(cx, node);)+
+                $(
+                    if cx.scope_is_faulted() {
+                        return;
+                    }
+                    self.$idx.apply(cx, node);
+                )+
             }
         }
     };
@@ -188,20 +196,22 @@ impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier for WhenModifie
                     if show == active_scope.is_some() {
                         return;
                     }
-                    let _ = with_mount_cx(payload, |cx| {
-                        if show {
-                            if !cx.tx.store().is_live(node) {
-                                return;
+                    untrack(|| {
+                        let _ = with_mount_cx(payload, |cx| {
+                            if show {
+                                if !cx.tx.store().is_live(node) {
+                                    return;
+                                }
+                                if let Some(child_scope) = create_child_scope(node_scope) {
+                                    active_scope = Some(child_scope);
+                                    in_scope(child_scope, || {
+                                        (factory)().apply(cx, node);
+                                    });
+                                }
+                            } else if let Some(old_scope) = active_scope.take() {
+                                cx.dispose_scope(old_scope);
                             }
-                            if let Some(child_scope) = create_child_scope(node_scope) {
-                                active_scope = Some(child_scope);
-                                in_scope(child_scope, || {
-                                    (factory)().apply(cx, node);
-                                });
-                            }
-                        } else if let Some(old_scope) = active_scope.take() {
-                            cx.dispose_scope(old_scope);
-                        }
+                        });
                     });
                 });
             }
@@ -252,41 +262,47 @@ impl<T: NvTable, Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier
                     if show == active_scope.is_some() {
                         return;
                     }
-                    let _ = with_mount_cx(payload, |cx| {
-                        if show {
-                            if !cx.tx.store().is_live(node) {
-                                return;
-                            }
-                            if let Some(child_scope) = create_child_scope(cur_scope) {
-                                active_scope = Some(child_scope);
-                                // Register table detach + listener resync FIRST (LIFO -> runs
-                                // AFTER any inner listener removals on `child_scope` dispose!).
-                                on_node_cleanup_in_scope(
-                                    child_scope,
-                                    node_scope,
-                                    move |cleanup_payload, node_scope_disposing| {
-                                        if node_scope_disposing {
-                                            return;
-                                        }
-                                        let _ = with_mount_cx(cleanup_payload, |cx| {
-                                            if cx.tx.store().is_live(node) {
-                                                cx.tx.detach::<T>(node);
-                                                cx.events.resync_table_listeners(
-                                                    &mut cx.tx,
-                                                    node,
-                                                    T::DESC.key,
-                                                );
+                    untrack(|| {
+                        let _ = with_mount_cx(payload, |cx| {
+                            if show {
+                                if !cx.tx.store().is_live(node) {
+                                    return;
+                                }
+                                if let Some(child_scope) = create_child_scope(cur_scope) {
+                                    active_scope = Some(child_scope);
+                                    // Register table detach + listener resync FIRST (LIFO -> runs
+                                    // AFTER any inner listener removals on `child_scope` dispose!).
+                                    on_node_cleanup_in_scope(
+                                        child_scope,
+                                        node_scope,
+                                        move |cleanup_payload, node_scope_disposing| {
+                                            if node_scope_disposing {
+                                                return;
                                             }
-                                        });
-                                    },
-                                );
-                                in_scope(child_scope, || {
-                                    (factory)().apply(cx, node);
-                                });
+                                            let _ = with_mount_cx(cleanup_payload, |cx| {
+                                                if cx.tx.store().is_live(node) {
+                                                    cx.tx.detach::<T>(node);
+                                                    let has_rect_obs =
+                                                        cx.node_rects.has_observers(node);
+                                                    cx.events
+                                                        .resync_table_listeners_with_rect_observer(
+                                                            &mut cx.tx,
+                                                            node,
+                                                            T::DESC.key,
+                                                            has_rect_obs,
+                                                        );
+                                                }
+                                            });
+                                        },
+                                    );
+                                    in_scope(child_scope, || {
+                                        (factory)().apply(cx, node);
+                                    });
+                                }
+                            } else if let Some(old_scope) = active_scope.take() {
+                                cx.dispose_scope(old_scope);
                             }
-                        } else if let Some(old_scope) = active_scope.take() {
-                            cx.dispose_scope(old_scope);
-                        }
+                        });
                     });
                 });
             }
@@ -320,7 +336,7 @@ pub struct TableEffectModifier<T: 'static, F> {
     apply: F,
 }
 
-impl<T: 'static, F: FnMut(&mut Transaction<'_>, NodeId, &T) + 'static> Modifier
+impl<T: Clone + 'static, F: FnMut(&mut Transaction<'_>, NodeId, &T) + 'static> Modifier
     for TableEffectModifier<T, F>
 {
     fn apply(mut self, cx: &mut MountCx<'_>, node: NodeId) {
@@ -332,12 +348,13 @@ impl<T: 'static, F: FnMut(&mut Transaction<'_>, NodeId, &T) + 'static> Modifier
                 let scope = current_scope_id();
                 let mut f = self.apply;
                 create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_prop.with(|val| {
-                        let _ = with_mount_cx(payload, |cx| {
-                            if cx.tx.store().is_live(node) {
-                                f(&mut cx.tx, node, val);
-                            }
-                        });
+                    // Release any signal borrow BEFORE invoking `f` so `f` may safely write back
+                    // to the source signal without hitting `BorrowConflict` / `BorrowMutError`.
+                    let val = reactive_prop.get();
+                    let _ = with_mount_cx(payload, |cx| {
+                        if cx.tx.store().is_live(node) {
+                            f(&mut cx.tx, node, &val);
+                        }
                     });
                 });
             }
@@ -346,9 +363,9 @@ impl<T: 'static, F: FnMut(&mut Transaction<'_>, NodeId, &T) + 'static> Modifier
 }
 
 /// Creates a reactive [`Modifier`] running `f(&mut tx, node, &val)` once (when static) or
-/// whenever `prop` changes (when reactive), with zero allocations in steady state.
+/// whenever `prop` changes (when reactive), releasing signal borrows before invoking `f`.
 #[inline]
-pub fn table_effect<T: 'static, M>(
+pub fn table_effect<T: Clone + 'static, M>(
     prop: impl IntoProp<T, M>,
     f: impl FnMut(&mut Transaction<'_>, NodeId, &T) + 'static,
 ) -> TableEffectModifier<T, impl FnMut(&mut Transaction<'_>, NodeId, &T) + 'static> {

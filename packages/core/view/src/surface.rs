@@ -7,16 +7,20 @@ use core::ptr::NonNull;
 use core::task::Waker;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 #[cfg(feature = "hot-reload")]
 use nativeview_engine::HotPatchMsg;
-use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, WakeCallback};
+use nativeview_engine::{
+    BackendApplyStats, BackendError, LayoutRect, StoreBackend, WakeBridge, WakeCallback,
+};
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 use nativeview_reactive::{
-    flush_with_payload, ConflictPolicy, FlushMode, ReactiveRuntime, ScopeId, SharedAtomBridge,
-    SnapshotError, StateSlab, WaitForWork,
+    dispose_scope, flush_with_payload, in_scope, ConflictPolicy, FlushMode, FlushResult,
+    ReactiveRuntime, ScopeId, SharedAtomBridge, SnapshotError, StateSlab, WaitForWork,
+    MAX_FLUSH_PASSES,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeSlotTable, NodeStore, ValidatedEvents};
@@ -56,6 +60,21 @@ impl Drop for ActiveCxGuard {
     fn drop(&mut self) {
         self.cell.set(None);
     }
+}
+
+/// Flushes reactive waves with a single derived [`NonNull<MountCx<'static>>`] shared sequentially
+/// between `PayloadCarrier` (during effects) and `ActiveCxGuard` (between waves).
+#[inline]
+fn flush_mount_cx(active_cx_ptr: &ActiveCxCell, mount_cx: &mut MountCx<'_>) -> FlushResult {
+    let cx_ptr = NonNull::from(mount_cx).cast::<MountCx<'static>>();
+    // SAFETY: `cx_ptr` is derived once from `mount_cx`. Both `carrier` and `_eow_guard` drop
+    // before this function returns, and `end_of_wave_hook` runs only between effects when
+    // `carrier` holds no active `&mut MountCx` borrow.
+    let mut carrier = unsafe { PayloadCarrier::from_raw(cx_ptr) };
+    // SAFETY: `_eow_guard` unbinds `active_cx_ptr` on drop before `mount_cx` is accessed again,
+    // and `end_of_wave_hook` only dereferences `cx_ptr` between waves when `carrier` is unborrowed.
+    let _eow_guard = unsafe { ActiveCxGuard::bind(active_cx_ptr, cx_ptr) };
+    flush_with_payload(&mut carrier)
 }
 
 /// Top-level `NodeStore`-native reactive UI surface replacing VDOM-based surfaces.
@@ -99,6 +118,9 @@ impl ReactiveSurface {
             let _enter = runtime.enter();
             shared_bridge.install_in_scope(ScopeId::ROOT);
         }
+        // Frame 1 root mount is pending immediately upon construction so `wait_for_work()` resolves
+        // without requiring a prior `poll_work()` call.
+        runtime.set_external_dirty(true);
 
         let ptr_for_eow = Rc::clone(&active_cx_ptr);
         runtime.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
@@ -149,24 +171,22 @@ impl ReactiveSurface {
         Ok(surface)
     }
 
-    /// One-shot convenience helper mounting `root` and reconciling Frame 1 into a fresh
+    /// One-shot convenience helper mounting `root` and reconciling Frame 1 directly into a fresh
     /// [`NodeStore`] (ideal for synchronous SSR / snapshot testing).
     pub fn render_to_store<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> NodeStore {
         let mut surface = Self::new(SurfaceId::ROOT, root);
         let _ = surface.reconcile(1);
-        // Clone-free snapshot extraction via `NV02` roundtrip is unnecessary; simply decode or
-        // clone is avoided by moving out? `Drop` needs `store`, so rebuild a clean replica via
-        // `WireEncoder`/`WireDecoder` or expose `into_store`!
-        let mut bytes = Vec::new();
-        surface.wire_encoder.reset();
-        surface.wire_encoder.encode(&surface.store, &surface.last_changes, &mut bytes);
-        let mut replica = NodeStore::new();
-        let mut decoder = nativeview_store::wire::WireDecoder::default();
-        let mut tx = replica.tx();
-        let _ = decoder.apply(&mut tx, &bytes);
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-        replica
+        // Dispose `ScopeId::ROOT` without a `PayloadCarrier` so reactive scopes/tasks tear down
+        // while `on_node_cleanup` callbacks preserve the materialized nodes, then swap out `store`.
+        {
+            let _enter = surface.runtime.enter();
+            surface.runtime.set_end_of_wave_hook(None);
+            surface.shared_bridge.clear_for_drop();
+            surface.root_factory = None;
+            surface.post_mount.clear();
+            dispose_scope(ScopeId::ROOT);
+        }
+        *core::mem::replace(&mut surface.store, Box::new(NodeStore::new()))
     }
 
     #[inline]
@@ -185,11 +205,6 @@ impl ReactiveSurface {
     }
 
     #[inline]
-    pub fn is_mounted(&self) -> bool {
-        self.root_mounted
-    }
-
-    #[inline]
     pub fn last_changes(&self) -> &ChangeSet {
         &self.last_changes
     }
@@ -202,6 +217,40 @@ impl ReactiveSurface {
     #[inline]
     pub fn shared_bridge(&self) -> &SharedAtomBridge {
         &self.shared_bridge
+    }
+
+    #[inline]
+    pub fn is_mounted(&self) -> bool {
+        self.root_mounted
+    }
+
+    /// Returns `true` if this surface has an unmounted root, pending reactive/async work,
+    /// dirty parent child lists, pending post-mount hooks, or pending hot patches.
+    #[inline]
+    pub fn has_dirty_work(&self) -> bool {
+        self.root_factory.is_some()
+            || self.regions.has_dirty_parents()
+            || !self.post_mount.is_empty()
+            || self.has_pending_hot_patches()
+            || self.runtime.has_dirty_work()
+    }
+
+    /// Marks this surface externally dirty so `poll_work` / `wait_for_work` wake for a reconcile.
+    #[inline]
+    pub fn mark_dirty(&self) {
+        self.runtime.set_external_dirty(true);
+    }
+
+    /// Sets or clears the external dirty flag on this surface's [`ReactiveRuntime`].
+    #[inline]
+    pub fn set_external_dirty(&self, dirty: bool) {
+        self.runtime.set_external_dirty(dirty);
+    }
+
+    /// Forwards cross-thread wakes from this surface's [`SharedAtomBridge`] into `bridge`.
+    pub fn install_wake_bridge(&self, bridge: Arc<WakeBridge>) {
+        self.shared_bridge
+            .set_wake_sink(Arc::new(move || bridge.trigger()));
     }
 
     #[inline]
@@ -234,10 +283,16 @@ impl ReactiveSurface {
         self.runtime.run(f)
     }
 
+    /// Runs `f` inside this surface's [`ReactiveRuntime`] with [`ScopeId::ROOT`] active.
+    #[inline]
+    pub fn in_root_scope<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.runtime.run(|| in_scope(ScopeId::ROOT, f))
+    }
+
     /// Polls ready async tasks and drain hooks (`SharedAtomBridge`) and arms `waker` **without**
     /// opening a `NodeStore` `Transaction`. Returns `true` iff [`Self::reconcile`] has work.
     pub fn poll_work(&mut self, waker: &Waker) -> bool {
-        let external = !self.root_mounted
+        let external = self.root_factory.is_some()
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_pending_hot_patches();
@@ -285,14 +340,16 @@ impl ReactiveSurface {
             probe: &mut self.probe,
         };
 
-        if !self.root_mounted {
-            self.root_mounted = true;
-            if let Some(factory) = self.root_factory.take() {
+        if !self.root_mounted
+            && let Some(factory) = self.root_factory.take()
+        {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let root_view = factory();
                 let mut buf: SmallVec<[NodeId; 8]> = SmallVec::new();
                 let mut promoted: Option<RegionId> = None;
                 {
-                    let mut root_target = ChildTarget::direct(NodeId::ROOT, &mut buf, &mut promoted);
+                    let mut root_target =
+                        ChildTarget::direct(NodeId::ROOT, &mut buf, &mut promoted);
                     root_view.mount(&mut mount_cx, &mut root_target);
                 }
                 if promoted.is_some() {
@@ -300,28 +357,30 @@ impl ReactiveSurface {
                 } else if !buf.is_empty() {
                     mount_cx.tx.set_children(NodeId::ROOT, &buf);
                 }
+            }));
+            match outcome {
+                Ok(()) => {
+                    self.root_mounted = true;
+                    mount_cx.commit_dirty_parents();
+                }
+                Err(panic_payload) => {
+                    mount_cx.dispose_scope(ScopeId::ROOT);
+                    mount_cx.regions.reset();
+                    mount_cx.post_mount.clear();
+                    self.runtime.set_external_dirty(false);
+                    std::panic::resume_unwind(panic_payload);
+                }
             }
         }
 
         // Flush reactive waves with `&mut MountCx` payload and end-of-wave `dirty_parents` commits.
+        let res = flush_mount_cx(&self.active_cx_ptr, &mut mount_cx);
+        #[cfg(any(test, feature = "probe"))]
         {
-            // SAFETY: `carrier` and `eow_guard` live strictly inside this block and are dropped
-            // before `mount_cx` is accessed directly again below.
-            let mut carrier = unsafe { PayloadCarrier::from_mut(&mut mount_cx) };
-            let cx_ptr = NonNull::from(&mut mount_cx).cast::<MountCx<'static>>();
-            // SAFETY: `_eow_guard` drops before `mount_cx` is borrowed again, and
-            // `end_of_wave_hook` runs only between effects when `carrier` is unborrowed.
-            let _eow_guard = unsafe { ActiveCxGuard::bind(&self.active_cx_ptr, cx_ptr) };
-            let res = flush_with_payload(&mut carrier);
-            #[cfg(any(test, feature = "probe"))]
-            {
-                let _ = res;
-            }
-            #[cfg(not(any(test, feature = "probe")))]
-            {
-                let _ = res;
-            }
+            mount_cx.probe.effects_run += res.effects_run as u64;
         }
+        #[cfg(not(any(test, feature = "probe")))]
+        let _ = res;
 
         mount_cx.commit_dirty_parents();
 
@@ -332,24 +391,38 @@ impl ReactiveSurface {
                 .apply_all(mount_cx.hot_patches, &mut mount_cx.tx);
         }
 
-        mount_cx.drain_post_mount_hooks();
-
-        // If post-mount hooks dirtied signals or parents, flush once more cleanly in this frame.
-        if self.runtime.has_dirty_work() || mount_cx.regions.has_dirty_parents() {
-            {
-                // SAFETY: same synchronous stack-bounded guarantee as above.
-                let mut carrier = unsafe { PayloadCarrier::from_mut(&mut mount_cx) };
-                let cx_ptr = NonNull::from(&mut mount_cx).cast::<MountCx<'static>>();
-                // SAFETY: `_eow_guard` drops before `mount_cx` is borrowed again, and
-                // `end_of_wave_hook` runs only between effects when `carrier` is unborrowed.
-                let _eow_guard = unsafe { ActiveCxGuard::bind(&self.active_cx_ptr, cx_ptr) };
-                let _ = flush_with_payload(&mut carrier);
+        // Drain post-mount hooks and flush any cascading signal/parent updates up to `MAX_FLUSH_PASSES`.
+        let mut pass = 0usize;
+        while pass < MAX_FLUSH_PASSES {
+            let had_hooks = !mount_cx.post_mount.is_empty();
+            if had_hooks {
+                mount_cx.drain_post_mount_hooks();
+            }
+            let needs_flush = self.runtime.has_dirty_work() || mount_cx.regions.has_dirty_parents();
+            if !needs_flush && mount_cx.post_mount.is_empty() {
+                break;
+            }
+            pass += 1;
+            if self.runtime.has_dirty_work() {
+                let res = flush_mount_cx(&self.active_cx_ptr, &mut mount_cx);
+                #[cfg(any(test, feature = "probe"))]
+                {
+                    mount_cx.probe.effects_run += res.effects_run as u64;
+                }
+                #[cfg(not(any(test, feature = "probe")))]
+                let _ = res;
             }
             mount_cx.commit_dirty_parents();
+            if !had_hooks && !needs_flush {
+                break;
+            }
         }
 
         mount_cx.tx.commit_into(&mut self.last_changes);
-        self.runtime.set_external_dirty(false);
+        let remaining_external = self.regions.has_dirty_parents()
+            || !self.post_mount.is_empty()
+            || self.has_pending_hot_patches();
+        self.runtime.set_external_dirty(remaining_external);
         &self.last_changes
     }
 
@@ -378,10 +451,15 @@ impl ReactiveSurface {
             .encode(&self.store, &self.last_changes, out);
     }
 
-    /// Reconciles `frame_id` and returns a borrowed `NV02` slice valid until the next frame.
+    /// Reconciles `frame_id` and returns a borrowed `NV02` slice valid until the next frame
+    /// (returns `&[]` on clean frames once already mounted).
     pub fn render_nv02_slice(&mut self, frame_id: u64) -> &[u8] {
+        let was_mounted = self.root_mounted;
         let _ = self.reconcile(frame_id);
         self.wire_buf.clear();
+        if was_mounted && self.last_changes.is_empty() {
+            return &[];
+        }
         self.wire_encoder
             .encode(&self.store, &self.last_changes, &mut self.wire_buf);
         &self.wire_buf
@@ -496,12 +574,14 @@ impl ReactiveSurface {
 
 impl Drop for ReactiveSurface {
     fn drop(&mut self) {
+        // Enter this surface's runtime FIRST so `shared_bridge.clear_for_drop()` disposes this
+        // surface's triggers (never an outer active surface's runtime!) and all dropped closures,
+        // tasks, `on_cleanup`, and `on_node_cleanup` callbacks see this runtime.
+        let _enter = self.runtime.enter();
         self.runtime.set_end_of_wave_hook(None);
         self.shared_bridge.clear_for_drop();
-        // Keep `_enter` alive throughout `dispose_scope(ScopeId::ROOT)` AND provide a valid
-        // `Transaction` so dropping tasks, `on_cleanup`, and `on_node_cleanup` callbacks never
-        // hit `NoCurrentRuntime`.
-        let _enter = self.runtime.enter();
+        self.root_factory = None;
+        self.post_mount.clear();
         let tx = self.store.tx();
         let mut mount_cx = MountCx {
             tx,
@@ -518,5 +598,6 @@ impl Drop for ReactiveSurface {
         };
         mount_cx.dispose_scope(ScopeId::ROOT);
         mount_cx.tx.commit_into(&mut self.last_changes);
+        self.post_mount.clear();
     }
 }

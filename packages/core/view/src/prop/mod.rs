@@ -246,6 +246,8 @@ pub enum OptTextProp {
     MemoOptString(Memo<Option<String>>),
     MemoCow(Memo<Cow<'static, str>>),
     MemoOptCow(Memo<Option<Cow<'static, str>>>),
+    MemoStaticStr(Memo<&'static str>),
+    MemoOptStaticStr(Memo<Option<&'static str>>),
     Derived(Box<dyn Fn() -> Option<Cow<'static, str>>>),
 }
 
@@ -281,6 +283,8 @@ impl OptTextProp {
             Self::MemoOptString(memo) => memo.with(|opt| f(opt.as_deref())),
             Self::MemoCow(memo) => memo.with(|c| f(Some(c.as_ref()))),
             Self::MemoOptCow(memo) => memo.with(|opt| f(opt.as_deref())),
+            Self::MemoStaticStr(memo) => memo.with(|s| f(Some(s))),
+            Self::MemoOptStaticStr(memo) => memo.with(|opt| f(*opt)),
             Self::Derived(func) => {
                 let opt = func();
                 f(opt.as_deref())
@@ -305,6 +309,8 @@ impl OptTextProp {
             Self::MemoOptString(memo) => memo.get().map(Cow::Owned),
             Self::MemoCow(memo) => Some(memo.get()),
             Self::MemoOptCow(memo) => memo.get(),
+            Self::MemoStaticStr(memo) => Some(Cow::Borrowed(memo.get())),
+            Self::MemoOptStaticStr(memo) => memo.get().map(Cow::Borrowed),
             Self::Derived(func) => func(),
         }
     }
@@ -333,6 +339,12 @@ impl OptTextProp {
             Self::MemoString(memo) => CopyProp::from_derived(move || Some(Cow::Owned(memo.get()))),
             Self::MemoOptString(memo) => CopyProp::from_derived(move || memo.get().map(Cow::Owned)),
             Self::MemoCow(memo) => CopyProp::from_derived(move || Some(memo.get())),
+            Self::MemoStaticStr(memo) => {
+                CopyProp::from_derived(move || Some(Cow::Borrowed(memo.get())))
+            }
+            Self::MemoOptStaticStr(memo) => {
+                CopyProp::from_derived(move || memo.get().map(Cow::Borrowed))
+            }
             Self::Derived(func) => CopyProp::from_derived(func),
         }
     }

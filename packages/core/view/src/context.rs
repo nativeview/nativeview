@@ -8,8 +8,9 @@ use nativeview_engine::LayoutRect;
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope_with_payload,
-    in_scope, is_scope_alive, is_scope_faulted, with_component_mount, ScopeId, WriteSignal,
+    catch_boundary_panic, create_child_scope, current_scope_id, current_scope_is_faulted,
+    dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted, throw_error,
+    with_component_mount, ScopeId, WriteSignal,
 };
 use nativeview_store::{NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
@@ -88,6 +89,11 @@ impl NodeRectRegistry {
         updated
     }
 
+    #[inline]
+    pub(crate) fn has_observers(&self, node: NodeId) -> bool {
+        self.slots.get(node).is_some_and(|list| !list.is_empty())
+    }
+
     pub(crate) fn clear_node(&mut self, node: NodeId) {
         if let Some(list) = self.slots.remove(node) {
             for writer in list {
@@ -105,6 +111,17 @@ impl NodeRectRegistry {
 pub(crate) struct PayloadCarrier(NonNull<MountCx<'static>>);
 
 impl PayloadCarrier {
+    /// Creates a carrier from an already-derived raw [`NonNull<MountCx<'static>>`].
+    ///
+    /// # Safety
+    /// The caller must ensure `ptr` remains valid for the lifetime of this carrier, is strictly
+    /// stack-scoped to the synchronous call that owns the pointee, and is never concurrently
+    /// dereferenced through another mutable reference while [`Self::with`] executes.
+    #[inline]
+    pub(crate) unsafe fn from_raw(ptr: NonNull<MountCx<'static>>) -> Self {
+        Self(ptr)
+    }
+
     /// Creates a carrier pointing to `cx`.
     ///
     /// # Safety
@@ -114,7 +131,8 @@ impl PayloadCarrier {
     #[inline]
     pub(crate) unsafe fn from_mut(cx: &mut MountCx<'_>) -> Self {
         let ptr = NonNull::from(cx).cast::<MountCx<'static>>();
-        Self(ptr)
+        // SAFETY: forwarded from caller's contract.
+        unsafe { Self::from_raw(ptr) }
     }
 
     /// Invokes `f` with an exclusive short-lived `&mut MountCx<'_>` borrow.
@@ -253,12 +271,14 @@ impl<'a> MountCx<'a> {
     }
 
     /// Registers `node` under hot-patch anchor `key` (zero-cost inline no-op when
-    /// `not(feature = "hot-reload")`).
+    /// `not(feature = "hot-reload")`). Preserves the innermost anchor if `node` is already bound.
     #[inline]
     pub fn register_hot_patch_anchor(&mut self, node: NodeId, key: u64) {
         #[cfg(feature = "hot-reload")]
         {
-            self.hot_patches.register_anchor(node, AnchorKey::new(key));
+            if self.hot_patches.anchor_of(node).is_none() {
+                self.hot_patches.register_anchor(node, AnchorKey::new(key));
+            }
         }
         #[cfg(not(feature = "hot-reload"))]
         {
@@ -302,7 +322,8 @@ impl<'a> MountCx<'a> {
         });
     }
 
-    /// Registers a `LayoutRect` observer for `node` (used by [`crate::use_node_rect`]).
+    /// Registers a `LayoutRect` observer for `node` (used by [`crate::use_node_rect`]) and syncs
+    /// `Layout::LISTENERS` without clobbering `EventRegistry` listeners.
     #[inline]
     pub(crate) fn register_node_rect(
         &mut self,
@@ -310,9 +331,13 @@ impl<'a> MountCx<'a> {
         writer: WriteSignal<Option<LayoutRect>>,
     ) {
         self.node_rects.register(node, writer);
+        let has_obs = self.node_rects.has_observers(node);
+        self.events
+            .resync_layout_listeners(&mut self.tx, node, has_obs);
     }
 
-    /// Unregisters a `LayoutRect` observer for `node`.
+    /// Unregisters a `LayoutRect` observer for `node` and re-syncs `Layout::LISTENERS` when the
+    /// last observer is removed.
     #[inline]
     pub(crate) fn unregister_node_rect(
         &mut self,
@@ -320,6 +345,11 @@ impl<'a> MountCx<'a> {
         writer: WriteSignal<Option<LayoutRect>>,
     ) {
         self.node_rects.unregister(node, writer);
+        let has_obs = self.node_rects.has_observers(node);
+        if !has_obs {
+            self.events
+                .resync_layout_listeners(&mut self.tx, node, false);
+        }
     }
 
     /// Commits every parent marked dirty in [`ChildGroupTree`] once per parent.
@@ -336,7 +366,8 @@ impl<'a> MountCx<'a> {
         }
     }
 
-    /// Drains pending post-mount hooks FIFO for live, non-faulted scopes (and connected nodes).
+    /// Drains pending post-mount hooks FIFO for live, non-faulted scopes (and connected nodes),
+    /// routing any panics through the hook's `owner_scope` error boundary.
     pub(crate) fn drain_post_mount_hooks(&mut self) {
         if self.post_mount.is_empty() {
             return;
@@ -351,7 +382,16 @@ impl<'a> MountCx<'a> {
             {
                 continue;
             }
-            (entry.hook)(&mut self.tx);
+            let outcome = in_scope(entry.owner_scope, || {
+                catch_boundary_panic(|| {
+                    (entry.hook)(&mut self.tx);
+                })
+            });
+            if let Err(captured) = outcome {
+                in_scope(entry.owner_scope, || {
+                    throw_error(captured);
+                });
+            }
         }
     }
 
@@ -514,31 +554,26 @@ impl<'a> ChildTarget<'a> {
         f(&mut sub)
     }
 
-    /// Runs `f` capturing the first root [`NodeId`] emitted into `slot` (propagating it outward to
-    /// any outer anchor capture as well).
+    /// Runs `f` capturing the first root [`NodeId`] emitted into `slot` without propagating the
+    /// claimed node outward to outer [`crate::AnchoredView`] wrappers (so nested anchors keep
+    /// their innermost `AnchorKey`).
     pub fn with_anchor_capture<R>(
         &mut self,
         slot: &mut Option<NodeId>,
         f: impl FnOnce(&mut ChildTarget<'_>) -> R,
     ) -> R {
-        let out = {
-            let mut sub = match &mut self.mode {
-                ChildTargetMode::Direct { buf, promoted } => ChildTarget {
-                    parent: self.parent,
-                    mode: ChildTargetMode::Direct { buf, promoted },
-                    anchor_capture: Some(slot),
-                },
-                ChildTargetMode::Region(rid) => ChildTarget {
-                    parent: self.parent,
-                    mode: ChildTargetMode::Region(*rid),
-                    anchor_capture: Some(slot),
-                },
-            };
-            f(&mut sub)
+        let mut sub = match &mut self.mode {
+            ChildTargetMode::Direct { buf, promoted } => ChildTarget {
+                parent: self.parent,
+                mode: ChildTargetMode::Direct { buf, promoted },
+                anchor_capture: Some(slot),
+            },
+            ChildTargetMode::Region(rid) => ChildTarget {
+                parent: self.parent,
+                mode: ChildTargetMode::Region(*rid),
+                anchor_capture: Some(slot),
+            },
         };
-        if let Some(captured) = *slot {
-            self.record_anchor(captured);
-        }
-        out
+        f(&mut sub)
     }
 }

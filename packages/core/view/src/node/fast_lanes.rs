@@ -29,7 +29,7 @@ use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
-use super::{ElementCore, LeafNode, Node};
+use super::{ElementCore, LeafNode, Node, TextView};
 
 #[inline]
 fn color_to_rgba(c: ColorRgba) -> Rgba {
@@ -533,3 +533,4 @@ macro_rules! impl_element_builders {
 
 impl_element_builders!(Node);
 impl_element_builders!(LeafNode);
+impl_element_builders!(TextView);

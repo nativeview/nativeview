@@ -68,7 +68,7 @@ impl<V: View> View for TraitScope<V> {
         let layer_sig = match self.overrides {
             Prop::Static(ov) => LocalSignal::new_in_scope(scope, ov),
             reactive_ov => {
-                let initial = nativeview_reactive::untrack(|| reactive_ov.get());
+                let initial = in_scope(scope, || nativeview_reactive::untrack(|| reactive_ov.get()));
                 let sig = LocalSignal::new_in_scope(scope, initial);
                 create_effect_in_scope(scope, move || {
                     let next = reactive_ov.get();

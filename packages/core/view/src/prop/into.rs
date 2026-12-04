@@ -1,6 +1,8 @@
 //! Marker-parameterized conversion traits ([`IntoProp`], [`IntoOptProp`]) covering every
 //! `nativeview-reactive` handle plus closures with zero `E0119`/`E0282`/`E0283` ambiguities.
 
+use std::cell::OnceCell;
+
 use nativeview_reactive::{
     CopyProp, FieldSignal, FlatStateOwned, LocalSignal, Memo, ReadSignal, SharedAtomHandle,
     SharedSignal, SharedSignalHandle, Signal,
@@ -58,11 +60,13 @@ pub mod markers {
     pub struct MemoCowMarker;
     pub struct MemoOptCowMarker;
     pub struct MemoStaticStrMarker;
+    pub struct MemoOptStaticStrMarker;
     pub struct FieldCowMarker;
     pub struct FieldOptCowMarker;
     pub struct CopyCowMarker;
     pub struct CopyOptCowMarker;
     pub struct CopyStaticStrMarker;
+    pub struct CopyOptStaticStrMarker;
     pub struct FnTextMarker<S>(PhantomData<fn() -> S>);
     pub struct FnOptTextMarker<S>(PhantomData<fn() -> S>);
 }
@@ -154,8 +158,10 @@ impl<T: Clone + Send + Sync + 'static> IntoProp<T, SharedSignalHandleMarker>
 impl<T: Clone + Send + Sync + 'static> IntoProp<T, SharedSignalOwnedMarker> for SharedSignal<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        let handle = self.subscribe();
-        Prop::Derived(Box::new(move || handle.get()))
+        let handle = OnceCell::new();
+        Prop::Derived(Box::new(move || {
+            handle.get_or_init(|| self.subscribe()).get()
+        }))
     }
 }
 
@@ -323,8 +329,10 @@ impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalHandleOptMarke
 impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalOwnedMarker> for SharedSignal<T> {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        let handle = self.subscribe();
-        OptProp::Derived(Box::new(move || Some(handle.get())))
+        let handle = OnceCell::new();
+        OptProp::Derived(Box::new(move || {
+            Some(handle.get_or_init(|| self.subscribe()).get())
+        }))
     }
 }
 
@@ -333,8 +341,10 @@ impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalOwnedOptMarker
 {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        let handle = self.subscribe();
-        OptProp::Derived(Box::new(move || handle.get()))
+        let handle = OnceCell::new();
+        OptProp::Derived(Box::new(move || {
+            handle.get_or_init(|| self.subscribe()).get()
+        }))
     }
 }
 

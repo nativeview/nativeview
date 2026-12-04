@@ -7,11 +7,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs,
+    ColorRgba, Dimension, EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs,
     NV_TABLE_INTERACTION,
 };
-use nativeview_reactive::{FlatStr, LocalSignal, Signal};
-use nativeview_store::Length;
+use nativeview_reactive::{try_use_context, FlatStr, LocalSignal, Signal, SuspenseContext};
+use nativeview_store::{Length, Rgba};
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Layout, TextContent, Visual};
 use nativeview_test_support::count_allocs;
 use nativeview_view::prelude::*;
@@ -207,5 +208,166 @@ fn for_keyed_and_show_steady_state_no_new_nodes_is_zero_alloc() {
     assert_eq!(
         allocs, 0,
         "steady-state Show + ForKeyed::range scalar update must allocate 0 bytes"
+    );
+}
+
+#[test]
+fn reactive_style_toggle_is_zero_alloc() {
+    let style_h = Rc::new(RefCell::new(None::<LocalSignal<TypedStyle>>));
+    let node_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let sh = Rc::clone(&style_h);
+    let nh = Rc::clone(&node_h);
+
+    let style_a = TypedStyle::new()
+        .padding(8.0)
+        .bg(ColorRgba::rgb(0x1e, 0x29, 0x3b))
+        .opacity(0.9)
+        .width(Dimension::Points(120.0));
+    let style_b = TypedStyle::new()
+        .padding(16.0)
+        .bg(ColorRgba::rgb(0x0f, 0x17, 0x2a))
+        .opacity(0.4)
+        .width(Dimension::Points(240.0));
+
+    let init = style_a.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let sig = LocalSignal::new(init);
+        let nref = use_node_ref();
+        *sh.borrow_mut() = Some(sig);
+        *nh.borrow_mut() = Some(nref);
+        Node::new().node_ref(nref).style(sig)
+    });
+
+    // Warm up Frame 1 + one toggle so `ChangeSet` and `TypedStyle` diff state are primed.
+    surface.reconcile(1);
+    let sig = style_h.borrow().expect("style sig");
+    let node = surface
+        .run_in_runtime(|| node_h.borrow().expect("ref").get())
+        .expect("mounted");
+
+    surface.run_in_runtime(|| sig.set(style_b.clone()));
+    surface.reconcile(2);
+    surface.run_in_runtime(|| sig.set(style_a.clone()));
+    surface.reconcile(3);
+
+    let ((), allocs) = count_allocs(|| {
+        surface.run_in_runtime(|| sig.set(style_b.clone()));
+        surface.reconcile(4);
+        surface.run_in_runtime(|| sig.set(style_a.clone()));
+        surface.reconcile(5);
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state reactive `.style(...)` toggle must allocate 0 bytes"
+    );
+    assert_eq!(
+        surface.store().row::<Visual>(node).background(),
+        Rgba::new(0x1e, 0x29, 0x3b, 255)
+    );
+    assert!((surface.store().row::<Visual>(node).opacity() - 0.9).abs() < 1e-6);
+    assert_eq!(
+        surface.store().row::<Layout>(node).width(),
+        Length::points(120.0)
+    );
+}
+
+#[test]
+fn for_keyed_real_reorder_is_zero_alloc() {
+    let keys_h = Rc::new(RefCell::new(None::<LocalSignal<Vec<u32>>>));
+    let container_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let kh = Rc::clone(&keys_h);
+    let ch = Rc::clone(&container_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let keys = LocalSignal::new((0..32u32).collect::<Vec<_>>());
+        let cref = use_node_ref();
+        *kh.borrow_mut() = Some(keys);
+        *ch.borrow_mut() = Some(cref);
+        Node::new()
+            .node_ref(cref)
+            .child(ForKeyed::new(keys, |k| {
+                Node::new().opacity((k as f32) / 32.0)
+            }))
+    });
+
+    surface.reconcile(1);
+    let keys_sig = keys_h.borrow().expect("keys");
+    let container = surface
+        .run_in_runtime(|| container_h.borrow().expect("cref").get())
+        .expect("mounted");
+    let initial_order: Vec<_> = surface.store().children(container).to_vec();
+    assert_eq!(initial_order.len(), 32);
+
+    // Warm up one real reorder so `ForScratch` (`old_slots`, `dedup_indices`, `next_children`),
+    // `dirty_parents`, and `ChangeSet` capacities are primed.
+    surface.run_in_runtime(|| {
+        let _ = keys_sig.try_write(|v| v.reverse());
+    });
+    surface.reconcile(2);
+    let reversed_order: Vec<_> = surface.store().children(container).to_vec();
+    assert_eq!(
+        reversed_order,
+        initial_order.iter().copied().rev().collect::<Vec<_>>()
+    );
+
+    // Measured real reorder: reverses all 32 keys and commits `dirty_parents` with 0 allocs!
+    let ((), allocs) = count_allocs(|| {
+        surface.run_in_runtime(|| {
+            let _ = keys_sig.try_write(|v| v.reverse());
+        });
+        surface.reconcile(3);
+    });
+    assert_eq!(
+        allocs, 0,
+        "warm steady-state `ForKeyed` reorder + `commit_dirty_parents` must allocate 0 bytes"
+    );
+    assert_eq!(surface.store().children(container), initial_order.as_slice());
+}
+
+#[test]
+fn suspense_boundary_switch_toggle_is_zero_alloc() {
+    let ctx_h = Rc::new(RefCell::new(None::<SuspenseContext>));
+    let content_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let ch = Rc::clone(&ctx_h);
+    let crh = Rc::clone(&content_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cref = use_node_ref();
+        *crh.borrow_mut() = Some(cref);
+        Node::new().child(SuspenseBoundary::new(
+            Node::new().node_ref(cref).with(table_fn(move |_tx, _n| {
+                *ch.borrow_mut() = try_use_context::<SuspenseContext>();
+            })),
+            || (),
+        ))
+    });
+
+    surface.reconcile(1);
+    let ctx = ctx_h.borrow().clone().expect("suspense ctx");
+    let content_node = surface
+        .run_in_runtime(|| content_ref_h.borrow().expect("cref").get())
+        .expect("mounted");
+    assert!(surface.store().is_connected(content_node));
+
+    // Warm up one suspend -> resolve cycle so `ScopeArena` free list and `dirty_parents` are primed.
+    let guard = surface.run_in_runtime(|| ctx.suspend());
+    surface.reconcile(2);
+    assert!(!surface.store().is_connected(content_node));
+    surface.run_in_runtime(|| drop(guard));
+    surface.reconcile(3);
+    assert!(surface.store().is_connected(content_node));
+
+    // Measured full suspend -> resolve switch toggle: strictly 0 heap allocations!
+    let ((), allocs) = count_allocs(|| {
+        let guard = surface.run_in_runtime(|| ctx.suspend());
+        surface.reconcile(4);
+        assert!(!surface.store().is_connected(content_node));
+        surface.run_in_runtime(|| drop(guard));
+        surface.reconcile(5);
+        assert!(surface.store().is_connected(content_node));
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state `SuspenseBoundary` switch toggle must allocate 0 bytes"
     );
 }

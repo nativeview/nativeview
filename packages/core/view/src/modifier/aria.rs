@@ -4,6 +4,7 @@
 
 use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id};
 use nativeview_store::{NodeId, Transaction};
+use nativeview_style::{OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y};
 use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
     AriaRole, AriaTriState, DragAcceptMask, DragDrop, DropEffect, OverflowAnchor,
@@ -559,6 +560,21 @@ impl ScrollProps {
 
 impl Modifier for ScrollProps {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let mut extra = 0u32;
+        if self.overscroll_behavior_x.is_some() {
+            extra |= OVERRIDE_OVERSCROLL_X;
+        }
+        if self.overscroll_behavior_y.is_some() {
+            extra |= OVERRIDE_OVERSCROLL_Y;
+        }
+        if self.overflow_anchor.is_some() {
+            extra |= OVERRIDE_OVERFLOW_ANCHOR;
+        }
+        if extra != 0 {
+            cx.mark_style_override(node, |m| {
+                m.extra |= extra;
+            });
+        }
         bind_prop(cx, node, self.axes, |tx, n, v| {
             tx.edit::<Scroll>(n).axes(v);
         });

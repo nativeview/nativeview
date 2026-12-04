@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP,
-    NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM,
+    NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
@@ -19,6 +19,25 @@ use crate::context::NodeRectRegistry;
 use super::{EventCx, EventListener, EventRegistry};
 
 const MAX_REENTRANT_ROUNDS: usize = 16;
+
+/// Stack RAII guard restoring `dispatching = false` and `drain_buf` capacity even on unwind.
+struct DispatchGuard<'a> {
+    registry: &'a mut EventRegistry,
+    active_drain: Option<EventBatchBuf>,
+}
+
+impl Drop for DispatchGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(mut buf) = self.active_drain.take() {
+            buf.clear();
+            self.registry.drain_buf = buf;
+        } else {
+            self.registry.drain_buf.clear();
+        }
+        self.registry.reentrant_buf.clear();
+        self.registry.dispatching = false;
+    }
+}
 
 #[inline]
 fn event_bubbles(ev: ValidatedEvent<'_>) -> bool {
@@ -60,7 +79,12 @@ impl EventRegistry {
         self.close_request = false;
         self.unconsumed_key = false;
 
-        let mut handled = self.dispatch_slice(
+        let mut guard = DispatchGuard {
+            registry: self,
+            active_drain: None,
+        };
+
+        let mut handled = guard.registry.dispatch_slice(
             store,
             node_rects,
             events,
@@ -69,25 +93,38 @@ impl EventRegistry {
         );
 
         let mut rounds = 0usize;
-        while !self.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
+        while !guard.registry.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
             rounds += 1;
-            self.drain_buf.clear();
-            core::mem::swap(&mut self.reentrant_buf, &mut self.drain_buf);
-            // Borrow `drain_buf` temporarily by taking it out of `self` so listeners can still
-            // append into `self.reentrant_buf` cleanly with 0 allocations!
-            let drain = core::mem::take(&mut self.drain_buf);
-            handled |= self.dispatch_slice(
-                store,
-                node_rects,
-                drain.as_validated(),
-                #[cfg(any(test, feature = "probe"))]
-                probe,
+            guard.registry.drain_buf.clear();
+            core::mem::swap(
+                &mut guard.registry.reentrant_buf,
+                &mut guard.registry.drain_buf,
             );
-            self.drain_buf = drain;
-            self.drain_buf.clear();
+            // Move `drain_buf` into the stack guard so listeners can still append into
+            // `reentrant_buf` with 0 allocations and capacity is restored on unwind.
+            guard.active_drain = Some(core::mem::take(&mut guard.registry.drain_buf));
+            if let Some(ref drain) = guard.active_drain {
+                handled |= guard.registry.dispatch_slice(
+                    store,
+                    node_rects,
+                    drain.as_validated(),
+                    #[cfg(any(test, feature = "probe"))]
+                    probe,
+                );
+            }
+            if let Some(mut buf) = guard.active_drain.take() {
+                buf.clear();
+                guard.registry.drain_buf = buf;
+            }
         }
-        self.reentrant_buf.clear();
-        self.dispatching = false;
+        if !guard.registry.reentrant_buf.is_empty() {
+            guard.registry.reentrant_overflow_count =
+                guard.registry.reentrant_overflow_count.saturating_add(1);
+            debug_assert!(
+                false,
+                "EventRegistry exceeded MAX_REENTRANT_ROUNDS ({MAX_REENTRANT_ROUNDS}); dropping remaining re-entrant events"
+            );
+        }
         handled
     }
 
@@ -107,10 +144,11 @@ impl EventRegistry {
             }
             let target = ev.node();
 
-            // Update `use_node_rect` observers on `LayoutEvent::Layout`.
+            // Update `use_node_rect` observers on `LayoutEvent::Layout` for connected nodes only.
             if ev.table() == NV_TABLE_LAYOUT
                 && ev.layout_event() == Some(LayoutEvent::Layout)
                 && store.is_live(target)
+                && store.is_connected(target)
             {
                 let rect = LayoutRect {
                     x: ev.x(),
@@ -163,12 +201,14 @@ impl EventRegistry {
                 if matched.is_empty() {
                     continue;
                 }
-                invoked = true;
-                let (stopped, prevented) = self.invoke_matched(target, nid, ev, &matched);
-                propagation_stopped |= stopped;
-                default_prevented |= prevented;
-                if propagation_stopped {
-                    break;
+                let (ran_any, stopped, prevented) = self.invoke_matched(target, nid, ev, &matched);
+                if ran_any {
+                    invoked = true;
+                    propagation_stopped |= stopped;
+                    default_prevented |= prevented;
+                    if propagation_stopped {
+                        break;
+                    }
                 }
             }
 
@@ -188,12 +228,15 @@ impl EventRegistry {
                     if matched.is_empty() {
                         continue;
                     }
-                    invoked = true;
-                    let (stopped, prevented) = self.invoke_matched(target, gid, ev, &matched);
-                    propagation_stopped |= stopped;
-                    default_prevented |= prevented;
-                    if propagation_stopped {
-                        break;
+                    let (ran_any, stopped, prevented) =
+                        self.invoke_matched(target, gid, ev, &matched);
+                    if ran_any {
+                        invoked = true;
+                        propagation_stopped |= stopped;
+                        default_prevented |= prevented;
+                        if propagation_stopped {
+                            break;
+                        }
                     }
                 }
             }
@@ -251,7 +294,7 @@ impl EventRegistry {
         current_target: NodeId,
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
-    ) -> (bool, bool) {
+    ) -> (bool, bool, bool) {
         let mut cx = EventCx::new(
             ev,
             target,
@@ -259,10 +302,12 @@ impl EventRegistry {
             &mut self.drag_scratch,
             &mut self.reentrant_buf,
         );
+        let mut ran_any = false;
         for (scope, handler) in matched {
             if !is_scope_alive(*scope) || is_scope_faulted(*scope) {
                 continue;
             }
+            ran_any = true;
             cx.set_current_target(current_target);
             let outcome = catch_boundary_panic(|| {
                 in_scope(*scope, || {
@@ -275,6 +320,6 @@ impl EventRegistry {
                 });
             }
         }
-        (cx.is_propagation_stopped(), cx.is_default_prevented())
+        (ran_any, cx.is_propagation_stopped(), cx.is_default_prevented())
     }
 }

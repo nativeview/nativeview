@@ -3,6 +3,7 @@
 //! handles, and closures.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use nativeview_reactive::{
     CopyProp, FieldSignal, FlatStr, LocalSignal, Memo, ReadSignal, SharedAtomHandle, SharedSignal,
@@ -172,8 +173,10 @@ impl IntoTextProp<SharedSignalHandleMarker> for SharedSignalHandle<String> {
 impl IntoTextProp<SharedSignalOwnedMarker> for SharedSignal<String> {
     #[inline]
     fn into_text_prop(self) -> TextProp {
-        let handle = self.subscribe();
-        TextProp::Derived(Box::new(move || Cow::Owned(handle.get())))
+        let handle = OnceCell::new();
+        TextProp::Derived(Box::new(move || {
+            Cow::Owned(handle.get_or_init(|| self.subscribe()).get())
+        }))
     }
 }
 
@@ -216,9 +219,7 @@ impl IntoOptTextProp<TextPropToOptMarker> for TextProp {
             TextProp::SignalStaticStr(s) => OptTextProp::SignalStaticStr(s),
             TextProp::MemoString(m) => OptTextProp::MemoString(m),
             TextProp::MemoCow(m) => OptTextProp::MemoCow(m),
-            TextProp::MemoStaticStr(m) => {
-                OptTextProp::Derived(Box::new(move || Some(Cow::Borrowed(m.get()))))
-            }
+            TextProp::MemoStaticStr(m) => OptTextProp::MemoStaticStr(m),
             TextProp::Derived(f) => OptTextProp::Derived(Box::new(move || Some(f()))),
         }
     }
@@ -372,6 +373,20 @@ impl IntoOptTextProp<MemoOptCowMarker> for Memo<Option<Cow<'static, str>>> {
     }
 }
 
+impl IntoOptTextProp<MemoStaticStrMarker> for Memo<&'static str> {
+    #[inline]
+    fn into_opt_text_prop(self) -> OptTextProp {
+        OptTextProp::MemoStaticStr(self)
+    }
+}
+
+impl IntoOptTextProp<MemoOptStaticStrMarker> for Memo<Option<&'static str>> {
+    #[inline]
+    fn into_opt_text_prop(self) -> OptTextProp {
+        OptTextProp::MemoOptStaticStr(self)
+    }
+}
+
 impl IntoOptTextProp<FieldSignalMarker> for FieldSignal<String> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
@@ -428,6 +443,20 @@ impl IntoOptTextProp<CopyOptCowMarker> for CopyProp<Option<Cow<'static, str>>> {
     }
 }
 
+impl IntoOptTextProp<CopyStaticStrMarker> for CopyProp<&'static str> {
+    #[inline]
+    fn into_opt_text_prop(self) -> OptTextProp {
+        OptTextProp::Derived(Box::new(move || Some(Cow::Borrowed(self.get()))))
+    }
+}
+
+impl IntoOptTextProp<CopyOptStaticStrMarker> for CopyProp<Option<&'static str>> {
+    #[inline]
+    fn into_opt_text_prop(self) -> OptTextProp {
+        OptTextProp::Derived(Box::new(move || self.get().map(Cow::Borrowed)))
+    }
+}
+
 impl IntoOptTextProp<SharedAtomMarker> for SharedAtomHandle<String> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
@@ -459,16 +488,20 @@ impl IntoOptTextProp<SharedSignalHandleOptMarker> for SharedSignalHandle<Option<
 impl IntoOptTextProp<SharedSignalOwnedMarker> for SharedSignal<String> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        let handle = self.subscribe();
-        OptTextProp::Derived(Box::new(move || Some(Cow::Owned(handle.get()))))
+        let handle = OnceCell::new();
+        OptTextProp::Derived(Box::new(move || {
+            Some(Cow::Owned(handle.get_or_init(|| self.subscribe()).get()))
+        }))
     }
 }
 
 impl IntoOptTextProp<SharedSignalOwnedOptMarker> for SharedSignal<Option<String>> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        let handle = self.subscribe();
-        OptTextProp::Derived(Box::new(move || handle.get().map(Cow::Owned)))
+        let handle = OnceCell::new();
+        OptTextProp::Derived(Box::new(move || {
+            handle.get_or_init(|| self.subscribe()).get().map(Cow::Owned)
+        }))
     }
 }
 

@@ -48,10 +48,16 @@ impl ElementCore {
             });
         });
 
-        // CRITICAL: Record standalone StyleOverrideMask BEFORE applying static `.style(s)` so
-        // static `.style(s)` never clobbers standalone fast-lane modifiers regardless of call order.
+        // CRITICAL: Record fast-lane `StyleOverrideMask` and apply modifiers BEFORE `.style(...)`
+        // so module modifiers calling `cx.mark_style_override*` (e.g. `AdaptiveBgOverride`,
+        // `ScrollProps`) take effect before static `.style(...)` writes unmasked fields.
         if !self.override_mask.is_empty() {
             cx.merge_style_override(node, &self.override_mask);
+        }
+
+        self.modifiers.apply(cx, node);
+        if cx.scope_is_faulted() {
+            return node;
         }
 
         if let Some(style_prop) = self.style {
@@ -62,8 +68,11 @@ impl ElementCore {
                 }
                 reactive_style => {
                     let mut prev: Option<TypedStyle> = None;
+                    let mut prev_overrides: Option<StyleOverrideMask> = None;
                     create_effect_with_payload_in_scope(scope, move |payload| {
                         reactive_style.with(|next| {
+                            let mut applied = false;
+                            let mut next_overrides = None;
                             let _ = with_mount_cx(payload, |cx| {
                                 if !cx.tx.store().is_live(node) {
                                     return;
@@ -77,21 +86,26 @@ impl ElementCore {
                                         overrides.as_ref(),
                                     );
                                 }
-                                next.apply_to_tx_with_prev(
+                                next.apply_to_tx_with_prev_and_overrides(
                                     prev.as_ref(),
+                                    prev_overrides.as_ref(),
                                     &mut cx.tx,
                                     node,
                                     overrides.as_ref(),
                                 );
+                                next_overrides = overrides;
+                                applied = true;
                             });
-                            prev = Some(next.clone());
+                            if applied {
+                                prev = Some(next.clone());
+                                prev_overrides = next_overrides;
+                            }
                         });
                     });
                 }
             }
         }
 
-        self.modifiers.apply(cx, node);
         node
     }
 }
@@ -178,37 +192,20 @@ impl View for LeafNode {
 }
 
 /// Single-node leaf text view mounted by [`Text`].
+///
+/// Shares every fast-lane style, layout, ARIA, identity, ref, conditional modifier, and event
+/// builder with [`LeafNode`] and [`Node`] via [`ElementCore`].
 pub struct TextView {
     content: TextProp,
-    leaf: LeafNode,
-}
-
-impl TextView {
-    /// Attaches a [`Modifier`] directly onto this single-node text leaf (zero wrapper!).
-    #[inline]
-    pub fn with<M: Modifier + 'static>(mut self, modifier: M) -> Self {
-        self.leaf = self.leaf.with(modifier);
-        self
-    }
-
-    /// Applies a [`TypedStyle`] directly onto this single-node text leaf.
-    #[inline]
-    pub fn style<M>(mut self, style: impl crate::prop::IntoProp<TypedStyle, M>) -> Self {
-        self.leaf = self.leaf.style(style);
-        self
-    }
-
-    /// Sets `DebugId::test_id` directly on this single-node text leaf.
-    #[inline]
-    pub fn test_id<M>(mut self, id: impl crate::prop::IntoOptTextProp<M>) -> Self {
-        self.leaf = self.leaf.test_id(id);
-        self
-    }
+    pub(crate) core: ElementCore,
 }
 
 impl View for TextView {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let node = self.leaf.core.mount_node(cx, target);
+        let node = self.core.mount_node(cx, target);
+        if cx.scope_is_faulted() {
+            return;
+        }
         match self.content {
             TextProp::Static(cow) => {
                 cx.tx.edit::<TextContent>(node).text(cow.as_ref());
@@ -236,6 +233,6 @@ impl View for TextView {
 pub fn Text<M>(content: impl IntoTextProp<M>) -> TextView {
     TextView {
         content: content.into_text_prop(),
-        leaf: LeafNode::new(),
+        core: ElementCore::default(),
     }
 }

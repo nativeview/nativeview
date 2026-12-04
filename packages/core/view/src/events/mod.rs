@@ -2,19 +2,21 @@
 //! [`DragPayloadView`].
 
 mod dispatch;
+mod modifiers;
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragFileEntry, DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, ValidatedEvent,
+    DragFileEntry, DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent,
+    ValidatedEvent,
 };
-use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope, ScopeId};
-use nativeview_store::{HasEvents, NodeId, NodeSlotTable, TableKey, Transaction};
+use nativeview_reactive::ScopeId;
+use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Transaction};
+use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
-use crate::context::{with_mount_cx, MountCx};
-use crate::modifier::Modifier;
+pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
 
 /// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
 /// zero per-event wrapper allocations.
@@ -238,6 +240,7 @@ pub struct EventRegistry {
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
     pub(crate) unconsumed_key: bool,
+    pub(crate) reentrant_overflow_count: u64,
 }
 
 impl EventRegistry {
@@ -251,6 +254,15 @@ impl EventRegistry {
         ListenerToken(self.next_token)
     }
 
+    #[inline]
+    fn layout_rect_extra_mask(table: TableKey, has_rect_observer: bool) -> u32 {
+        if has_rect_observer && table == Layout::DESC.key {
+            1u32 << LayoutEvent::Layout.event_id().raw()
+        } else {
+            0
+        }
+    }
+
     /// Registers a typed `HasEvents` listener on `node` and syncs `T::LISTENERS` in `tx`.
     pub fn add_typed_listener<T: HasEvents>(
         &mut self,
@@ -259,6 +271,18 @@ impl EventRegistry {
         event: T::Event,
         handler: EventListener,
         scope: ScopeId,
+    ) -> ListenerToken {
+        self.add_typed_listener_with_rect_observer::<T>(tx, node, event, handler, scope, false)
+    }
+
+    pub(crate) fn add_typed_listener_with_rect_observer<T: HasEvents>(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        event: T::Event,
+        handler: EventListener,
+        scope: ScopeId,
+        has_rect_observer: bool,
     ) -> ListenerToken {
         let token = self.alloc_token();
         let table = T::DESC.key;
@@ -274,7 +298,7 @@ impl EventRegistry {
                 scope,
                 handler,
             },
-        );
+        ) | Self::layout_rect_extra_mask(table, has_rect_observer);
         sync_fn(tx, node, mask);
         token
     }
@@ -385,6 +409,17 @@ impl EventRegistry {
         token: ListenerToken,
         node_scope_disposing: bool,
     ) {
+        self.remove_listener_with_rect_observer(tx, node, token, node_scope_disposing, false);
+    }
+
+    pub(crate) fn remove_listener_with_rect_observer(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        token: ListenerToken,
+        node_scope_disposing: bool,
+        has_rect_observer: bool,
+    ) {
         let Some(nl) = self.nodes.get_mut(node) else {
             return;
         };
@@ -400,6 +435,7 @@ impl EventRegistry {
                 }
                 if !node_scope_disposing && let Some(sf) = sync_fn {
                     let (mask, _) = nl.table_mask_and_sync(table);
+                    let mask = mask | Self::layout_rect_extra_mask(table, has_rect_observer);
                     resync = Some((mask, sf));
                 }
                 break;
@@ -433,14 +469,54 @@ impl EventRegistry {
         node: NodeId,
         table: TableKey,
     ) {
-        let Some(nl) = self.nodes.get(node) else {
+        self.resync_table_listeners_with_rect_observer(tx, node, table, false);
+    }
+
+    pub(crate) fn resync_table_listeners_with_rect_observer(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        table: TableKey,
+        has_rect_observer: bool,
+    ) {
+        let extra = Self::layout_rect_extra_mask(table, has_rect_observer);
+        let (base_mask, sync_fn) = self
+            .nodes
+            .get(node)
+            .map_or((0, None), |nl| nl.table_mask_and_sync(table));
+        let mask = base_mask | extra;
+        if mask != 0 {
+            if let Some(sf) = sync_fn {
+                sf(tx, node, mask);
+            } else if extra != 0 {
+                sync_typed_listeners::<Layout>(tx, node, mask);
+            }
+        }
+    }
+
+    /// Synchronizes `Layout::LISTENERS` on `node` combining registered `Layout` listeners with
+    /// `has_rect_observer` (`use_node_rect`), avoiding redundant writes when unchanged.
+    pub(crate) fn resync_layout_listeners(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        has_rect_observer: bool,
+    ) {
+        if !tx.store().is_live(node) {
             return;
-        };
-        let (mask, sync_fn) = nl.table_mask_and_sync(table);
-        if mask != 0
-            && let Some(sf) = sync_fn
-        {
-            sf(tx, node, mask);
+        }
+        let base_mask = self
+            .nodes
+            .get(node)
+            .map_or(0, |nl| nl.table_mask_and_sync(Layout::DESC.key).0);
+        let mask = base_mask | Self::layout_rect_extra_mask(Layout::DESC.key, has_rect_observer);
+        let next = EventSet::<LayoutEvent>::from_raw(mask);
+        let cur = tx
+            .store()
+            .try_row::<Layout>(node)
+            .map_or(EventSet::EMPTY, |r| r.listeners());
+        if next != cur {
+            tx.set(node, Layout::LISTENERS, next);
         }
     }
 
@@ -474,6 +550,12 @@ impl EventRegistry {
         core::mem::take(&mut self.unconsumed_key)
     }
 
+    /// Number of times re-entrant event draining exceeded `MAX_REENTRANT_ROUNDS`.
+    #[inline]
+    pub fn reentrant_overflow_count(&self) -> u64 {
+        self.reentrant_overflow_count
+    }
+
     /// Returns `true` if `node` has at least one listener registered for `(table, event)`.
     #[inline]
     pub fn has_listener(&self, node: NodeId, table: TableKey, event: EventId) -> bool {
@@ -485,73 +567,3 @@ impl EventRegistry {
     }
 }
 
-// ===========================================================================
-// Event Modifiers (reused by `Node` / `LeafNode` and public `.with(...)` composition)
-// ===========================================================================
-
-/// Typed event listener [`Modifier`] synchronizing `T::LISTENERS` on mount and scope dispose.
-pub struct TypedEventModifier<T: HasEvents> {
-    pub event: T::Event,
-    pub listener: EventListener,
-}
-
-impl<T: HasEvents> Modifier for TypedEventModifier<T> {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let cur_scope = current_scope_id();
-        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
-        let token = cx
-            .events
-            .add_typed_listener::<T>(&mut cx.tx, node, self.event, self.listener, cur_scope);
-        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
-            let _ = with_mount_cx(payload, |cx| {
-                cx.events
-                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
-            });
-        });
-    }
-}
-
-/// Raw `(TableKey, EventId)` listener [`Modifier`].
-pub struct RawEventModifier {
-    pub table: TableKey,
-    pub event: EventId,
-    pub listener: EventListener,
-}
-
-impl Modifier for RawEventModifier {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let cur_scope = current_scope_id();
-        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
-        let token = cx
-            .events
-            .add_raw_listener(node, self.table, self.event, self.listener, cur_scope);
-        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
-            let _ = with_mount_cx(payload, |cx| {
-                cx.events
-                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
-            });
-        });
-    }
-}
-
-/// Named custom event (`NV_TABLE_CUSTOM`) listener [`Modifier`].
-pub struct CustomEventModifier {
-    pub name: Cow<'static, str>,
-    pub listener: EventListener,
-}
-
-impl Modifier for CustomEventModifier {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let cur_scope = current_scope_id();
-        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
-        let token = cx
-            .events
-            .add_custom_listener(node, self.name, self.listener, cur_scope);
-        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
-            let _ = with_mount_cx(payload, |cx| {
-                cx.events
-                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
-            });
-        });
-    }
-}

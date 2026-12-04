@@ -1,14 +1,15 @@
 //! View-layer reactive hooks: [`NodeRef`] / [`use_node_ref`], [`use_node_rect`], and
 //! [`use_controlled_signal`].
 
-use nativeview_abi::LayoutEvent;
+use core::cell::Cell;
+use std::rc::Rc;
+
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
     create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope, Callback,
     LocalSignal, ReadSignal,
 };
 use nativeview_store::NodeId;
-use nativeview_tables::tables::Layout;
 
 use crate::context::with_mount_cx;
 use crate::prop::OptProp;
@@ -84,32 +85,21 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     let scope = current_scope_id();
     let rect_sig = LocalSignal::new_in_scope(scope, None::<LayoutRect>);
     let writer = rect_sig.write_only();
-    let mut prev_node: Option<NodeId> = None;
+    let bound_node: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let bound_for_effect = Rc::clone(&bound_node);
 
     create_effect_with_payload_in_scope(scope, move |payload| {
         let next_node = node_ref.get();
-        if next_node == prev_node {
+        if next_node == bound_for_effect.get() {
             return;
         }
-        let old = prev_node.take();
-        prev_node = next_node;
+        let old = bound_for_effect.replace(next_node);
         let _ = with_mount_cx(payload, |cx| {
             if let Some(old_id) = old {
                 cx.unregister_node_rect(old_id, writer);
             }
             if let Some(new_id) = next_node {
                 cx.register_node_rect(new_id, writer);
-                if cx.tx.store().is_live(new_id) {
-                    let cur = cx
-                        .tx
-                        .store()
-                        .try_row::<Layout>(new_id)
-                        .map_or(nativeview_abi::EventSet::EMPTY, |r| r.listeners());
-                    let next = cur.with(LayoutEvent::Layout);
-                    if next != cur {
-                        cx.tx.set(new_id, Layout::LISTENERS, next);
-                    }
-                }
             } else {
                 let _ = writer.try_set(None);
             }
@@ -117,7 +107,7 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     });
 
     on_node_cleanup_in_scope(scope, scope, move |payload, _| {
-        if let Some(bound) = node_ref.peek() {
+        if let Some(bound) = bound_node.take() {
             let _ = with_mount_cx(payload, |cx| {
                 cx.unregister_node_rect(bound, writer);
             });
@@ -150,7 +140,7 @@ impl<T: Clone + 'static> ControlledSignal<T> {
     #[inline]
     pub fn get(self) -> T {
         if let Some(ext) = self.external
-            && let Some(val) = ext.get()
+            && let Ok(Some(val)) = ext.try_with(Clone::clone)
         {
             return val;
         }
@@ -161,16 +151,17 @@ impl<T: Clone + 'static> ControlledSignal<T> {
     #[track_caller]
     #[inline]
     pub fn is_controlled(self) -> bool {
-        self.external.is_some_and(|ext| ext.get().is_some())
+        self.external
+            .is_some_and(|ext| ext.try_with(Option::is_some).unwrap_or(false))
     }
 
     /// Requests a state transition to `next`:
     /// - Updates internal state when uncontrolled.
     /// - Always invokes `on_change(next)` if provided.
     pub fn set(self, next: T) {
-        let controlled = self
-            .external
-            .is_some_and(|ext| nativeview_reactive::untrack(|| ext.get().is_some()));
+        let controlled = self.external.is_some_and(|ext| {
+            nativeview_reactive::untrack(|| ext.try_with(Option::is_some).unwrap_or(false))
+        });
         if !controlled {
             let _ = self.internal.try_set(next.clone());
         }
