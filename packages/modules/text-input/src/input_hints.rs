@@ -28,6 +28,23 @@ pub enum InputKind {
 }
 
 impl InputKind {
+    /// Canonical WHATWG HTML `<input type="...">` keyword.
+    #[inline]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Email => "email",
+            Self::Password => "password",
+            Self::Tel => "tel",
+            Self::Url => "url",
+            Self::Number => "number",
+            Self::Search => "search",
+            Self::Date => "date",
+            Self::Time => "time",
+            Self::Hidden => "hidden",
+        }
+    }
+
     /// Parses a canonical HTML `<input type="...">` token (case-insensitive, trimmed).
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();

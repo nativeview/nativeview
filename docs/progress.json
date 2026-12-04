@@ -981,12 +981,14 @@
           "flutter": "verified",
           "gtk": "verified",
           "qt": "verified",
+          "skia": "verified",
+          "web": "verified",
           "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.text_input table (12-word transitional schema-hash parity with core nve_tables::tables::TextInput), TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language leaves: C++20 nve::text_input_cxx, Apple UIKit/AppKit nve::text_input_apple (NveAppleTextInputPlugin + NveMacInputField + NveIosInputField + NveAppleTextInputHints wired into hosts/{macos,ios}-shell), SwiftUI NveTextInputSwiftUI (NveTextInputOverlayComponent + NvePlatformTextInput wired into packages/packs/standard-swift), Android View nve-text-input-android, Jetpack Compose nve-text-input-compose, pure-Dart nve_text_input_dart, Flutter nve_text_input_flutter, and desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA).",
+        "summary": "Standalone nve.text_input table (12-word transitional schema-hash parity with core nve_tables::tables::TextInput), TextInputEvent, InputKind, InputMode, AutofillHint, and all backend leaves: C++20 nve::text_input_cxx, Apple UIKit/AppKit nve::text_input_apple, SwiftUI NveTextInputSwiftUI, Android View nve-text-input-android, Jetpack Compose nve-text-input-compose, pure-Dart nve_text_input_dart, Flutter nve_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nve-text-input-skia, and Web DOM/SSR/Hydration nve-text-input-web.",
         "gaps": [
-          "Backend host wiring (Skia/Web), live Win32 execution, and core nve_tables::tables::TextInput eviction pending in M6-2b-5/6."
+          "Live Win32 execution and core nve_tables::tables::TextInput eviction pending in M6-2b-6."
         ]
       },
       {

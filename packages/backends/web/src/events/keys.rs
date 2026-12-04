@@ -386,10 +386,12 @@ pub(crate) use wasm::attach_keydown;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
+    use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::Arc;
 
-    use nve_abi::{EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
-    use nve_tables::tables::{Interaction, TextInput};
+    use nve_abi::{EventFlags, InteractionEvent, NodeId, TimestampUs};
+    use nve_tables::tables::Interaction;
     use wasm_bindgen::JsCast;
 
     use super::{
@@ -397,12 +399,15 @@ mod wasm {
         is_text_like_input_type, routed_key_disposition, should_prevent_default_widget_key,
     };
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
-    use crate::events::{collect_ancestors, now_us, read_dom_input_value};
-    use crate::events_dom::EventSinks;
-    use crate::input_attrs::ImeCompositionGuard;
+    use crate::events::{collect_ancestors, now_us};
+    use crate::events_dom::{EventSinks, WebKeyBeforeAppCtx, WebRootEventSinks};
+    use crate::table_system::WebTableSystem;
+
+    /// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
+    const IME_PROCESS_KEY_CODE: u32 = 229;
 
     /// `(in_text_input, is_multiline_input)` for a keydown target.
-    fn text_input_kind(el: &web_sys::Element) -> (bool, bool) {
+    fn editable_control_kind(el: &web_sys::Element) -> (bool, bool) {
         if el.dyn_ref::<web_sys::HtmlTextAreaElement>().is_some() {
             return (true, true);
         }
@@ -437,27 +442,30 @@ mod wasm {
     pub(crate) fn attach_keydown(
         root: &web_sys::Element,
         sinks: &EventSinks,
-        ime: &Rc<ImeCompositionGuard>,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
         hooks: &Rc<WebKeyHooks>,
     ) -> Option<KeySurfaceRegistration> {
         let sinks = sinks.clone();
-        let ime = Rc::clone(ime);
+        let controls = Rc::clone(controls);
         let hooks = Rc::clone(hooks);
         let surface = Rc::new(root.clone());
         register_key_surface(root, move |ke, target, _bubbled| {
-            handle_routed_key(&surface, &sinks, &ime, &hooks, &ke, target.dyn_into().ok())
+            handle_routed_key(&surface, &sinks, &controls, &hooks, &ke, target.dyn_into().ok())
         })
     }
 
     fn handle_routed_key(
         surface: &Rc<web_sys::Element>,
         sinks: &EventSinks,
-        ime: &ImeCompositionGuard,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
         hooks: &Rc<WebKeyHooks>,
         ke: &web_sys::KeyboardEvent,
         el: Option<web_sys::Element>,
     ) -> u8 {
-        if ime.should_suppress_keydown(ke.is_composing(), ke.key_code()) {
+        if ke.is_composing()
+            || ke.key_code() == IME_PROCESS_KEY_CODE
+            || controls.borrow().iter().any(|s| s.is_composing())
+        {
             return crate::document_host::KEY_CONSUMED;
         }
         sinks.flush_native_changes();
@@ -465,7 +473,7 @@ mod wasm {
         let chain = el.as_ref().map(|e| collect_ancestors(e, r)).unwrap_or_default();
         let (key, code) = (ke.key(), ke.code());
         let (in_text_input, is_multiline_input) =
-            el.as_ref().map_or((false, false), text_input_kind);
+            el.as_ref().map_or((false, false), editable_control_kind);
         let owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
         let down = WebKeyDown {
             key: &key,
@@ -493,7 +501,7 @@ mod wasm {
         };
         let ev: &web_sys::Event = ke.as_ref();
         let disposition = hooks.run(sinks.surface_id.get(), &down, || {
-            app_key_down(ev, el.as_ref(), r, &chain, sinks, &down)
+            app_key_down(ev, el.as_ref(), r, &chain, sinks, controls, &down)
         });
         if disposition.prevents_default() {
             ke.prevent_default();
@@ -501,23 +509,34 @@ mod wasm {
         routed_key_disposition(disposition, ke.default_prevented())
     }
 
-    /// The app's part of a live key down: Enter-submit on a text `<input>`, the shortcut /
-    /// widget `preventDefault()` rules and the app's `KeyDown`. Returns whether the app left it
-    /// unconsumed (`None`: not reported).
-    fn app_key_down(ev: &web_sys::Event, el: Option<&web_sys::Element>, root: &web_sys::Element, chain: &[(NodeId, web_sys::Element)], sinks: &EventSinks, down: &WebKeyDown<'_>) -> Option<bool> {
+    /// The app's part of a live key down: pre-app control hooks, widget `preventDefault()` rules,
+    /// and the app's `KeyDown`. Returns whether the app left it unconsumed (`None`: not reported).
+    fn app_key_down(
+        ev: &web_sys::Event,
+        el: Option<&web_sys::Element>,
+        root: &web_sys::Element,
+        chain: &[(NodeId, web_sys::Element)],
+        sinks: &EventSinks,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+        down: &WebKeyDown<'_>,
+    ) -> Option<bool> {
         let flags = down.flags();
-        let command = flags.meta() || flags.ctrl() || flags.alt();
-        if down.key == "Enter"
-            && !command
-            && !down.is_composing
-            && let Some(target_el) = el
-            && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some()
-            && let Some(&(submit_id, _)) = sinks.find(chain, |st, id| st.listens::<TextInput>(id, TextInputEvent::Submit))
-        {
-            ev.prevent_default();
-            let value = read_dom_input_value(target_el);
-            sinks.emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
-            return Some(false);
+        let plugins: Vec<Arc<dyn WebTableSystem>> = controls.borrow().clone();
+        if !plugins.is_empty() {
+            let mut ctx = WebKeyBeforeAppCtx {
+                ev,
+                target: el,
+                chain,
+                sinks: WebRootEventSinks {
+                    inner: sinks.clone(),
+                },
+                down,
+            };
+            for sys in &plugins {
+                if sys.handle_key_before_app(&mut ctx) {
+                    return Some(false);
+                }
+            }
         }
 
         let key_hit =

@@ -14,12 +14,11 @@ use nve_store::{ChangeSet, Length, NodeStore, Rgba};
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::text_exchange::InMemoryTextExchange;
-use crate::input::{
-    normalize_line_endings, paragraph_bounds_at, sanitize_pasted_multiline,
-    sanitize_pasted_single_line, word_bounds_at,
-};
-use crate::{DesktopApp, DesktopHostError, DesktopSession};
+use nve_backend_skia::{normalize_line_endings, paragraph_bounds_at, word_bounds_at};
+use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nve_text_input_skia::edit::{sanitize_pasted_multiline, sanitize_pasted_single_line};
+use nve_text_input_skia::TextInputSkiaSystem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoggedEvent {
@@ -196,12 +195,13 @@ impl DesktopApp for TextMaturityApp {
     }
 }
 
-fn new_session(single: &str, multi: &str) -> DesktopSession<TextMaturityApp> {
+fn new_session(single: &str, multi: &str) -> (DesktopSession<TextMaturityApp>, TextInputSkiaSystem) {
     let vp = Viewport {
         width: 380.0,
         height: 220.0,
         scale_factor: 2.0,
     };
+    let ti = TextInputSkiaSystem::new();
     let mut session = DesktopSession::new(
         TextMaturityApp::new(single, multi),
         SurfaceId::ROOT,
@@ -210,8 +210,9 @@ fn new_session(single: &str, multi: &str) -> DesktopSession<TextMaturityApp> {
         false,
     )
     .with_text_exchange(Box::new(InMemoryTextExchange::new()));
-    session.render_and_rasterize().unwrap();
-    session
+    session.backend_mut().register_table_system(ti.clone());
+    session.render_and_rasterize().expect("initial maturity render");
+    (session, ti)
 }
 
 #[test]
@@ -222,20 +223,20 @@ fn grapheme_safe_editing_for_zwj_family_flag_skin_tone_and_combining_accent() {
     let accent = "e\u{0301}";
     let initial = format!("{family}{flag}{wave}{accent}");
 
-    let mut session = new_session(&initial, "");
+    let (mut session, ti) = new_session(&initial, "");
     session.focus_node(Some(NodeId::new(10, 0))).unwrap();
     let none = ModifiersState::empty();
     let shift = ModifiersState::SHIFT;
 
-    assert_eq!(session.backend().focus_state().caret_byte_index, initial.len());
-    assert_eq!(grapheme_count(&initial[..session.backend().focus_state().caret_byte_index]), 4);
+    assert_eq!(ti.focus_state().caret_byte_index, initial.len());
+    assert_eq!(grapheme_count(&initial[..ti.focus_state().caret_byte_index]), 4);
 
     // ArrowLeft moves over the entire `e\u{0301}` combining cluster in ONE step.
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, none)
         .unwrap());
     assert_eq!(
-        session.backend().focus_state().caret_byte_index,
+        ti.focus_state().caret_byte_index,
         initial.len() - accent.len()
     );
 
@@ -268,12 +269,12 @@ fn grapheme_safe_editing_for_zwj_family_flag_skin_tone_and_combining_accent() {
         .handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none)
         .unwrap());
     assert_eq!(session.app().single_val, "");
-    assert_eq!(session.backend().focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index, 0);
 }
 
 #[test]
 fn double_click_word_triple_click_paragraph_and_crlf_paste_normalization() {
-    let mut session = new_session("hello world_42 test", "line one\nline two");
+    let (mut session, ti) = new_session("hello world_42 test", "line one\nline two");
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     let click_x = r10.x + 28.0;
     let click_y = r10.y + r10.height * 0.5;
@@ -281,7 +282,7 @@ fn double_click_word_triple_click_paragraph_and_crlf_paste_normalization() {
     // Click 1: caret placement.
     session.handle_click_logical(click_x, click_y).unwrap();
     session.handle_pointer_up_logical();
-    assert_eq!(session.backend().focus_state().selection_range(), None);
+    assert_eq!(ti.focus_state().selection_range(), None);
 
     // Click 2: double-click word select ("hello").
     session.handle_click_logical(click_x, click_y).unwrap();
@@ -324,7 +325,7 @@ fn double_click_word_triple_click_paragraph_and_crlf_paste_normalization() {
 
 #[test]
 fn bidi_visual_navigation_and_backspace_never_panic_or_split_clusters() {
-    let mut session = new_session("Hello مرحبا world", "");
+    let (mut session, ti) = new_session("Hello مرحبا world", "");
     session.focus_node(Some(NodeId::new(10, 0))).unwrap();
     let none = ModifiersState::empty();
 
@@ -334,14 +335,14 @@ fn bidi_visual_navigation_and_backspace_never_panic_or_split_clusters() {
             .handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, none)
             .unwrap();
         let val = session.app().single_val.clone();
-        assert!(is_grapheme_boundary(&val, session.backend().focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index));
     }
     for _ in 0..30 {
         let _ = session
             .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
             .unwrap();
         let val = session.app().single_val.clone();
-        assert!(is_grapheme_boundary(&val, session.backend().focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index));
     }
 
     // Backspace across the entire mixed LTR+RTL string deletes one grapheme at a time cleanly.
@@ -355,13 +356,13 @@ fn bidi_visual_navigation_and_backspace_never_panic_or_split_clusters() {
             .unwrap());
         let val = &session.app().single_val;
         assert!(val.len() < before_len);
-        assert!(is_grapheme_boundary(val, session.backend().focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(val, ti.focus_state().caret_byte_index));
     }
 }
 
 #[test]
 fn unified_ime_lifecycle_emits_start_update_end_blur_cancel_and_tracks_live_caret_rect() {
-    let mut session = new_session("", "");
+    let (mut session, ti) = new_session("", "");
     session.focus_node(Some(NodeId::new(10, 0))).unwrap();
     session.app_mut().events_log.clear();
 
@@ -406,7 +407,7 @@ fn unified_ime_lifecycle_emits_start_update_end_blur_cancel_and_tracks_live_care
         .handle_ime(&Ime::Preedit("zhong".into(), Some((0, 5))))
         .unwrap());
     assert!(session.focus_node(None).unwrap());
-    assert_eq!(session.backend().focus_state().ime_preedit.as_deref(), None);
+    assert_eq!(ti.focus_state().ime_preedit.as_deref(), None);
     assert_eq!(session.ime_cursor_rect_logical(), None);
     assert_eq!(
         session.app().events_log,

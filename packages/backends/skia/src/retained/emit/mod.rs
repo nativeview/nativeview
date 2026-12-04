@@ -10,7 +10,7 @@ use nve_layout::{
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, TextInput, Visual,
+    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -24,9 +24,7 @@ use super::property_tree::{
 use super::sync::SkiaStackingStyleSource;
 use crate::frame_hook::SkiaFrameHooks;
 use crate::table_system::{SkiaPaintPhase, SkiaTableRegistry};
-use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, normalize_text_align};
-use crate::TextFocusState;
 
 /// Deterministic `xxh64` digest of inherited text style + visibility propagated to children,
 /// used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
@@ -46,12 +44,11 @@ pub(crate) fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bo
 pub(crate) struct SceneSyncEnv<'a, L: StoreLayoutEngine> {
     pub store: &'a NodeStore,
     pub layout_tree: &'a HeadlessBackend<L>,
-    pub focus: &'a TextFocusState,
+    pub focused_node: Option<NodeId>,
     pub frame_hooks: &'a SkiaFrameHooks,
     pub table_registry: &'a SkiaTableRegistry,
     pub plugin_epochs: &'a [u64],
     pub base_plugin_epoch: u64,
-    pub text_engine: &'a CosmicTextEngine,
 }
 
 impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
@@ -293,17 +290,9 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
 
-        if self.store.has::<TextInput>(id) {
-            self.emit_text_input_local_ops(
-                id,
-                local_rect,
-                radius,
-                resolved_text.text_color,
-                resolved_text.font_size,
-                resolved_text.font_weight,
-                arenas,
-            );
-        } else if self.store.has::<TextContent>(id) {
+        if (active_plugins & self.table_registry.suppresses_text_mask()) == 0
+            && self.store.has::<TextContent>(id)
+        {
             let mut emitted_paragraph = false;
             if let Some(paras) = self.layout_tree.scene().paragraphs()
                 && let Some(&span) = paras.paragraph_of(id)
@@ -315,7 +304,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                         self.store,
                         id,
                         runs,
-                        self.focus.focused_node,
+                        self.focused_node,
                     );
                     let text_color_hooked = self.frame_hooks.overrides_text_color(id);
                     if !is_plain_single_run_paragraph(
@@ -340,7 +329,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                             id,
                             &view,
                             span,
-                            self.focus.focused_node,
+                            self.focused_node,
                             text_color_hooked.then_some((id, resolved_text.text_color)),
                         );
                         let paint_hash = entry.paint_hash;

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{Layout, TextInput, Typography};
+use nve_tables::tables::Layout;
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::renderer_cache::{
@@ -25,7 +25,7 @@ use super::super::renderer_cache::{
 use super::super::*;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR};
+use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 
 #[derive(NveTable)]
 #[nve_table(name = "nve.test.second_plugin_4b_pass2", storage = "sparse")]
@@ -154,92 +154,6 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     assert_eq!(st.typeface_hits, 0);
 }
 
-#[test]
-fn focused_text_input_caret_snaps_to_device_pixels_across_fractional_scales() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let input = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Layout>(n)
-            .width(Length::points(220.0))
-            .height(Length::points(36.0));
-        tx.edit::<Typography>(n)
-            .font_size(14.0)
-            .color(Rgba::WHITE);
-        tx.edit::<TextInput>(n).value("Hello world");
-        tx.commit_into(&mut changes);
-        n
-    };
-
-    let mut backend = SkiaBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 240.0,
-            height: 60.0,
-            scale_factor: 1.0,
-        },
-    );
-    backend.commit(&store, &changes).unwrap();
-    backend.set_focused_node(&store, Some(input));
-
-    let target = (FOCUS_RING_COLOR.r, FOCUS_RING_COLOR.g, FOCUS_RING_COLOR.b);
-    for scale in [1.0f32, 1.25, 1.5, 2.0] {
-        backend.set_viewport(
-            SurfaceId::ROOT,
-            Viewport {
-                width: 240.0,
-                height: 60.0,
-                scale_factor: scale,
-            },
-        );
-        backend.commit(&store, &ChangeSet::default()).unwrap();
-
-        let pw = (240.0 * scale).round() as u32;
-        let ph = (60.0 * scale).round() as u32;
-
-        let mut soft = PixelBuffer::new(pw, ph);
-        backend.rasterize(&mut soft, ColorRgba::BLACK);
-
-        let mut cpu = CpuSkiaSurface::new_with_scale(pw, ph, scale).unwrap();
-        cpu.render_scene_cached_with_plugins(backend.scene(), scale, ColorRgba::BLACK, None)
-            .unwrap();
-        let mut skia = PixelBuffer::new(pw, ph);
-        cpu.copy_to_pixel_buffer(&mut skia).unwrap();
-
-        let caret_rect = backend.ime_cursor_rect(&store).expect("focused caret rect");
-        let expected_cols = (2.0 * scale).round() as usize;
-        let mid_y = ((caret_rect.y + caret_rect.height * 0.5) * scale).round() as u32;
-        let scan_x0 = ((caret_rect.x * scale).floor() as u32).saturating_sub(3);
-        let scan_x1 = (((caret_rect.x + caret_rect.width) * scale).ceil() as u32 + 3).min(pw);
-
-        for (label, buf) in [("software", &soft), ("cpu-skia", &skia)] {
-            let mut opaque_cols = 0usize;
-            let mut smeared_cols = 0usize;
-            for x in scan_x0..scan_x1 {
-                let (r, g, b) = buf.get_rgb(x, mid_y).unwrap_or((0, 0, 0));
-                if r.abs_diff(target.0) <= 2
-                    && g.abs_diff(target.1) <= 2
-                    && b.abs_diff(target.2) <= 2
-                {
-                    opaque_cols += 1;
-                } else if b > 20 && b > r.saturating_add(20) {
-                    smeared_cols += 1;
-                }
-            }
-            assert_eq!(
-                opaque_cols, expected_cols,
-                "{label}@{scale}x: expected exactly {expected_cols} opaque caret cols, got {opaque_cols} (smeared={smeared_cols})"
-            );
-            assert_eq!(
-                smeared_cols, 0,
-                "{label}@{scale}x: caret must not smear across fractional columns (smeared={smeared_cols})"
-            );
-        }
-    }
-}
 
 #[test]
 fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache() {

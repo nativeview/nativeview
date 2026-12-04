@@ -1,35 +1,22 @@
-//! Keyboard shortcut dispatch (`KeyDown`/`Submit`/`Escape`), focused `TextInput` UAX #29
-//! editing, BiDi visual caret movement, `Shift+Arrow`/`Shift+Home`/`Shift+End` selection,
-//! and clipboard (`Ctrl/Cmd+C/X/V`) handling for [`DesktopSession`].
+//! Keyboard shortcut dispatch (`KeyDown`), `Tab`/`Shift+Tab` traversal, and generic
+//! focused-control editing delegation ([`nve_backend_skia::SkiaEditHandler`]) for
+//! [`DesktopSession`].
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, TextInputEvent, TimestampUs, ROOT_NODE_ID};
-use nve_backend_skia::FocusModality;
-use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
+use nve_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs, ROOT_NODE_ID};
+use nve_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
+use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
 use crate::key_code::{
     collect_tab_order, find_keydown_target_from, has_keydown_listener, winit_key_str,
     winit_physical_key_code,
 };
-use crate::session::{now_us, DesktopSession, ShellSkiaBackend};
-use crate::text_edit::{
-    classify_focused_key, delete_backward, delete_forward, insert_text_at,
-    sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
-};
+use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
 
 pub(crate) mod code;
 pub(crate) mod routing;
 #[cfg(test)]
 mod tab_order_tests;
-
-fn move_caret_visual(backend: &ShellSkiaBackend, text: &str, caret: usize, delta: i32) -> usize {
-    let shaped = backend.text_engine().shape_single_line(
-        text,
-        14.0,
-        nve_backend_skia::DEFAULT_FONT_WEIGHT,
-    );
-    shaped.move_caret_visual(text, caret, delta)
-}
 
 impl<A: DesktopApp> DesktopSession<A> {
     /// Dispatches a direct typed `InteractionEvent::KeyDown` event targeting `target` (or its
@@ -216,8 +203,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Handles a `winit` keyboard press with full logical + physical W3C key forwarding,
-    /// `Tab`/`Shift+Tab` keyboard-modality focus traversal, focused `TextInput` UAX #29 editing,
-    /// clipboard (`Ctrl/Cmd+C/X/V`), `Cmd/Ctrl+A`, `Enter` -> `"submit"`, and non-blurring `Escape`.
+    /// `Tab`/`Shift+Tab` keyboard-modality focus traversal, and focused editable-node dispatch
+    /// through registered `SkiaEditHandler` leaves.
     pub fn handle_keyboard_input_ex(
         &mut self,
         key: &Key,
@@ -255,302 +242,71 @@ impl<A: DesktopApp> DesktopSession<A> {
         let shift = modifiers.shift_key();
         let alt = modifiers.alt_key();
         let code = winit_physical_key_code(physical);
-        let ime_composing = self.replica.backend().focus_state().ime_preedit.is_some();
+        let key_str = winit_key_str(key).unwrap_or("");
+        let ime_composing = self.replica.backend().is_composing();
 
         let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, is_repeat);
         if ime_composing {
             flags |= EventFlags::COMPOSING;
         }
         // One key down: the interceptors read it, and the app gets it when they pass it on and
-        // no text control is focused (one encode, one clock read, as without interceptors).
+        // no editable control is focused (one encode, one clock read, as without interceptors).
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
-        self.write_key_down(&mut batch, winit_key_str(key).unwrap_or(""), code, flags);
+        self.write_key_down(&mut batch, key_str, code, flags);
         let routed = batch.as_validated().get(0).and_then(|ev| self.intercept_key_down(&ev));
-        let focused_text = self
-            .replica
-            .backend()
-            .focused_node()
-            .filter(|&id| self.replica.backend().is_text_input(self.replica.store(), id));
-        let Some(focused_id) = focused_text.filter(|_| routed.is_none()) else {
-            return match routed {
-                Some(routed) => {
-                    self.event_batch_scratch = batch;
-                    routed
-                }
-                None => self.dispatch_key_down(batch),
-            };
+        if let Some(routed) = routed {
+            self.event_batch_scratch = batch;
+            return routed;
+        }
+        let focused_id = self.replica.backend().focused_node();
+        if focused_id.is_none_or(|fid| !self.replica.backend().is_editable_node(self.replica.store(), fid)) {
+            return self.dispatch_key_down(batch);
+        }
+        let ts = TimestampUs(now_us());
+        let surface_id = self.surface_id;
+        let mut edit_events = EventBatchBuf::new();
+        let edit_outcome = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.handle_focused_key(
+                store,
+                surface_id,
+                ts,
+                EditKeyInput {
+                    key: key_str,
+                    code,
+                    text,
+                    flags,
+                },
+                &mut self.text_exchange,
+                &mut edit_events,
+            )
+        };
+        let Some(outcome) = edit_outcome else {
+            return self.dispatch_key_down(batch);
         };
         self.event_batch_scratch = batch;
-
-        let sid = focused_id;
-        let current = self
-            .replica
-            .backend()
-            .text_input_value(self.replica.store(), sid)
-            .unwrap_or_default();
-        let caret = self.replica.backend().focus_state().caret_byte_index;
-        let anchor = self.replica.backend().focus_state().selection_anchor;
-        let selection = self.replica.backend().focus_state().selection_range();
-        let selected_slice = selection
-            .and_then(|(s, e)| current.get(s..e))
-            .map(str::to_owned);
-
-        match classify_focused_key(key, physical, text, modifiers) {
-            FocusedKeyAction::Insert(inserted) => {
-                let comp_end = self
-                    .replica
-                    .backend()
-                    .focus_state()
-                    .ime_preedit
-                    .is_some()
-                    .then(String::new);
-                let (next_val, next_caret) = insert_text_at(&current, caret, selection, &inserted);
-                self.emit_text_change(focused_id, next_val, next_caret, comp_end)
-            }
-            FocusedKeyAction::Backspace => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    {
-                        let (store, backend) = self.replica.store_and_backend_mut();
-                        backend.set_ime_preedit(store, None, None);
-                    }
-                    let mut events = EventBatchBuf::with_capacity(1, 0);
-                    self.push_composition_event(
-                        &mut events,
-                        focused_id,
-                        TimestampUs(now_us()),
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                    self.dispatch_and_redraw(&events)?;
-                    return Ok(true);
-                }
-                let Some((next_val, next_caret)) = delete_backward(&current, caret, selection)
-                else {
-                    return Ok(false);
-                };
-                self.emit_text_change(focused_id, next_val, next_caret, None)
-            }
-            FocusedKeyAction::Delete => {
-                let Some((next_val, next_caret)) = delete_forward(&current, caret, selection)
-                else {
-                    return Ok(false);
-                };
-                self.emit_text_change(focused_id, next_val, next_caret, None)
-            }
-            FocusedKeyAction::MoveLeft => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    return Ok(false);
-                }
-                let next_caret = match selection {
-                    Some((s, _)) => s,
-                    None => move_caret_visual(self.replica.backend(), &current, caret, -1),
-                };
-                let changed = next_caret != caret || selection.is_some();
+        match outcome {
+            EditKeyOutcome::Consumed { visual_changed } => {
+                if visual_changed
+                    && let Some(fid) = focused_id
                 {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, next_caret, next_caret);
+                    self.mark_a11y_dirty(fid);
                 }
-                if changed {
-                    self.mark_a11y_dirty(focused_id);
+                if !edit_events.is_empty() {
+                    self.dispatch_and_redraw(&edit_events)?;
+                } else if visual_changed {
                     self.rasterize_current();
                 }
-                Ok(changed)
-            }
-            FocusedKeyAction::MoveRight => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    return Ok(false);
-                }
-                let next_caret = match selection {
-                    Some((_, e)) => e,
-                    None => move_caret_visual(self.replica.backend(), &current, caret, 1),
-                };
-                let changed = next_caret != caret || selection.is_some();
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, next_caret, next_caret);
-                }
-                if changed {
-                    self.mark_a11y_dirty(focused_id);
-                    self.rasterize_current();
-                }
-                Ok(changed)
-            }
-            FocusedKeyAction::MoveHome => {
-                let changed = caret != 0 || selection.is_some();
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, 0, 0);
-                }
-                if changed {
-                    self.mark_a11y_dirty(focused_id);
-                    self.rasterize_current();
-                }
-                Ok(changed)
-            }
-            FocusedKeyAction::MoveEnd => {
-                let end = current.len();
-                let changed = caret != end || selection.is_some();
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, end, end);
-                }
-                if changed {
-                    self.mark_a11y_dirty(focused_id);
-                    self.rasterize_current();
-                }
-                Ok(changed)
-            }
-            FocusedKeyAction::SelectLeft => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    return Ok(false);
-                }
-                let next_caret = move_caret_visual(self.replica.backend(), &current, caret, -1);
-                if next_caret == caret {
-                    return Ok(false);
-                }
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, next_caret, anchor);
-                }
-                self.mark_a11y_dirty(focused_id);
-                self.rasterize_current();
                 Ok(true)
             }
-            FocusedKeyAction::SelectRight => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    return Ok(false);
-                }
-                let next_caret = move_caret_visual(self.replica.backend(), &current, caret, 1);
-                if next_caret == caret {
-                    return Ok(false);
-                }
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, next_caret, anchor);
-                }
-                self.mark_a11y_dirty(focused_id);
-                self.rasterize_current();
-                Ok(true)
-            }
-            FocusedKeyAction::SelectHome => {
-                if caret == 0 {
-                    return Ok(false);
-                }
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, 0, anchor);
-                }
-                self.mark_a11y_dirty(focused_id);
-                self.rasterize_current();
-                Ok(true)
-            }
-            FocusedKeyAction::SelectEnd => {
-                let end = current.len();
-                if caret == end {
-                    return Ok(false);
-                }
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, end, anchor);
-                }
-                self.mark_a11y_dirty(focused_id);
-                self.rasterize_current();
-                Ok(true)
-            }
-            FocusedKeyAction::SelectAll => {
-                let end = current.len();
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, end, 0);
-                }
-                self.mark_a11y_dirty(focused_id);
-                self.rasterize_current();
-                Ok(true)
-            }
-            FocusedKeyAction::Copy => {
-                if self
-                    .replica
-                    .backend()
-                    .is_secure_text_input(self.replica.store(), sid)
-                {
-                    return Ok(false);
-                }
-                if let Some(selected) = selected_slice {
-                    self.text_exchange.set_text(&selected);
-                    return Ok(true);
-                }
-                Ok(false)
-            }
-            FocusedKeyAction::Cut => {
-                let Some((s, e)) = selection else {
-                    return Ok(false);
-                };
-                if !self
-                    .replica
-                    .backend()
-                    .is_secure_text_input(self.replica.store(), sid)
-                    && let Some(selected) = selected_slice
-                {
-                    self.text_exchange.set_text(&selected);
-                }
-                let Some((next_val, next_caret)) = delete_backward(&current, caret, Some((s, e)))
-                else {
-                    return Ok(false);
-                };
-                self.emit_text_change(focused_id, next_val, next_caret, None)
-            }
-            FocusedKeyAction::Paste => {
-                let Some(raw_clip) = self.text_exchange.get_text() else {
-                    return Ok(false);
-                };
-                let sanitized = if self
-                    .replica
-                    .backend()
-                    .is_multiline_text_input(self.replica.store(), sid)
-                {
-                    sanitize_pasted_multiline(&raw_clip)
-                } else {
-                    sanitize_pasted_single_line(&raw_clip)
-                };
-                if sanitized.is_empty() {
-                    return Ok(false);
-                }
-                let comp_end = self
-                    .replica
-                    .backend()
-                    .focus_state()
-                    .ime_preedit
-                    .is_some()
-                    .then(String::new);
-                let (next_val, next_caret) =
-                    insert_text_at(&current, caret, selection, &sanitized);
-                self.emit_text_change(focused_id, next_val, next_caret, comp_end)
-            }
-            FocusedKeyAction::Submit => {
-                let had_preedit = self.replica.backend().focus_state().ime_preedit.is_some();
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_ime_preedit(store, None, None);
-                }
-                let ts = TimestampUs(now_us());
-                let mut events = EventBatchBuf::with_capacity(2, current.len());
-                if had_preedit {
-                    self.push_composition_event(
-                        &mut events,
-                        focused_id,
-                        ts,
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                }
-                events.push_submit(self.surface_id, focused_id, ts, &current);
-                if self.dispatch_app_events(events.as_validated()) {
+            EditKeyOutcome::EmitOrFallbackKeydown { key: fallback_key } => {
+                if self.dispatch_app_events(edit_events.as_validated()) {
                     self.render_and_rasterize()?;
                     Ok(true)
                 } else {
                     self.handle_keydown_ex(
-                        "Enter",
-                        if code.is_empty() { "Enter" } else { code },
+                        fallback_key,
+                        if code.is_empty() { fallback_key } else { code },
                         meta,
                         ctrl,
                         shift,
@@ -561,40 +317,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                     )
                 }
             }
-            FocusedKeyAction::Escape => {
-                if self.replica.backend().focus_state().ime_preedit.is_some() {
-                    {
-                        let (store, backend) = self.replica.store_and_backend_mut();
-                        backend.set_ime_preedit(store, None, None);
-                    }
-                    let mut events = EventBatchBuf::with_capacity(1, 0);
-                    self.push_composition_event(
-                        &mut events,
-                        focused_id,
-                        TimestampUs(now_us()),
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                    self.dispatch_and_redraw(&events)?;
-                    return Ok(true);
-                }
-                self.handle_keydown_ex(
-                    nve_abi::CLOSE_KEY_ESCAPE,
-                    if code.is_empty() { winit_physical_key_code(PhysicalKey::Code(KeyCode::Escape)) } else { code },
-                    meta,
-                    ctrl,
-                    shift,
-                    alt,
-                    is_repeat,
-                    false,
-                    true,
-                )
-            }
-            FocusedKeyAction::ForwardKeydown => {
-                let key_str = winit_key_str(key).unwrap_or("");
+            EditKeyOutcome::ForwardKeydown => {
+                let fallback_code = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE {
+                    "Escape"
+                } else {
+                    code
+                };
                 self.handle_keydown_ex(
                     key_str,
-                    code,
+                    fallback_code,
                     meta,
                     ctrl,
                     shift,
@@ -604,7 +335,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     true,
                 )
             }
-            FocusedKeyAction::None => Ok(false),
+            EditKeyOutcome::Ignored => Ok(false),
         }
     }
 }

@@ -4,8 +4,9 @@
 use std::ops::BitOr;
 use std::sync::Arc;
 
+use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nve_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
-use nve_tables::tables::{Accessibility, AriaRole, Link, TextContent, TextInput};
+use nve_tables::tables::{Accessibility, AriaRole, Link, TextContent};
 use nve_store::{IndexVec, NodeId, NodeIndex, NodeStore, TableSet, TableSlot};
 
 use super::WebSystemCommitCtx;
@@ -15,7 +16,7 @@ use crate::stylesheet::ResolvedNodeStyle;
 /// dispatch masks and skips hooks a plugin does not implement.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WebTableCaps(u8);
+pub struct WebTableCaps(u16);
 
 impl WebTableCaps {
     pub const NONE: Self = Self(0);
@@ -27,8 +28,10 @@ impl WebTableCaps {
     pub const STRUCTURAL_CSS: Self = Self(1 << 5);
     pub const REMOVE_NODE: Self = Self(1 << 6);
     pub const SSR_SLOT: Self = Self(1 << 7);
+    pub const SSR_TEXT: Self = Self(1 << 8);
+    pub const VALUE_CONTROL: Self = Self(1 << 9);
     /// Conservative mask enabling every capability flag.
-    pub const ALL: Self = Self(0xFF);
+    pub const ALL: Self = Self(0x03FF);
 
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
@@ -83,6 +86,67 @@ pub trait WebTableSystem: Send + Sync + 'static {
 
     /// Emits SSR inner HTML into `out`. Returning `true` suppresses normal child traversal.
     fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
+
+    /// Emits escaped SSR inner text into `out` (without `data-nve-html-hash`), e.g. for form
+    /// controls like `<textarea>`. Returning `true` suppresses normal child traversal.
+    /// Systems overriding this MUST include [`WebTableCaps::SSR_TEXT`] in [`Self::capabilities`].
+    fn write_ssr_text(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
+
+    /// Optional `events_word` (`0..32`) for `SurfaceEventTracker` when this table emits events.
+    fn tracked_events_word(&self) -> Option<u8> { None }
+
+    /// Store value of a form-value control node (used by 3-way SSR hydration reconciliation).
+    /// Systems overriding this MUST include [`WebTableCaps::VALUE_CONTROL`] in [`Self::capabilities`].
+    fn control_value<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> { None }
+
+    /// Notifies a [`WebTableCaps::VALUE_CONTROL`] plugin after 3-way SSR hydration reconciliation
+    /// resolves `node`'s value, so it updates its echo-suppression baseline and pushes an upstream
+    /// change event when `emit_upstream` is `true`.
+    fn on_hydrated_control(
+        &self,
+        _node: NodeId,
+        _resolved: &str,
+        _emit_upstream: bool,
+        _surface_id: SurfaceId,
+        _events: &mut EventBatchBuf,
+    ) {
+    }
+
+    /// Returns `true` when `node` should receive a replayed pre-hydration `Submit` event.
+    fn matches_submit_replay(
+        &self,
+        _store: &NodeStore,
+        _state: &crate::events::WebEventState,
+        _node: NodeId,
+    ) -> bool {
+        false
+    }
+
+    /// Returns `true` while an active IME composition should suppress routed `keydown` events.
+    fn is_composing(&self) -> bool { false }
+
+    /// Cancels any active IME composition on `node` during `focusout`, pushing a cancellation
+    /// event into `out`. Returns `true` if a composition was cancelled.
+    fn on_focusout_cancel(
+        &self,
+        _node: NodeId,
+        _surface_id: SurfaceId,
+        _ts: TimestampUs,
+        _out: &mut EventBatchBuf,
+    ) -> bool {
+        false
+    }
+
+    /// Synchronizes lazy root DOM event listeners owned by this plugin on `wasm32`.
+    #[cfg(target_arch = "wasm32")]
+    fn sync_root_listeners(&self, _ctx: &mut crate::events_dom::WebRootEventsCtx<'_>) {}
+
+    /// Intercepts a live `keydown` before the app's `InteractionEvent::KeyDown` (e.g. single-line
+    /// Enter submit). Returning `true` consumes the key.
+    #[cfg(target_arch = "wasm32")]
+    fn handle_key_before_app(&self, _ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool {
+        false
+    }
 
     /// Optional Declarative Shadow DOM streaming slot ID if `node` opens a `<slot>` boundary.
     ///
@@ -152,6 +216,8 @@ pub struct WebTableRegistry {
     structural_css: u128,
     remove_node: u128,
     ssr_slot: u128,
+    ssr_text: u128,
+    value_control: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -173,6 +239,8 @@ impl WebTableRegistry {
             structural_css: 0,
             remove_node: 0,
             ssr_slot: 0,
+            ssr_text: 0,
+            value_control: 0,
             revision: 0,
         }
     }
@@ -196,6 +264,8 @@ impl WebTableRegistry {
         self.structural_css = (self.structural_css & !bit) | if caps.contains(WebTableCaps::STRUCTURAL_CSS) { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if caps.contains(WebTableCaps::REMOVE_NODE) { bit } else { 0 };
         self.ssr_slot = (self.ssr_slot & !bit) | if caps.contains(WebTableCaps::SSR_SLOT) { bit } else { 0 };
+        self.ssr_text = (self.ssr_text & !bit) | if caps.contains(WebTableCaps::SSR_TEXT) { bit } else { 0 };
+        self.value_control = (self.value_control & !bit) | if caps.contains(WebTableCaps::VALUE_CONTROL) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -211,6 +281,60 @@ impl WebTableRegistry {
     #[inline] pub fn style_providers_mask(&self) -> u128 { self.style_providers }
     #[inline] pub fn structural_css_mask(&self) -> u128 { self.structural_css }
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    #[inline] pub fn ssr_text_mask(&self) -> u128 { self.ssr_text }
+    #[inline] pub fn value_control_mask(&self) -> u128 { self.value_control }
+
+    #[inline]
+    pub fn has_value_control_on(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.value_control != 0 && (store.node_tables(node).raw() & self.value_control) != 0
+    }
+
+    #[inline]
+    pub fn control_value<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        let mask = if self.value_control == 0 { 0 } else { store.node_tables(node).raw() & self.value_control };
+        if mask == 0 { return None; }
+        self.find_map_in_mask(mask, |sys| sys.control_value(store, node))
+    }
+
+    pub fn on_hydrated_control(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        resolved: &str,
+        emit_upstream: bool,
+        surface_id: SurfaceId,
+        events: &mut EventBatchBuf,
+    ) {
+        let mask = if self.value_control == 0 { 0 } else { store.node_tables(node).raw() & self.value_control };
+        if mask != 0 {
+            self.for_each_in_mask(mask, |sys| {
+                sys.on_hydrated_control(node, resolved, emit_upstream, surface_id, events);
+            });
+        }
+    }
+
+    #[inline]
+    pub fn matches_submit_replay(
+        &self,
+        store: &NodeStore,
+        state: &crate::events::WebEventState,
+        node: NodeId,
+    ) -> bool {
+        self.value_control != 0
+            && self
+                .find_map_in_mask(self.value_control, |sys| {
+                    sys.matches_submit_replay(store, state, node).then_some(())
+                })
+                .is_some()
+    }
+
+    #[inline]
+    pub fn is_composing(&self) -> bool {
+        self.value_control != 0
+            && self
+                .find_map_in_mask(self.value_control, |sys| sys.is_composing().then_some(()))
+                .is_some()
+    }
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
@@ -275,7 +399,7 @@ impl WebTableRegistry {
     }
 
     /// Resolves the element tag & optional namespace for `node` across registered plugins first,
-    /// then core tables (`TextInput > Link > Semantics > Accessibility(Button/Heading) > TextContent > div`).
+    /// then core tables (`Link > Semantics > Accessibility(Button/Heading) > TextContent > div`).
     #[inline]
     pub fn resolve_tag<'a>(&self, store: &'a NodeStore, node: NodeId) -> (&'a str, Option<&'static str>) {
         self.resolve_tag_with_active(store, node, self.active_mask(store, node))
@@ -293,9 +417,6 @@ impl WebTableRegistry {
             sys.tag_name(store, node).map(|tag| (tag, sys.namespace()))
         }) {
             return found;
-        }
-        if let Some(ti) = store.try_row::<TextInput>(node) {
-            return (if ti.multiline() { "textarea" } else { "input" }, None);
         }
         if store.has::<Link>(node) {
             return ("a", None);

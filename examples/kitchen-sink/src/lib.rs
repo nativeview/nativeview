@@ -23,6 +23,7 @@ pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     registry.register(nve_camera_web::CameraWebSystem::new());
     registry.register(nve_canvas_web::CanvasWebSystem::new());
     registry.register(nve_svg_web::SvgWebSystem);
+    registry.register(nve_text_input_web::TextInputWebSystem::new());
 }
 
 use std::sync::{Arc, Mutex};

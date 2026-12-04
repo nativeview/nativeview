@@ -22,7 +22,7 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
 use winit::window::{Cursor, Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
-pub use crate::text_edit::cursor_kind_to_winit;
+pub use crate::pointer::helpers::cursor_kind_to_winit;
 
 use crate::a11y::A11yWindowAdapter;
 use crate::host_bridge::DesktopSceneCommand;

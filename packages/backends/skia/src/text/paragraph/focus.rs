@@ -1,173 +1,264 @@
-//! Focus, caret, selection, IME composition, and inline-paragraph queries for `SkiaBackend`.
+//! Focus, inline-paragraph queries, and generic [`SkiaEditHandler`] delegation for `SkiaBackend`.
 
-use nve_abi::NodeId;
-use nve_engine::LayoutRect;
-use nve_store::NodeStore;
-use nve_engine::editing::clamp_grapheme_boundary;
-use crate::text_input::{
-    compute_ime_cursor_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
-    cursor_byte_index_at_local_x, is_multiline_node, is_secure_node, raw_text_input_value,
-    selection_rects_for_range,
-};
-use nve_engine::editing::TextFocusState;
-use nve_engine::FocusRecoveryResult;
+use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nve_engine::{FocusRecoveryResult, LayoutRect};
 use nve_layout::StoreLayoutEngine;
+use nve_store::NodeStore;
 use nve_tables::interaction::FocusModality;
 use nve_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
-use nve_tables::tables::{InputKind, TextInput, Typography};
+
+use crate::text::edit_host::{
+    A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
+    SkiaEditCtx,
+};
 use crate::SkiaBackend;
+
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FocusReconcileOutcome {
     pub dirty: [Option<NodeId>; 2],
 }
 
-use crate::text::DEFAULT_FONT_WEIGHT;
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn focused_node(&self) -> Option<NodeId> {
-        self.focus.focused_node
+        self.focused_node
     }
 
+    /// Returns `true` when any registered [`SkiaEditHandler`] owns `node_id`.
     #[inline]
-    pub fn focus_state(&self) -> &TextFocusState {
-        &self.focus
-    }
-
-    #[inline]
-    pub fn is_text_input(&self, store: &NodeStore, node_id: NodeId) -> bool {
+    pub fn is_editable_node(&self, store: &NodeStore, node_id: NodeId) -> bool {
         store.is_live(node_id)
-            && store
-                .try_row::<TextInput>(node_id)
-                .is_some_and(|t| t.input_kind() != InputKind::Hidden)
+            && self
+                .table_registry
+                .edit_handler_for(store, node_id)
+                .is_some()
     }
 
+    /// Current effective text value of an editable control `node_id`, if handled by a registered
+    /// [`SkiaEditHandler`].
     #[inline]
-    pub fn is_secure_text_input(&self, store: &NodeStore, node_id: NodeId) -> bool {
-        store.is_live(node_id) && is_secure_node(store, node_id)
-    }
-
-    #[inline]
-    pub fn is_multiline_text_input(&self, store: &NodeStore, node_id: NodeId) -> bool {
-        store.is_live(node_id) && is_multiline_node(store, node_id)
-    }
-
-    pub fn text_input_value(&self, store: &NodeStore, node_id: NodeId) -> Option<String> {
-        if !self.is_text_input(store, node_id) {
+    pub fn editable_node_value(&self, store: &NodeStore, node_id: NodeId) -> Option<String> {
+        if !store.is_live(node_id) {
             return None;
         }
-        if self.focus.focused_node == Some(node_id)
-            && let Some(ref v) = self.focus.uncontrolled_value
-        {
-            return Some(v.clone());
-        }
-        Some(raw_text_input_value(store, node_id).to_owned())
+        self.table_registry
+            .edit_handler_for(store, node_id)?
+            .node_value(store, node_id)
     }
 
-    pub fn cursor_index_at_x(
-        &self,
-        store: &NodeStore,
-        node_id: NodeId,
-        logical_x: f32,
-    ) -> Option<usize> {
-        if !self.is_text_input(store, node_id) {
+    /// Active `(anchor_byte, caret_byte)` selection on `node_id`, if focused in a registered
+    /// [`SkiaEditHandler`].
+    #[inline]
+    pub fn editable_selection_bytes(&self, node_id: NodeId) -> Option<(usize, usize)> {
+        if self.focused_node != Some(node_id) {
             return None;
         }
-        let committed = self.text_input_value(store, node_id)?;
-        let visual_rect = self.visual_rect_of(store, node_id)?;
-        let font_size = store
-            .try_row::<Typography>(node_id)
-            .map(|t| t.font_size())
-            .filter(|&s| s > 0.0)
-            .unwrap_or(13.0);
-        let text_rect = compute_text_input_inner_rect(store, node_id, visual_rect, font_size);
-        let is_secure = is_secure_node(store, node_id);
-        let scroll_x = if self.focus.focused_node == Some(node_id) {
-            compute_text_input_scroll_x(
-                self.text_engine.as_ref(),
-                &committed,
-                self.focus.caret_byte_index,
-                font_size,
-                DEFAULT_FONT_WEIGHT,
-                is_secure,
-                text_rect.width,
-            )
-        } else {
-            0.0
-        };
-        let local_x = logical_x - text_rect.x + scroll_x;
-        Some(cursor_byte_index_at_local_x(
-            self.text_engine.as_ref(),
-            &committed,
-            font_size,
-            DEFAULT_FONT_WEIGHT,
-            is_secure,
-            local_x,
-        ))
+        self.table_registry
+            .find_edit_handler(|h| h.selection_bytes(node_id))
     }
 
-    pub fn selection_rects_for_range(
+    /// Currently selected text slice of the focused editable node, if any.
+    #[inline]
+    pub fn focused_selected_text(&self, store: &NodeStore) -> Option<String> {
+        let id = self.focused_node?;
+        self.table_registry
+            .edit_handler_for(store, id)?
+            .selected_text(store, id)
+    }
+
+    /// Returns `true` when any registered [`SkiaEditHandler`] has an active IME preedit.
+    #[inline]
+    pub fn is_composing(&self) -> bool {
+        self.table_registry.any_edit_handler(|h| h.is_composing())
+    }
+
+    /// Cancels any active IME composition on `node`, pushing a composition-end event into `out`.
+    #[inline]
+    pub fn cancel_focused_composition(
         &self,
-        store: &NodeStore,
-        node_id: NodeId,
-        start: usize,
-        end: usize,
-    ) -> Vec<LayoutRect> {
-        let Some(committed) = self.text_input_value(store, node_id) else {
-            return Vec::new();
-        };
-        let Some(visual_rect) = self.visual_rect_of(store, node_id) else {
-            return Vec::new();
-        };
-        let font_size = store
-            .try_row::<Typography>(node_id)
-            .map(|t| t.font_size())
-            .filter(|&s| s > 0.0)
-            .unwrap_or(13.0);
-        let text_rect = compute_text_input_inner_rect(store, node_id, visual_rect, font_size);
-        let is_secure = is_secure_node(store, node_id);
-        let scroll_x = compute_text_input_scroll_x(
+        node: NodeId,
+        surface_id: SurfaceId,
+        ts: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> bool {
+        self.table_registry
+            .any_edit_handler(|h| h.cancel_composition(node, surface_id, ts, out))
+    }
+
+    /// Logical viewport rectangle of the live caret or active IME preedit span.
+    pub fn ime_cursor_rect(&self, store: &NodeStore) -> Option<LayoutRect> {
+        let id = self.focused_node?;
+        let handler = self.table_registry.edit_handler_for(store, id)?;
+        let visual_rect = self.visual_rect_of(store, id)?;
+        handler.ime_cursor_rect(
+            store,
+            id,
+            visual_rect,
+            self.viewport.scale_factor,
             self.text_engine.as_ref(),
-            &committed,
-            self.focus.caret_byte_index,
-            font_size,
-            DEFAULT_FONT_WEIGHT,
-            is_secure,
-            text_rect.width,
-        );
-        selection_rects_for_range(
-            self.text_engine.as_ref(),
-            &committed,
-            start,
-            end,
-            font_size,
-            DEFAULT_FONT_WEIGHT,
-            is_secure,
-            text_rect,
-            scroll_x,
         )
     }
 
-    pub fn ime_cursor_rect(&self, store: &NodeStore) -> Option<LayoutRect> {
-        let id = self.focus.focused_node?;
-        let committed = self.text_input_value(store, id)?;
-        let visual_rect = self.visual_rect_of(store, id)?;
-        let font_size = store
-            .try_row::<Typography>(id)
-            .map(|t| t.font_size())
-            .filter(|&s| s > 0.0)
-            .unwrap_or(13.0);
-        let text_rect = compute_text_input_inner_rect(store, id, visual_rect, font_size);
-        Some(compute_ime_cursor_rect(
-            self.text_engine.as_ref(),
-            &committed,
-            self.focus.caret_byte_index,
-            self.focus.ime_preedit.as_deref(),
-            font_size,
-            DEFAULT_FONT_WEIGHT,
-            is_secure_node(store, id),
-            text_rect,
-            self.viewport.scale_factor,
-        ))
+    /// Bumps `node_id`'s plugin epoch and repaints its retained chunk in place.
+    pub fn invalidate_node_paint(&mut self, store: &NodeStore, node_id: NodeId) {
+        self.bump_plugin_epoch(node_id);
+        self.update_scene_paint_nodes(store, &[node_id]);
+    }
+
+    /// Routes a platform IME update to the focused editable control's [`SkiaEditHandler`].
+    pub fn handle_focused_ime(
+        &mut self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        event: EditImeEvent<'_>,
+        events: &mut EventBatchBuf,
+    ) -> EditOutcome {
+        let Some(id) = self.focused_node else {
+            return EditOutcome::default();
+        };
+        let Some(sys) = self.table_registry.edit_system_for(store, id).cloned() else {
+            return EditOutcome::default();
+        };
+        let Some(handler) = sys.edit_handler() else {
+            return EditOutcome::default();
+        };
+        let mut ctx = SkiaEditCtx {
+            store,
+            text_engine: self.text_engine.as_ref(),
+            surface_id,
+            timestamp,
+            scale_factor: self.viewport.scale_factor,
+            events,
+        };
+        let outcome = handler.handle_ime(&mut ctx, id, event);
+        if outcome.visual_changed {
+            self.invalidate_node_paint(store, id);
+        }
+        outcome
+    }
+
+    /// Routes a keyboard press to the focused editable control's [`SkiaEditHandler`].
+    pub fn handle_focused_key(
+        &mut self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        key: EditKeyInput<'_>,
+        clipboard: &mut dyn EditTextExchange,
+        events: &mut EventBatchBuf,
+    ) -> Option<EditKeyOutcome> {
+        let id = self.focused_node?;
+        let sys = self.table_registry.edit_system_for(store, id)?.clone();
+        let handler = sys.edit_handler()?;
+        let mut ctx = SkiaEditCtx {
+            store,
+            text_engine: self.text_engine.as_ref(),
+            surface_id,
+            timestamp,
+            scale_factor: self.viewport.scale_factor,
+            events,
+        };
+        let outcome = handler.handle_key(&mut ctx, id, key, clipboard);
+        if matches!(outcome, EditKeyOutcome::Consumed { visual_changed: true }) {
+            self.invalidate_node_paint(store, id);
+        }
+        Some(outcome)
+    }
+
+    /// Routes a primary pointer press on `node_id` to its [`SkiaEditHandler`] (caret placement,
+    /// multi-click word/paragraph selection, and drag-selection initiation).
+    pub fn handle_focused_pointer_down(
+        &mut self,
+        store: &NodeStore,
+        next_focus: Option<NodeId>,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        let Some(id) = self.focused_node.filter(|&fid| next_focus == Some(fid)) else {
+            self.clear_focused_pointer_drag();
+            self.reset_focused_multi_click();
+            return false;
+        };
+        let Some(sys) = self.table_registry.edit_system_for(store, id).cloned() else {
+            self.clear_focused_pointer_drag();
+            self.reset_focused_multi_click();
+            return false;
+        };
+        let Some(handler) = sys.edit_handler() else {
+            return false;
+        };
+        let Some(visual_rect) = self.visual_rect_of(store, id) else {
+            return false;
+        };
+        let changed =
+            handler.handle_pointer_down(store, self.text_engine.as_ref(), id, x, y, visual_rect);
+        if changed {
+            self.invalidate_node_paint(store, id);
+        }
+        changed
+    }
+
+    /// Routes pointer motion during drag-selection inside a focused editable control.
+    pub fn handle_focused_pointer_move(&mut self, store: &NodeStore, x: f32) -> Option<NodeId> {
+        let focused = self.focused_node;
+        let changed_id = self.table_registry.find_edit_handler(|h| {
+            h.handle_pointer_move(store, self.text_engine.as_ref(), focused, x, &|nid| {
+                self.visual_rect_of(store, nid)
+            })
+        });
+        if let Some(id) = changed_id {
+            self.invalidate_node_paint(store, id);
+        }
+        changed_id
+    }
+
+    /// Clears any active drag-selection across registered [`SkiaEditHandler`]s.
+    #[inline]
+    pub fn clear_focused_pointer_drag(&self) {
+        self.table_registry
+            .for_each_edit_handler(|h| h.clear_pointer_drag());
+    }
+
+    /// Resets multi-click tracking across registered [`SkiaEditHandler`]s.
+    #[inline]
+    pub fn reset_focused_multi_click(&self) {
+        self.table_registry
+            .for_each_edit_handler(|h| h.reset_multi_click());
+    }
+
+    /// Returns `true` while any [`SkiaEditHandler`] is actively drag-selecting.
+    #[inline]
+    pub fn is_dragging_selection(&self) -> bool {
+        self.table_registry
+            .any_edit_handler(|h| h.is_dragging_selection())
+    }
+
+    /// Routes an accessibility edit action to the owning [`SkiaEditHandler`], if any.
+    pub fn handle_a11y_edit(
+        &mut self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        node: NodeId,
+        op: A11yEditOp<'_>,
+        events: &mut EventBatchBuf,
+    ) -> Option<EditOutcome> {
+        let sys = self.table_registry.edit_system_for(store, node)?.clone();
+        let handler = sys.edit_handler()?;
+        let mut ctx = SkiaEditCtx {
+            store,
+            text_engine: self.text_engine.as_ref(),
+            surface_id,
+            timestamp,
+            scale_factor: self.viewport.scale_factor,
+            events,
+        };
+        let outcome = handler.handle_a11y_edit(&mut ctx, node, op)?;
+        if outcome.visual_changed {
+            self.invalidate_node_paint(store, node);
+        }
+        Some(outcome)
     }
 
     pub fn set_focused_node(&mut self, store: &NodeStore, node_id: Option<NodeId>) {
@@ -188,8 +279,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene_mut().take_focus_transition()
     }
 
-    /// Updates both text focus state and [`InteractionTracker`] focus (`:focus` vs
-    /// `:focus-visible`) with zero heap allocations, dirtying all changed nodes in `CompositorScene`.
+    /// Updates focus and [`InteractionTracker`] (`:focus` vs `:focus-visible`) with zero heap
+    /// allocations, notifying registered edit handlers and dirtying changed nodes.
     pub fn set_focused_node_with_modality(
         &mut self,
         store: &NodeStore,
@@ -198,11 +289,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) {
         let node_id = node_id.filter(|&id| {
             store.is_live(id)
-                && !self.layout_tree.scene().style_cascade().is_subtree_display_none(store, id)
+                && !self
+                    .layout_tree
+                    .scene()
+                    .style_cascade()
+                    .is_subtree_display_none(store, id)
                 && !is_subtree_closed_overlay(store, id)
                 && !nve_engine::is_subtree_disabled(store, id)
         });
-        let prev = self.focus.focused_node;
+        let prev = self.focused_node;
         let prev_tracker = self.layout_tree.interaction_tracker().focused();
         let prev_modality = self.layout_tree.interaction_tracker().focus_modality();
         if prev == node_id
@@ -212,18 +307,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             return;
         }
         if prev != node_id {
-            self.focus = TextFocusState {
-                focused_node: node_id,
-                caret_byte_index: node_id
-                    .and_then(|id| self.text_input_value(store, id))
-                    .map_or(0, |s| s.len()),
-                selection_anchor: node_id
-                    .and_then(|id| self.text_input_value(store, id))
-                    .map_or(0, |s| s.len()),
-                ime_preedit: None,
-                ime_preedit_cursor: None,
-                uncontrolled_value: None,
-            };
+            self.focused_node = node_id;
+            self.table_registry
+                .for_each_edit_handler(|h| h.on_focus_changed(store, prev, node_id));
         }
         let mut dirty = [NodeId::ROOT; 4];
         let mut n = 0usize;
@@ -235,9 +321,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         };
         if prev != node_id {
             if let Some(p) = prev {
+                self.bump_plugin_epoch(p);
                 push_unique(p);
             }
             if let Some(cur) = node_id {
+                self.bump_plugin_epoch(cur);
                 push_unique(cur);
             }
         }
@@ -250,8 +338,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             push_unique(id);
         }
         if n > 0 || relayout {
-            // `relayout`: paragraph `StateRules`, a `:focus` box patch, or a top-layer re-hoist
-            // re-ran layout inside the scene; sync via the incremental layout-delta fast path.
             if relayout {
                 self.sync_frame_hooks(store, &dirty[..n]);
                 self.sync_layout_delta(store, &dirty[..n]);
@@ -273,7 +359,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     /// Returns the concatenated UTF-8 text of paragraph root `paragraph_id`.
     #[inline]
-    pub fn paragraph_text<'a>(&'a self, store: &'a NodeStore, paragraph_id: NodeId) -> Option<&'a str> {
+    pub fn paragraph_text<'a>(
+        &'a self,
+        store: &'a NodeStore,
+        paragraph_id: NodeId,
+    ) -> Option<&'a str> {
         self.layout_tree
             .scene()
             .paragraphs()
@@ -289,7 +379,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         inline_id: NodeId,
     ) -> Option<LayoutRect> {
         let para_rect = self.visual_rect_of(store, paragraph_id)?;
-        let (cl, ct, cr, _) = nve_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
+        let (cl, ct, cr, _) =
+            nve_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
         let content_w = (para_rect.width - cl - cr).max(0.0);
         let paras = self.layout_tree.scene().paragraphs()?;
         let view = paras.paragraph_view(store, paragraph_id)?;
@@ -304,55 +395,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         })
     }
 
-    pub fn set_caret_and_selection(
-        &mut self,
-        store: &NodeStore,
-        caret: usize,
-        anchor: usize,
-    ) {
-        if let Some(id) = self.focus.focused_node
-            && let Some(val) = self.text_input_value(store, id)
-        {
-            self.focus.caret_byte_index = clamp_grapheme_boundary(&val, caret);
-            self.focus.selection_anchor = clamp_grapheme_boundary(&val, anchor);
-            self.update_scene_paint_nodes(store, &[id]);
-        }
-    }
-
-    pub fn set_ime_preedit(
-        &mut self,
-        store: &NodeStore,
-        preedit: Option<String>,
-        cursor: Option<(usize, usize)>,
-    ) {
-        self.focus.ime_preedit = preedit.filter(|s| !s.is_empty());
-        self.focus.ime_preedit_cursor = cursor;
-        if let Some(id) = self.focus.focused_node {
-            self.update_scene_paint_nodes(store, &[id]);
-        }
-    }
-
-    pub fn set_uncontrolled_text_input(
-        &mut self,
-        store: &NodeStore,
-        value: Option<String>,
-        caret_byte_index: usize,
-    ) {
-        let clamped = match value.as_deref() {
-            Some(v) => clamp_grapheme_boundary(v, caret_byte_index),
-            None => self.focus.focused_node.map_or(0, |id| {
-                clamp_grapheme_boundary(raw_text_input_value(store, id), caret_byte_index)
-            }),
-        };
-        self.focus.uncontrolled_value = value;
-        self.focus.caret_byte_index = clamped;
-        self.focus.selection_anchor = clamped;
-        if let Some(id) = self.focus.focused_node {
-            self.update_scene_paint_nodes(store, &[id]);
-        }
-    }
-
-    /// Mirrors the commit's scene focus recovery into the text-editing focus state.
+    /// Mirrors the commit's scene focus recovery into `focused_node` and registered edit handlers.
     pub(crate) fn apply_focus_recovery(
         &mut self,
         store: &NodeStore,
@@ -360,22 +403,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> FocusReconcileOutcome {
         match recovery {
             FocusRecoveryResult::Moved { previous, next, .. } => {
-                let end_caret = self.text_input_value(store, next).map_or(0, |s| s.len());
-                self.focus = TextFocusState {
-                    focused_node: Some(next),
-                    caret_byte_index: end_caret,
-                    selection_anchor: end_caret,
-                    ime_preedit: None,
-                    ime_preedit_cursor: None,
-                    uncontrolled_value: None,
-                };
+                self.focused_node = Some(next);
+                self.table_registry
+                    .for_each_edit_handler(|h| h.on_focus_changed(store, previous, Some(next)));
                 let prev_live = previous.filter(|&p| p != next && store.is_live(p));
                 let mut hook_buf = [NodeId::ROOT; 2];
                 let mut hook_len = 0;
                 if let Some(p) = prev_live {
+                    self.bump_plugin_epoch(p);
                     hook_buf[hook_len] = p;
                     hook_len += 1;
                 }
+                self.bump_plugin_epoch(next);
                 hook_buf[hook_len] = next;
                 hook_len += 1;
                 self.sync_frame_hooks(store, &hook_buf[..hook_len]);
@@ -384,9 +423,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 }
             }
             FocusRecoveryResult::Cleared { previous } => {
-                self.focus = TextFocusState::default();
+                self.focused_node = None;
+                self.table_registry
+                    .for_each_edit_handler(|h| h.on_focus_changed(store, Some(previous), None));
                 let prev_live = store.is_live(previous).then_some(previous);
                 if let Some(p) = prev_live {
+                    self.bump_plugin_epoch(p);
                     self.sync_frame_hooks(store, &[p]);
                 }
                 FocusReconcileOutcome {
@@ -395,33 +437,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             }
             FocusRecoveryResult::Unchanged => {
                 let Some(id) = self
-                    .focus
                     .focused_node
                     .or_else(|| self.layout_tree.interaction_tracker().focused())
                 else {
                     return FocusReconcileOutcome::default();
                 };
-                if self.focus.focused_node == Some(id) && store.is_live(id) {
-                    if self.is_text_input(store, id) {
-                        if !raw_text_input_value(store, id).is_empty() {
-                            self.focus.uncontrolled_value = None;
-                        }
-                        let current_val = self
-                            .focus
-                            .uncontrolled_value
-                            .as_deref()
-                            .unwrap_or_else(|| raw_text_input_value(store, id));
-                        self.focus.caret_byte_index =
-                            clamp_grapheme_boundary(current_val, self.focus.caret_byte_index);
-                        self.focus.selection_anchor =
-                            clamp_grapheme_boundary(current_val, self.focus.selection_anchor);
-                    } else {
-                        self.focus.caret_byte_index = 0;
-                        self.focus.selection_anchor = 0;
-                        self.focus.ime_preedit = None;
-                        self.focus.ime_preedit_cursor = None;
-                        self.focus.uncontrolled_value = None;
-                    }
+                if self.focused_node == Some(id) && store.is_live(id) {
+                    self.table_registry
+                        .for_each_edit_handler(|h| h.on_commit_sync(store, id));
                 }
                 FocusReconcileOutcome::default()
             }

@@ -15,7 +15,7 @@ use nve_store::{
     ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, Res, Rgba, TableSlot,
     TableStorage, ValidatedWords, MAX_STATIC_TABLE_SLOTS,
 };
-use nve_tables::tables::{Layout, TextInput, Typography};
+use nve_tables::tables::Layout;
 
 use super::cache_parity_tests::{count_lit_ink, ParityPlugin};
 use super::super::*;
@@ -396,64 +396,3 @@ fn huge_plugin_node_records_one_uncapped_picture() {
     assert_eq!(buf.get_rgb(64, 64), Some((90, 180, 250)));
 }
 
-#[test]
-fn caret_snapping_clamps_inside_text_clip_at_right_edge_and_extreme_scale() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let input = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Layout>(n).width(Length::points(40.0)).height(Length::points(32.0));
-        tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
-        tx.edit::<TextInput>(n).value("A very long input string that overflows the 40px box");
-        tx.commit_into(&mut changes);
-        n
-    };
-
-    let mut backend = SkiaBackend::new();
-    for scale in [1.0f32, 1.25, 1.5, 1.75, 1000.0] {
-        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 80.0, height: 60.0, scale_factor: scale });
-        backend.commit(&store, &changes).unwrap();
-        backend.set_focused_node(&store, Some(input));
-        let box_rect = backend.layout_tree().layout_of(input).expect("input layout rect");
-        let caret = backend.ime_cursor_rect(&store).expect("focused caret rect");
-        assert!(caret.x.is_finite() && caret.y.is_finite() && caret.width.is_finite() && caret.height.is_finite());
-        assert!(
-            caret.x + caret.width <= box_rect.x + box_rect.width + 1e-4,
-            "scale={scale}: caret ({}, w={}) overhangs right edge {}",
-            caret.x, caret.width, box_rect.x + box_rect.width
-        );
-        let dl = backend.materialize_display_list();
-        let scene_caret = dl.ops.iter().rev().find_map(|op| match op {
-            PaintOp::FillRoundedRect { rect, color, .. } if *color == crate::FOCUS_RING_COLOR => Some(*rect),
-            _ => None,
-        }).expect("materialized scene caret");
-        assert!(
-            scene_caret.x + scene_caret.width <= box_rect.x + box_rect.width + 1e-4,
-            "scale={scale}: scene caret overhangs right edge"
-        );
-    }
-
-    let (padded, narrow) = {
-        let mut tx = store.tx();
-        let p = tx.create();
-        tx.edit::<Layout>(p).width(Length::points(48.0)).height(Length::points(32.0))
-            .padding_left(Length::points(8.0)).padding_right(Length::points(8.0));
-        tx.edit::<Typography>(p).font_size(14.0).color(Rgba::WHITE);
-        tx.edit::<TextInput>(p).value("Long overflowing padded input text");
-        let n = tx.create();
-        tx.edit::<Layout>(n).width(Length::points(1.0)).height(Length::points(24.0));
-        tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
-        tx.edit::<TextInput>(n).value("X");
-        tx.set_children(NodeId::ROOT, &[input, p, n]);
-        tx.commit_into(&mut changes);
-        (p, n)
-    };
-    backend.commit(&store, &changes).unwrap();
-    for node in [padded, narrow] {
-        backend.set_focused_node(&store, Some(node));
-        let caret = backend.ime_cursor_rect(&store).expect("caret");
-        assert!(caret.x.is_finite() && caret.width.is_finite() && caret.height.is_finite());
-    }
-}

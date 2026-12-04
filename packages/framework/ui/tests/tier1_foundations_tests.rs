@@ -14,7 +14,8 @@ use std::cell::{Cell, RefCell};
 
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_headless::HeadlessBackend;
-use nve_backend_web::{InputSyncTracker, WebBackend};
+use nve_backend_web::WebBackend;
+use nve_text_input_web::{InputSyncTracker, TextInputWebSystem};
 use nve_tables::tables::{TextContent, TextInput};
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::*;
@@ -43,6 +44,7 @@ impl DualHarness {
         let mut headless = HeadlessBackend::new();
         headless.set_viewport(SurfaceId::ROOT, vp);
         let mut web = WebBackend::new();
+        web.register_table_system(TextInputWebSystem::new());
         web.set_viewport(SurfaceId::ROOT, vp);
         let mut h = Self {
             surface: DioxusSurface::new(SurfaceId::ROOT, root),

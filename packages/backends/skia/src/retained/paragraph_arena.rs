@@ -324,7 +324,7 @@ pub(crate) fn lift_inline_to_paragraph<L: StoreLayoutEngine>(
 pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &nve_backend_headless::HeadlessBackend<L>,
-    focus: &crate::TextFocusState,
+    focused_node: Option<NodeId>,
     frame_hooks: &crate::frame_hook::SkiaFrameHooks,
     id: NodeId,
     resolved_text: ResolvedChunkText,
@@ -336,7 +336,7 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     if runs.is_empty() || paragraph_text_str(&view).is_empty() {
         return None;
     }
-    let has_focused = has_focused_inline_run(store, id, runs, focus.focused_node);
+    let has_focused = has_focused_inline_run(store, id, runs, focused_node);
     let text_color_hooked = frame_hooks.overrides_text_color(id);
     if is_plain_single_run_paragraph(
         store,
@@ -354,7 +354,7 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
         id,
         &view,
         span,
-        focus.focused_node,
+        focused_node,
         text_color_hooked.then_some((id, resolved_text.text_color)),
     );
     Some(snap)
@@ -364,13 +364,13 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
 pub(crate) fn build_oracle_paragraph_op<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &nve_backend_headless::HeadlessBackend<L>,
-    focus: &crate::TextFocusState,
+    focused_node: Option<NodeId>,
     frame_hooks: &crate::frame_hook::SkiaFrameHooks,
     id: NodeId,
     rect: nve_engine::LayoutRect,
     resolved_text: ResolvedChunkText,
 ) -> Option<crate::PaintOp> {
-    let para = build_oracle_paragraph(store, layout_tree, focus, frame_hooks, id, resolved_text)?;
+    let para = build_oracle_paragraph(store, layout_tree, focused_node, frame_hooks, id, resolved_text)?;
     let (cl, ct, cr, cb) = nve_layout::paragraph_content_insets(store, id, rect.width);
     let content_rect = nve_engine::LayoutRect {
         x: rect.x + cl,
@@ -539,7 +539,7 @@ impl CompositorScene {
             {
                 let slot = *para_slot as usize;
                 if let Some(entry) = self.arenas.paragraphs.get_mut(slot) {
-                    entry.update_from_view(env.store, id, &view, span, env.focus.focused_node, None);
+                    entry.update_from_view(env.store, id, &view, span, env.focused_node, None);
                     *paint_hash = entry.paint_hash;
                 }
             }

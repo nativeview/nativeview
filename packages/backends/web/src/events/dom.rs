@@ -5,28 +5,97 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use std::sync::Arc;
+
+use nve_abi::hash::HashMap;
 use nve_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TextInputEvent,
-    TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs,
 };
-use nve_tables::tables::{Interaction, Scroll, TextInput};
-use nve_store::NveTable;
+use nve_store::TableSlot;
+use nve_tables::tables::{Interaction, Scroll};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::{
     collect_ancestors, is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
-    notify_event, now_us, read_dom_input_value, should_intercept_anchor_click, target_to_element,
-    DomListenerGuard, WebEventState,
+    notify_event, now_us, should_intercept_anchor_click, target_to_element, DomListenerGuard,
+    WebEventState,
 };
-use crate::input_attrs::{
-    web_composition_cancel_on_blur, web_composition_end, web_composition_start,
-    web_composition_update, ImeCompositionGuard, InputSyncTracker,
-};
-use crate::key_events::{parse_dom_node_id, WebKeyHooks};
+use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::pointer_dom::ActivePointerCapture;
+use crate::table_system::{WebTableRegistry, WebTableSystem};
 
 pub(crate) use crate::events::EventSinks;
+
+/// Public handle handed to [`WebTableSystem::sync_root_listeners`] and
+/// [`WebTableSystem::handle_key_before_app`] to emit events and inspect event state.
+#[derive(Clone)]
+pub struct WebRootEventSinks {
+    pub(crate) inner: EventSinks,
+}
+
+impl WebRootEventSinks {
+    #[inline]
+    pub fn emit(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
+        self.inner.emit(push);
+    }
+
+    #[inline]
+    pub fn find<'c>(
+        &self,
+        chain: &'c [(NodeId, web_sys::Element)],
+        pred: impl Fn(&WebEventState, NodeId) -> bool,
+    ) -> Option<&'c (NodeId, web_sys::Element)> {
+        self.inner.find(chain, pred)
+    }
+
+    #[inline]
+    pub fn state(&self) -> &Rc<RefCell<WebEventState>> {
+        &self.inner.state
+    }
+}
+
+/// Context passed into [`WebTableSystem::sync_root_listeners`] so capability plugins attach and
+/// detach lazy root DOM listeners on `0 -> 1` / `1 -> 0` subscriber transitions.
+pub struct WebRootEventsCtx<'a> {
+    pub root: &'a web_sys::Element,
+    pub sinks: WebRootEventSinks,
+    pub state: &'a WebEventState,
+    guards: &'a mut Vec<DomListenerGuard>,
+}
+
+impl<'a> WebRootEventsCtx<'a> {
+    #[inline]
+    pub fn is_attached(&self) -> bool {
+        !self.guards.is_empty()
+    }
+
+    #[inline]
+    pub fn detach(&mut self) {
+        self.guards.clear();
+    }
+
+    pub fn on_root(
+        &mut self,
+        name: &'static str,
+        capture: bool,
+        cb: impl Fn(web_sys::Event) + 'static,
+    ) {
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+        self.guards
+            .push(DomListenerGuard::attach(self.root.clone().into(), name, capture, cb));
+    }
+}
+
+/// Context passed into [`WebTableSystem::handle_key_before_app`] for pre-`KeyDown` control actions
+/// (such as single-line Enter submit).
+pub struct WebKeyBeforeAppCtx<'a> {
+    pub ev: &'a web_sys::Event,
+    pub target: Option<&'a web_sys::Element>,
+    pub chain: &'a [(NodeId, web_sys::Element)],
+    pub sinks: WebRootEventSinks,
+    pub down: &'a WebKeyDown<'a>,
+}
 
 impl EventSinks {
     /// Pushes events through `push(queue, surface, now)`, then notifies the host. The queue
@@ -101,23 +170,21 @@ impl EventSinks {
 pub(crate) struct RootEventDelegator {
     root: web_sys::Element,
     sinks: EventSinks,
-    input_sync: Rc<RefCell<InputSyncTracker>>,
-    ime: Rc<ImeCompositionGuard>,
     key_hooks: Rc<WebKeyHooks>,
+    control_systems: Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+    synced_registry_rev: u32,
+    plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
     programmatic_scroll_guard: Rc<RefCell<nve_abi::hash::HashMap<NodeId, (i32, i32)>>>,
     active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
     /// `click` delegate plus the `mousedown` keep-focus guard (`data-nve-keep-focus` press
     /// targets are pressable, so both live exactly while any `Press` listener does).
     click: Option<[DomListenerGuard; 2]>,
-    /// `input` + `compositionstart` / `compositionupdate` / `compositionend`.
-    input: Option<[DomListenerGuard; 4]>,
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
     scroll: Option<DomListenerGuard>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
-    submit: Option<DomListenerGuard>,
     /// `pointerdown`, `pointerup`, `pointercancel`, `lostpointercapture`.
     pointer_core: Option<[DomListenerGuard; 4]>,
     /// Lazy `pointermove` listener attached only while a `PointerMove` subscriber exists.
@@ -151,19 +218,18 @@ impl RootEventDelegator {
         Self {
             root,
             sinks: backend.event_sinks(),
-            input_sync: Rc::clone(&backend.input_sync),
-            ime: Rc::clone(&backend.ime_guard),
             key_hooks: Rc::clone(&backend.key_hooks),
+            control_systems: Rc::new(RefCell::new(Vec::new())),
+            synced_registry_rev: u32::MAX,
+            plugin_listeners: HashMap::default(),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
             active_capture: Rc::new(RefCell::new(None)),
             entered_chain: Rc::new(RefCell::new(Vec::new())),
             click: None,
-            input: None,
             focusin: None,
             focusout: None,
             scroll: None,
             keydown: None,
-            submit: None,
             pointer_core: None,
             pointer_move: None,
             pointer_hover: None,
@@ -180,12 +246,13 @@ impl RootEventDelegator {
         suspended: bool,
         st: &WebEventState,
         live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+        registry: &WebTableRegistry,
     ) {
         if self.suspended == suspended {
             return;
         }
         self.suspended = suspended;
-        self.sync_listeners(st, live_elements);
+        self.sync_listeners(st, live_elements, registry);
     }
 
     #[inline]
@@ -232,19 +299,47 @@ impl RootEventDelegator {
         &mut self,
         st: &WebEventState,
         live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+        registry: &WebTableRegistry,
     ) {
+        if self.synced_registry_rev != registry.revision() {
+            let mut list = self.control_systems.borrow_mut();
+            list.clear();
+            let mask = registry.value_control_mask();
+            if mask != 0 {
+                registry.for_each_in_mask(mask, |sys| list.push(Arc::clone(sys)));
+            }
+            self.synced_registry_rev = registry.revision();
+        }
+        let mut any_control_active = st.value_control_count > 0;
+        let control_mask = registry.value_control_mask();
+        if control_mask != 0 {
+            registry.for_each_in_mask(control_mask, |sys| {
+                let slot = sys.slot();
+                if st.has_active_slot(slot) {
+                    any_control_active = true;
+                }
+                let guards = self.plugin_listeners.entry(slot).or_default();
+                let mut ctx = WebRootEventsCtx {
+                    root: &self.root,
+                    sinks: WebRootEventSinks {
+                        inner: self.sinks.clone(),
+                    },
+                    state: st,
+                    guards,
+                };
+                sys.sync_root_listeners(&mut ctx);
+            });
+        }
+
         let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press);
-        let want_input = st.input_count > 0 || st.tracker.active_mask(TextInput::slot()) != 0;
         let want_focusin = st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus);
         let want_focusout =
-            st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || want_input;
+            st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || any_control_active;
         let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
-        let want_submit =
-            st.tracker.has_active_of::<TextInput>(TextInputEvent::Submit) || st.input_count > 0;
         let want_keydown = !self.suspended
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
                 || st.global_key_target_count > 0
-                || want_submit
+                || any_control_active
                 || self.key_hooks.has_active_interceptors());
         let want_pointer_core = st.capture_count > 0
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
@@ -261,16 +356,6 @@ impl RootEventDelegator {
             want_click,
             [self.attach_click(), self.attach_keep_focus_mousedown()]
         );
-        sync_listener_slot!(
-            self.input,
-            want_input,
-            [
-                self.attach_input(),
-                self.attach_comp_start(),
-                self.attach_comp_update(),
-                self.attach_comp_end(),
-            ]
-        );
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
         sync_listener_slot!(self.scroll, want_scroll, self.attach_scroll());
@@ -280,11 +365,10 @@ impl RootEventDelegator {
             self.keydown = crate::key_events::attach_keydown(
                 &self.root,
                 &self.sinks,
-                &self.ime,
+                &self.control_systems,
                 &self.key_hooks,
             );
         }
-        sync_listener_slot!(self.submit, want_submit, self.attach_submit());
         if !want_pointer_core {
             let active = self.active_capture.borrow_mut().take();
             self.pointer_core = None;
@@ -419,81 +503,6 @@ impl RootEventDelegator {
         })
     }
 
-    fn attach_input(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        let sync = Rc::clone(&self.input_sync);
-        let ime = Rc::clone(&self.ime);
-        self.on_root("input", false, move |ev| {
-            if ime.should_suppress_input() {
-                return;
-            }
-            let Some(el) = target_to_element(ev.target()) else { return };
-            let chain = collect_ancestors(&el, &r);
-            let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                st.is_input(id) || st.listens::<TextInput>(id, TextInputEvent::Change)
-            }) else {
-                return;
-            };
-            let value = read_dom_input_value(target_el);
-            // Bind first: the tracker borrow must end before the host callback runs.
-            let changed = sync.borrow_mut().on_input_event(*id, value, false);
-            if let Some(changed) = changed {
-                sinks.emit(|q, sid, ts| q.push_text_change(sid, *id, ts, &changed));
-            }
-        })
-    }
-
-    fn attach_comp_start(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        let ime = Rc::clone(&self.ime);
-        self.on_root("compositionstart", false, move |ev| {
-            let Some(el) = target_to_element(ev.target()) else { return };
-            if let Some(&(id, _)) = collect_ancestors(&el, &r).first() {
-                sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, id, ts, q));
-            }
-        })
-    }
-
-    fn attach_comp_update(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        let ime = Rc::clone(&self.ime);
-        self.on_root("compositionupdate", false, move |ev| {
-            let Some(el) = target_to_element(ev.target()) else { return };
-            if let Some(&(id, _)) = collect_ancestors(&el, &r).first() {
-                let data = composition_data(&ev);
-                sinks.emit(|q, sid, ts| web_composition_update(&ime, sid, id, ts, &data, q));
-            }
-        })
-    }
-
-    fn attach_comp_end(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        let sync = Rc::clone(&self.input_sync);
-        let ime = Rc::clone(&self.ime);
-        self.on_root("compositionend", false, move |ev| {
-            let Some(el) = target_to_element(ev.target()) else { return };
-            if let Some((id, target_el)) = collect_ancestors(&el, &r).first() {
-                let committed = composition_data(&ev);
-                let full = read_dom_input_value(target_el);
-                sinks.emit(|q, sid, ts| {
-                    web_composition_end(
-                        &ime,
-                        &mut sync.borrow_mut(),
-                        sid,
-                        *id,
-                        ts,
-                        &committed,
-                        full,
-                        q,
-                    );
-                });
-            }
-        })
-    }
 
     fn attach_focusin(&self) -> DomListenerGuard {
         let r = self.root.clone();
@@ -523,7 +532,7 @@ impl RootEventDelegator {
     fn attach_focusout(&self) -> DomListenerGuard {
         let r = self.root.clone();
         let sinks = self.sinks.clone();
-        let ime = Rc::clone(&self.ime);
+        let controls = Rc::clone(&self.control_systems);
         self.on_root("focusout", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
             if !crate::events::owned_target(&el, &r) {
@@ -534,13 +543,16 @@ impl RootEventDelegator {
             let blur_id = sinks
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Blur))
                 .map(|&(id, _)| id);
-            let composing = chain.first().map(|&(id, _)| id).filter(|_| ime.is_composing());
+            let any_composing = controls.borrow().iter().any(|s| s.is_composing());
+            let composing = chain.first().map(|&(id, _)| id).filter(|_| any_composing);
             if composing.is_none() && blur_id.is_none() {
                 return;
             }
             sinks.emit(|q, sid, ts| {
                 if let Some(id) = composing {
-                    web_composition_cancel_on_blur(&ime, sid, id, ts, q);
+                    for sys in controls.borrow().iter() {
+                        sys.on_focusout_cancel(id, sid, ts, q);
+                    }
                 }
                 if let Some(id) = blur_id {
                     q.push_blur(sid, id, ts);
@@ -576,30 +588,4 @@ impl RootEventDelegator {
         })
     }
 
-    fn attach_submit(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        self.on_root("submit", false, move |ev| {
-            let Some(el) = target_to_element(ev.target()) else { return };
-            let chain = collect_ancestors(&el, &r);
-            let Some(&(id, _)) = sinks
-                .find(&chain, |st, id| st.listens::<TextInput>(id, TextInputEvent::Submit))
-            else {
-                return;
-            };
-            ev.prevent_default();
-            let val = el
-                .query_selector("input,textarea,select")
-                .ok()
-                .flatten()
-                .map_or_else(|| read_dom_input_value(&el), |ctrl| read_dom_input_value(&ctrl));
-            sinks.emit(|q, sid, ts| q.push_submit(sid, id, ts, &val));
-        })
-    }
-}
-
-fn composition_data(ev: &web_sys::Event) -> String {
-    ev.dyn_ref::<web_sys::CompositionEvent>()
-        .and_then(web_sys::CompositionEvent::data)
-        .unwrap_or_default()
 }

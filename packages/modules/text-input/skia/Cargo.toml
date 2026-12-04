@@ -1,0 +1,29 @@
+[package]
+name = "nve-text-input-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Skia SkiaTableSystem + SkiaEditHandler leaf adapter for nve.text_input (direct-paint caret/selection/placeholder/password/IME and interactive UAX #29 editing)."
+
+[features]
+default = []
+skia-metal = ["nve-backend-skia/skia-metal"]
+skia-vulkan = ["nve-backend-skia/skia-vulkan"]
+skia-d3d = ["nve-backend-skia/skia-d3d"]
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-backend-skia = { workspace = true }
+nve-engine = { workspace = true }
+nve-store = { workspace = true }
+nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
+skia-safe = { workspace = true }
+
+[dev-dependencies]
+nve-backend-skia-desktop = { workspace = true }
+nve-test-support = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true

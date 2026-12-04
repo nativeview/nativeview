@@ -15,7 +15,6 @@ pub mod events;
 pub mod html;
 #[cfg(feature = "hydrate")]
 pub mod hydrate;
-pub mod input_attrs;
 pub mod overlay_anchor;
 pub mod sanitize;
 #[cfg(feature = "ssr")]
@@ -87,12 +86,15 @@ pub use nve_engine::drag::{
 pub use events::{
     find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
     is_same_origin_http_href, is_same_page_hash_href, resolve_pointerdown_dispatch,
-    should_intercept_anchor_click, ImeCompositionGuard, InputSyncTracker, WebEventState,
-    NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED, NODE_KIND_GLOBAL_KEY_TARGET, NODE_KIND_INPUT,
-    NODE_KIND_LINK,
+    should_intercept_anchor_click, WebEventState, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
+    NODE_KIND_GLOBAL_KEY_TARGET, NODE_KIND_LINK, NODE_KIND_VALUE_CONTROL,
 };
 #[cfg(target_arch = "wasm32")]
-pub use events::{find_owned_by_id, owned_target};
+pub use events::{
+    collect_ancestors, find_owned_by_id, now_us, owned_target, target_to_element, DomListenerGuard,
+};
+#[cfg(target_arch = "wasm32")]
+pub use events_dom::{WebKeyBeforeAppCtx, WebRootEventSinks, WebRootEventsCtx};
 pub use html::push_attr_escaped;
 #[cfg(feature = "ssr")]
 pub use html::{
@@ -158,8 +160,6 @@ pub struct WebBackend {
     pub(crate) stylesheet: StyleSheetCache,
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) event_state: Rc<RefCell<WebEventState>>,
-    pub(crate) input_sync: Rc<RefCell<InputSyncTracker>>,
-    pub(crate) ime_guard: Rc<ImeCompositionGuard>,
     pub(crate) keyboard_insets: Rc<Cell<KeyboardInsets>>,
     pub(crate) on_keyboard_insets: Rc<RefCell<Option<visual_viewport::KeyboardInsetsCallback>>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
@@ -172,8 +172,6 @@ pub struct WebBackend {
     pub(crate) native_dom: Option<hydrate_native::NativeDom>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) hydrate_root: Option<web_sys::Element>,
-    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-    pub(crate) deferred_controls: nve_abi::hash::HashSet<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) mount_root: Option<web_sys::Element>,
     #[cfg(target_arch = "wasm32")]
@@ -271,8 +269,6 @@ impl WebBackend {
             stylesheet: StyleSheetCache::new(),
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
             event_state: Rc::new(RefCell::new(WebEventState::new())),
-            input_sync: Rc::new(RefCell::new(InputSyncTracker::new())),
-            ime_guard: Rc::new(ImeCompositionGuard::new()),
             keyboard_insets: Rc::new(Cell::new(KeyboardInsets::default())),
             on_keyboard_insets: Rc::new(RefCell::new(None)),
             on_event: Rc::new(RefCell::new(None)),
@@ -285,8 +281,6 @@ impl WebBackend {
             native_dom: None,
             #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
             hydrate_root: None,
-            #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-            deferred_controls: nve_abi::hash::HashSet::default(),
             #[cfg(target_arch = "wasm32")]
             mount_root: None,
             #[cfg(target_arch = "wasm32")]
@@ -427,8 +421,6 @@ impl WebBackend {
     #[inline]
     pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
     #[inline]
-    pub fn ime_guard(&self) -> &ImeCompositionGuard { &self.ime_guard }
-    #[inline]
     pub fn with_pending_events<R>(&mut self, f: impl FnOnce(&mut EventBatchBuf) -> R) -> R {
         f(&mut self.pending_events.borrow_mut())
     }
@@ -451,10 +443,17 @@ impl WebBackend {
     }
 
     fn sync_event_state(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        for &removed in &changes.removed {
-            self.input_sync.borrow_mut().remove(removed);
+        let control_mask = self.renderer.registry().value_control_mask();
+        {
+            let mut st = self.event_state.borrow_mut();
+            for sys in self.renderer.registry().iter() {
+                if let Some(word) = sys.tracked_events_word() {
+                    st.tracker.track_slot(sys.slot(), word);
+                }
+            }
+            st.sync_with_controls(store, changes, control_mask, |_, _, _| {});
         }
-        self.event_state.borrow_mut().sync(store, changes, |_, _, _| {});
+        self.sync_dom_listeners();
     }
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions
@@ -462,7 +461,11 @@ impl WebBackend {
     pub(crate) fn sync_dom_listeners(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mut delegator) = self.delegated_events {
-            delegator.sync_listeners(&self.event_state.borrow(), &self.live_elements);
+            delegator.sync_listeners(
+                &self.event_state.borrow(),
+                &self.live_elements,
+                self.renderer.registry(),
+            );
         }
     }
 }

@@ -73,6 +73,7 @@ dev = [
     "dep:nve-date-text-web",
     "dep:nve-image-web",
     "dep:nve-svg-web",
+    "dep:nve-text-input-web",
     "web-host-services",
 ]
 # Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
@@ -90,6 +91,7 @@ nve-canvas-web = { workspace = true, optional = true }
 nve-date-text-web = { workspace = true, optional = true }
 nve-image-web = { workspace = true, optional = true }
 nve-svg-web = { workspace = true, optional = true }
+nve-text-input-web = { workspace = true, optional = true }
 nve-motion-web = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }

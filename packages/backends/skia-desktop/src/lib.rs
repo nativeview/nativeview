@@ -19,7 +19,7 @@ pub mod text_exchange;
 
 pub use app::{adapters as app_adapters, hot_reload_client, hot_slot as hot_app_slot};
 pub use host::{bridge as host_bridge, core_services, multi_window, window_host};
-pub use input::text_edit;
+pub use pointer::helpers::cursor_kind_to_winit;
 #[cfg(target_os = "macos")]
 pub use surface::macos_objc;
 pub use surface::{physical_size, recovery};

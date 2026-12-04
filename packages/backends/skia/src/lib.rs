@@ -21,7 +21,11 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-pub(crate) use text::{cache as text_cache, input as text_input};
+pub(crate) use text::cache as text_cache;
+pub use text::edit_host::{
+    A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
+    SkiaEditCtx, SkiaEditHandler,
+};
 pub use text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
@@ -60,7 +64,6 @@ pub(crate) fn next_plugin_epoch() -> u64 {
 }
 
 
-pub use nve_engine::editing::TextFocusState;
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use frame_hook::{NodeTargets, SkiaFrameHook, SkiaFrameHooks, TargetsOf};
 pub use gpu::d3d12::D3D12SwapchainConfig;
@@ -126,7 +129,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
-    pub(crate) focus: TextFocusState,
+    pub(crate) focused_node: Option<NodeId>,
     pub(crate) frame_hooks: SkiaFrameHooks,
     pub(crate) table_registry: SkiaTableRegistry,
     pub(crate) table_events: EventBatchBuf,
@@ -167,7 +170,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: Viewport::default(),
             viewport_dirty: true,
             text_engine,
-            focus: TextFocusState::default(),
+            focused_node: None,
             frame_hooks: SkiaFrameHooks::default(),
             table_registry: SkiaTableRegistry::new(),
             table_events: EventBatchBuf::new(),
@@ -217,7 +220,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: self.viewport,
             viewport_dirty: true,
             text_engine: self.text_engine,
-            focus: self.focus,
+            focused_node: self.focused_node,
             frame_hooks: self.frame_hooks,
             table_registry: self.table_registry,
             table_events: self.table_events,
@@ -273,14 +276,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Returns `true` if `id` itself is effectively `display: none` (including `StateRules`
-    /// overrides and `InputKind::Hidden`).
+    /// overrides).
     #[inline]
     pub fn is_node_display_none_effective(&self, store: &NodeStore, id: NodeId) -> bool {
         display_list::is_node_display_none_effective(store, &self.layout_tree, id)
     }
 
     /// Returns `true` if `id` itself is effectively `display: contents` (including `StateRules`
-    /// overrides) and is neither root nor `InputKind::Hidden`.
+    /// overrides) and is not root.
     #[inline]
     pub fn is_node_display_contents_effective(&self, store: &NodeStore, id: NodeId) -> bool {
         display_list::is_node_display_contents_effective(store, &self.layout_tree, id)
@@ -516,7 +519,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.display_list.ops.clear();
         self.scene.clear();
         self.viewport_dirty = true;
-        self.focus = TextFocusState::default();
+        self.focused_node = None;
         self.frame_hooks.reset();
         self.table_registry.reset();
         self.table_events.clear();

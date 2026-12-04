@@ -209,6 +209,7 @@ fn desktop_session_accesskit_full_sync_actions_scroll_and_reload_epoch_invalidat
         ColorRgba::BLACK,
         false,
     );
+    crate::host_services::register_shell_skia_capabilities(session.replica_mut().backend_mut());
     session.render_and_rasterize().expect("initial render");
 
     let mut bridge = AccessKitTreeBridge::new();
@@ -660,6 +661,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
         ColorRgba::BLACK,
         false,
     );
+    crate::host_services::register_shell_skia_capabilities(session.replica_mut().backend_mut());
     session.replica_mut().backend_mut().register_frame_hook(StepTransformHook {
         target: anim_id,
         steps: vec![(12.0, 1.0), (0.0, 1.0), (0.0, 0.5)],

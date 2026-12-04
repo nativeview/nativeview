@@ -80,6 +80,8 @@ pub struct WebStoreRenderer {
     /// $O(N)$ instead of $O(N \cdot D)$; cleared once per commit in `drain_connected_sync`).
     #[cfg(any(target_arch = "wasm32", test))]
     connected_visited: nve_abi::hash::HashSet<NodeId>,
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+    pub(crate) deferred_controls: nve_abi::hash::HashSet<NodeId>,
     pub events: EventBatchBuf,
     pub composite_fast_lane_hits: u64,
     pub full_style_rebuilds: u64,
@@ -272,6 +274,7 @@ impl WebStoreRenderer {
                         slot,
                         id_scope,
                         false,
+                        false,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&id)),
                     );
@@ -288,6 +291,7 @@ impl WebStoreRenderer {
         current_slot: TableSlot,
         id_scope: Option<&'a str>,
         is_retagged: bool,
+        hydration_deferred: bool,
         #[cfg(target_arch = "wasm32")] live_element: Option<&'a web_sys::Element>,
     ) -> WebSystemCommitCtx<'a> {
         WebSystemCommitCtx {
@@ -300,6 +304,7 @@ impl WebStoreRenderer {
             #[cfg(target_arch = "wasm32")]
             live_element,
             is_retagged,
+            hydration_deferred,
             #[cfg(not(target_arch = "wasm32"))]
             track_connected_sync: self.track_connected_sync,
             connected_sync: &mut self.connected_sync,
@@ -328,6 +333,7 @@ impl WebStoreRenderer {
                     let mut ctx = self.commit_ctx(
                         tc.slot,
                         id_scope,
+                        false,
                         false,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&nid)),
@@ -364,7 +370,11 @@ impl WebStoreRenderer {
         };
         #[cfg(not(any(target_arch = "wasm32", test)))]
         let is_retagged = false;
-        let mut ctx = self.commit_ctx(slot, id_scope, is_retagged, #[cfg(target_arch = "wasm32")] live_elements.and_then(|m| m.get(&nid)));
+        #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+        let hydration_deferred = self.deferred_controls.contains(&nid);
+        #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+        let hydration_deferred = false;
+        let mut ctx = self.commit_ctx(slot, id_scope, is_retagged, hydration_deferred, #[cfg(target_arch = "wasm32")] live_elements.and_then(|m| m.get(&nid)));
         sys.commit_node(&mut ctx, store, nid, dirty_words);
     }
 

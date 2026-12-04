@@ -570,6 +570,7 @@ fn native_docs_site_module_renders_on_skia_backend_and_preserves_route_snapshot(
     let mut skia = SkiaBackend::new();
     skia.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
     skia.register_table_system(nve_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nve_text_input_skia::TextInputSkiaSystem::new());
     skia.set_viewport(
         SurfaceId::ROOT,
         Viewport {

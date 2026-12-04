@@ -55,7 +55,6 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/skia/src/retained/replay/skia.rs", "canvas", 2, "replays retained layers onto an SkCanvas; not the nve.canvas capability"),
     shares_word("packages/backends/skia/src/table_system.rs", "canvas", 2, "the SkCanvas handle SkiaTableSystem leaves paint into; the paint seam itself"),
     shares_word("packages/backends/web/src/aria.rs", "accessibility", 3, "emits core semantics as ARIA for SSR and the DOM; backends cannot depend on modules"),
-    shares_word("packages/backends/web/src/input_attrs.rs", "blur", 1, "cancels IME composition on the DOM blur event; focus glue, not the blur module"),
     shares_word("packages/backends/web/src/snapshot.rs", "storage", 7, "instant-snapshot persistence through window.localStorage, not the nve.storage capability"),
 ];
 

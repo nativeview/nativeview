@@ -61,7 +61,7 @@ pub(crate) fn is_node_display_contents_effective<L: StoreLayoutEngine>(
 }
 
 /// Returns `true` if `id` or any ancestor up to root is effectively `display: none` (including
-/// `StateRules` pseudo-state overrides and `InputKind::Hidden`).
+/// `StateRules` pseudo-state overrides).
 #[inline]
 pub(crate) fn is_subtree_display_none_effective<L: StoreLayoutEngine>(
     store: &NodeStore,

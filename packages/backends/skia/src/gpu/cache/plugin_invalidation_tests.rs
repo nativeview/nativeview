@@ -524,24 +524,6 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
         .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
         .expect("fontless non-finite ops must not panic");
 
-    // Exercise NaN caret geometry snapping (must return finite zero rect without panicking).
-    let caret = crate::text_input::compute_ime_cursor_rect(
-        &fontless,
-        "Hello",
-        2,
-        None,
-        14.0,
-        400,
-        false,
-        all_nan_rect,
-        f32::NAN,
-    );
-    assert!(
-        caret.x.is_finite()
-            && caret.y.is_finite()
-            && caret.width.is_finite()
-            && caret.height.is_finite()
-    );
     let snapped = crate::retained::replay::snap_world_rect(
         all_nan_rect,
         f32::NAN,

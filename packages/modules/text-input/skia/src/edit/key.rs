@@ -1,0 +1,289 @@
+//! Focused keyboard editing handler for [`crate::TextInputSkiaSystem`].
+
+use nve_abi::{NodeId, TextInputEvent};
+use nve_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, SkiaEditCtx};
+use nve_engine::editing::clamp_grapheme_boundary;
+
+use super::ops::{
+    apply_text_change, classify_edit_key, delete_backward, delete_forward, effective_value,
+    insert_text_at, move_caret_visual, sanitize_pasted_multiline, sanitize_pasted_single_line,
+    FocusedKeyAction,
+};
+use crate::geometry::{is_multiline_node, is_secure_node};
+use crate::TextInputSkiaState;
+
+pub(crate) fn handle_key_inner(
+    st: &mut TextInputSkiaState,
+    ctx: &mut SkiaEditCtx<'_>,
+    node: NodeId,
+    key: EditKeyInput<'_>,
+    clipboard: &mut dyn EditTextExchange,
+) -> EditKeyOutcome {
+    let current = effective_value(st, ctx.store, node).unwrap_or_default();
+    let caret = st.focus.caret_byte_index;
+    let anchor = st.focus.selection_anchor;
+    let selection = st.focus.selection_range();
+    let selected_slice = selection
+        .and_then(|(s, e)| current.get(s..e))
+        .map(str::to_owned);
+    let composing = st.focus.ime_preedit.is_some();
+
+    match classify_edit_key(key) {
+        FocusedKeyAction::Insert(inserted) => {
+            let (next_val, next_caret) = insert_text_at(&current, caret, selection, &inserted);
+            apply_text_change(st, ctx, node, next_val, next_caret, composing.then_some(""));
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::Backspace => {
+            if composing {
+                st.focus.ime_preedit = None;
+                st.focus.ime_preedit_cursor = None;
+                st.bump_focus_gen();
+                ctx.events.push_composition(
+                    ctx.surface_id,
+                    node,
+                    ctx.timestamp,
+                    TextInputEvent::CompositionEnd,
+                    "",
+                );
+                return EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                };
+            }
+            let Some((next_val, next_caret)) = delete_backward(&current, caret, selection) else {
+                return EditKeyOutcome::Ignored;
+            };
+            apply_text_change(st, ctx, node, next_val, next_caret, None);
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::Delete => {
+            let Some((next_val, next_caret)) = delete_forward(&current, caret, selection) else {
+                return EditKeyOutcome::Ignored;
+            };
+            apply_text_change(st, ctx, node, next_val, next_caret, None);
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::MoveLeft => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
+            let next_caret = match selection {
+                Some((s, _)) => s,
+                None => move_caret_visual(ctx.text_engine, &current, caret, -1),
+            };
+            let changed = next_caret != caret || selection.is_some();
+            let clamped = clamp_grapheme_boundary(&current, next_caret);
+            st.focus.caret_byte_index = clamped;
+            st.focus.selection_anchor = clamped;
+            if changed {
+                st.bump_focus_gen();
+                EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                }
+            } else {
+                EditKeyOutcome::Ignored
+            }
+        }
+        FocusedKeyAction::MoveRight => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
+            let next_caret = match selection {
+                Some((_, e)) => e,
+                None => move_caret_visual(ctx.text_engine, &current, caret, 1),
+            };
+            let changed = next_caret != caret || selection.is_some();
+            let clamped = clamp_grapheme_boundary(&current, next_caret);
+            st.focus.caret_byte_index = clamped;
+            st.focus.selection_anchor = clamped;
+            if changed {
+                st.bump_focus_gen();
+                EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                }
+            } else {
+                EditKeyOutcome::Ignored
+            }
+        }
+        FocusedKeyAction::MoveHome => {
+            let changed = caret != 0 || selection.is_some();
+            st.focus.caret_byte_index = 0;
+            st.focus.selection_anchor = 0;
+            if changed {
+                st.bump_focus_gen();
+                EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                }
+            } else {
+                EditKeyOutcome::Ignored
+            }
+        }
+        FocusedKeyAction::MoveEnd => {
+            let end = current.len();
+            let changed = caret != end || selection.is_some();
+            st.focus.caret_byte_index = end;
+            st.focus.selection_anchor = end;
+            if changed {
+                st.bump_focus_gen();
+                EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                }
+            } else {
+                EditKeyOutcome::Ignored
+            }
+        }
+        FocusedKeyAction::SelectLeft => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
+            let next_caret = move_caret_visual(ctx.text_engine, &current, caret, -1);
+            if next_caret == caret {
+                return EditKeyOutcome::Ignored;
+            }
+            st.focus.caret_byte_index = clamp_grapheme_boundary(&current, next_caret);
+            st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
+            st.bump_focus_gen();
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::SelectRight => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
+            let next_caret = move_caret_visual(ctx.text_engine, &current, caret, 1);
+            if next_caret == caret {
+                return EditKeyOutcome::Ignored;
+            }
+            st.focus.caret_byte_index = clamp_grapheme_boundary(&current, next_caret);
+            st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
+            st.bump_focus_gen();
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::SelectHome => {
+            if caret == 0 {
+                return EditKeyOutcome::Ignored;
+            }
+            st.focus.caret_byte_index = 0;
+            st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
+            st.bump_focus_gen();
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::SelectEnd => {
+            let end = current.len();
+            if caret == end {
+                return EditKeyOutcome::Ignored;
+            }
+            st.focus.caret_byte_index = end;
+            st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
+            st.bump_focus_gen();
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::SelectAll => {
+            let end = current.len();
+            st.focus.caret_byte_index = end;
+            st.focus.selection_anchor = 0;
+            st.bump_focus_gen();
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::Copy => {
+            if is_secure_node(ctx.store, node) {
+                return EditKeyOutcome::Ignored;
+            }
+            if let Some(selected) = selected_slice {
+                clipboard.set_text(&selected);
+                return EditKeyOutcome::Consumed {
+                    visual_changed: false,
+                };
+            }
+            EditKeyOutcome::Ignored
+        }
+        FocusedKeyAction::Cut => {
+            let Some((s, e)) = selection else {
+                return EditKeyOutcome::Ignored;
+            };
+            if !is_secure_node(ctx.store, node)
+                && let Some(selected) = selected_slice
+            {
+                clipboard.set_text(&selected);
+            }
+            let Some((next_val, next_caret)) = delete_backward(&current, caret, Some((s, e)))
+            else {
+                return EditKeyOutcome::Ignored;
+            };
+            apply_text_change(st, ctx, node, next_val, next_caret, None);
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::Paste => {
+            let Some(raw_clip) = clipboard.get_text() else {
+                return EditKeyOutcome::Ignored;
+            };
+            let sanitized = if is_multiline_node(ctx.store, node) {
+                sanitize_pasted_multiline(&raw_clip)
+            } else {
+                sanitize_pasted_single_line(&raw_clip)
+            };
+            if sanitized.is_empty() {
+                return EditKeyOutcome::Ignored;
+            }
+            let (next_val, next_caret) = insert_text_at(&current, caret, selection, &sanitized);
+            apply_text_change(st, ctx, node, next_val, next_caret, composing.then_some(""));
+            EditKeyOutcome::Consumed {
+                visual_changed: true,
+            }
+        }
+        FocusedKeyAction::Submit => {
+            st.focus.ime_preedit = None;
+            st.focus.ime_preedit_cursor = None;
+            if composing {
+                st.bump_focus_gen();
+                ctx.events.push_composition(
+                    ctx.surface_id,
+                    node,
+                    ctx.timestamp,
+                    TextInputEvent::CompositionEnd,
+                    "",
+                );
+            }
+            ctx.events
+                .push_submit(ctx.surface_id, node, ctx.timestamp, &current);
+            EditKeyOutcome::EmitOrFallbackKeydown { key: "Enter" }
+        }
+        FocusedKeyAction::Escape => {
+            if composing {
+                st.focus.ime_preedit = None;
+                st.focus.ime_preedit_cursor = None;
+                st.bump_focus_gen();
+                ctx.events.push_composition(
+                    ctx.surface_id,
+                    node,
+                    ctx.timestamp,
+                    TextInputEvent::CompositionEnd,
+                    "",
+                );
+                return EditKeyOutcome::Consumed {
+                    visual_changed: true,
+                };
+            }
+            EditKeyOutcome::ForwardKeydown
+        }
+        FocusedKeyAction::ForwardKeydown => EditKeyOutcome::ForwardKeydown,
+        FocusedKeyAction::None => EditKeyOutcome::Ignored,
+    }
+}

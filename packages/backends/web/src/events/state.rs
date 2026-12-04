@@ -6,13 +6,10 @@ use std::rc::Rc;
 
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_tables::tables::{
-    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput,
-};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll};
 use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nve_engine::drag::DragNodeMeta;
-pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
 use crate::RenderCallback;
 
 #[cfg(target_arch = "wasm32")]
@@ -46,8 +43,8 @@ impl EventSinks {
     }
 }
 
-/// Dense node-kind flag: node carries a [`TextInput`] table.
-pub const NODE_KIND_INPUT: u8 = 1 << 0;
+/// Dense node-kind flag: node carries a registered [`WebTableCaps::VALUE_CONTROL`] table.
+pub const NODE_KIND_VALUE_CONTROL: u8 = 1 << 0;
 /// Dense node-kind flag: node carries a [`Link`] table.
 pub const NODE_KIND_LINK: u8 = 1 << 1;
 /// Dense node-kind flag: node carries `PointerCaptureMode::OnPrimaryDown`.
@@ -64,7 +61,7 @@ pub struct WebEventState {
     pub node_kinds: Vec<u8>,
     pub drag_meta: Vec<DragNodeMeta>,
     pub drag_payloads: HashMap<NodeId, (String, String)>,
-    pub input_count: u32,
+    pub value_control_count: u32,
     pub capture_count: u32,
     pub global_key_target_count: u32,
     pub draggable_count: u32,
@@ -85,7 +82,6 @@ impl WebEventState {
     pub fn new() -> Self {
         let mut tracker = SurfaceEventTracker::new();
         tracker.track::<Interaction>();
-        tracker.track::<TextInput>();
         tracker.track::<Scroll>();
         tracker.track::<Layout>();
         tracker.track::<DragDrop>();
@@ -94,7 +90,7 @@ impl WebEventState {
             node_kinds: Vec::new(),
             drag_meta: Vec::new(),
             drag_payloads: HashMap::default(),
-            input_count: 0,
+            value_control_count: 0,
             capture_count: 0,
             global_key_target_count: 0,
             draggable_count: 0,
@@ -104,8 +100,23 @@ impl WebEventState {
     }
 
     #[inline]
-    pub fn is_input(&self, id: NodeId) -> bool {
-        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_INPUT) != 0
+    pub fn is_value_control(&self, id: NodeId) -> bool {
+        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_VALUE_CONTROL) != 0
+    }
+
+    #[inline]
+    pub fn listens_slot(&self, slot: TableSlot, id: NodeId, event: EventId) -> bool {
+        (self.tracker.listeners(slot, id) & (1u32 << event.0)) != 0
+    }
+
+    #[inline]
+    pub fn has_active_slot(&self, slot: TableSlot) -> bool {
+        self.tracker.active_mask(slot) != 0
+    }
+
+    #[inline]
+    pub fn has_active_slot_event(&self, slot: TableSlot, event: EventId) -> bool {
+        (self.tracker.active_mask(slot) & (1u32 << event.0)) != 0
     }
 
     #[inline]
@@ -154,12 +165,22 @@ impl WebEventState {
         changes: &ChangeSet,
         on_transition: impl FnMut(TableSlot, EventId, bool),
     ) {
+        self.sync_with_controls(store, changes, 0, on_transition);
+    }
+
+    pub fn sync_with_controls(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        value_control_mask: u128,
+        on_transition: impl FnMut(TableSlot, EventId, bool),
+    ) {
         for &removed in &changes.removed {
             let idx = removed.index();
             if idx < self.node_kinds.len() {
                 let prev = self.node_kinds[idx];
-                if (prev & NODE_KIND_INPUT) != 0 {
-                    self.input_count = self.input_count.saturating_sub(1);
+                if (prev & NODE_KIND_VALUE_CONTROL) != 0 {
+                    self.value_control_count = self.value_control_count.saturating_sub(1);
                 }
                 if (prev & NODE_KIND_CAPTURE_PRIMARY) != 0 {
                     self.capture_count = self.capture_count.saturating_sub(1);
@@ -186,8 +207,8 @@ impl WebEventState {
                 continue;
             }
             let mut next = 0u8;
-            if store.has::<TextInput>(id) {
-                next |= NODE_KIND_INPUT;
+            if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
+                next |= NODE_KIND_VALUE_CONTROL;
             }
             if store.has::<Link>(id) {
                 next |= NODE_KIND_LINK;
@@ -211,9 +232,14 @@ impl WebEventState {
                 if idx < self.node_kinds.len() {
                     self.node_kinds[idx] = next;
                 }
-                match ((prev & NODE_KIND_INPUT) != 0, (next & NODE_KIND_INPUT) != 0) {
-                    (false, true) => self.input_count += 1,
-                    (true, false) => self.input_count = self.input_count.saturating_sub(1),
+                match (
+                    (prev & NODE_KIND_VALUE_CONTROL) != 0,
+                    (next & NODE_KIND_VALUE_CONTROL) != 0,
+                ) {
+                    (false, true) => self.value_control_count += 1,
+                    (true, false) => {
+                        self.value_control_count = self.value_control_count.saturating_sub(1);
+                    }
                     _ => {}
                 }
                 match (
@@ -319,7 +345,7 @@ impl WebEventState {
         self.node_kinds.fill(0);
         self.drag_meta.fill(DragNodeMeta::EMPTY);
         self.drag_payloads.clear();
-        self.input_count = 0;
+        self.value_control_count = 0;
         self.capture_count = 0;
         self.global_key_target_count = 0;
         self.draggable_count = 0;
@@ -493,7 +519,7 @@ pub fn should_intercept_anchor_click(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn now_us() -> TimestampUs {
+pub fn now_us() -> TimestampUs {
     let us = web_sys::window()
         .and_then(|w| w.performance())
         .map(|p| (p.now() * 1000.0) as u64)
@@ -502,12 +528,7 @@ pub(crate) fn now_us() -> TimestampUs {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn read_dom_input_value(el: &web_sys::Element) -> String {
-    crate::input_attrs::read_dom_control_value(el).unwrap_or_default()
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
+pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let t = target?;
     if let Ok(el) = t.clone().dyn_into::<web_sys::Element>() {
         Some(el)
@@ -526,7 +547,7 @@ pub use crate::document_host::{find_owned_by_id, owned_target};
 /// `root`: every root listener resolves targets through here, so a surface never attributes a
 /// nested island's events to its own nodes ([INV:web-surface-event-ownership]).
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn collect_ancestors(
+pub fn collect_ancestors(
     start: &web_sys::Element,
     root: &web_sys::Element,
 ) -> Vec<(NodeId, web_sys::Element)> {
@@ -554,7 +575,7 @@ pub(crate) fn collect_ancestors(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) struct DomListenerGuard {
+pub struct DomListenerGuard {
     target: web_sys::EventTarget,
     name: &'static str,
     capture: bool,

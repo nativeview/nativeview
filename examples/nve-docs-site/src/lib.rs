@@ -37,7 +37,8 @@ pub fn register_web_systems_with_island(
         .register(nve_charts_web::ChartWebSystem)
         .register(nve_progress_web::ProgressWebSystem::new())
         .register(nve_gauge_web::GaugeWebSystem)
-        .register(nve_svg_web::SvgWebSystem);
+        .register(nve_svg_web::SvgWebSystem)
+        .register(nve_text_input_web::TextInputWebSystem::new());
     nve_island_web::register_island_systems(registry, island);
 }
 

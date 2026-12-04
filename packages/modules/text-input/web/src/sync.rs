@@ -1,7 +1,7 @@
-//! Web IME composition guard, controlled-input echo suppression (`InputSyncTracker`), and live
-//! `<input>` / `<textarea>` / `<select>` `.value` access.
+//! Web IME composition guard, controlled-input echo suppression ([`InputSyncTracker`]), and
+//! live `<input>` / `<textarea>` / `<select>` `.value` access.
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
@@ -13,40 +13,42 @@ pub const IME_PROCESS_KEY_CODE: u32 = 229;
 /// prematurely trigger search/submit callbacks.
 #[derive(Debug, Default)]
 pub struct ImeCompositionGuard {
-    composing: Cell<bool>,
+    composing: AtomicBool,
 }
 
 impl ImeCompositionGuard {
     #[inline]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
-            composing: Cell::new(false),
+            composing: AtomicBool::new(false),
         }
     }
 
     #[inline]
     pub fn on_composition_start(&self) {
-        self.composing.set(true);
+        self.composing.store(true, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn on_composition_end(&self) {
-        self.composing.set(false);
+        self.composing.store(false, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn is_composing(&self) -> bool {
-        self.composing.get()
+        self.composing.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub fn should_suppress_input(&self) -> bool {
-        self.composing.get()
+        self.composing.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub fn should_suppress_keydown(&self, event_is_composing: bool, key_code: u32) -> bool {
-        self.composing.get() || event_is_composing || key_code == IME_PROCESS_KEY_CODE
+        self.composing.load(Ordering::Relaxed)
+            || event_is_composing
+            || key_code == IME_PROCESS_KEY_CODE
     }
 }
 
@@ -82,6 +84,9 @@ impl InputSyncTracker {
     #[inline]
     pub fn on_backend_value_commit(&mut self, node_id: NodeId, value: &str, deferred: bool) -> bool {
         if deferred {
+            return false;
+        }
+        if self.last_values.get(&node_id).is_some_and(|p| p == value) {
             return false;
         }
         self.on_backend_value_sync(node_id, value);
@@ -123,6 +128,11 @@ impl InputSyncTracker {
     #[inline]
     pub fn remove(&mut self, node_id: NodeId) {
         self.last_values.remove(&node_id);
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.last_values.clear();
     }
 }
 
@@ -209,21 +219,22 @@ pub fn web_composition_cancel_on_blur(
 
 /// Live `.value` of an `<input>`, `<textarea>`, or `<select>` (`None` for any other element).
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
+pub fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
     use wasm_bindgen::JsCast;
     if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
         Some(inp.value())
     } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
         Some(ta.value())
     } else {
-        el.dyn_ref::<web_sys::HtmlSelectElement>().map(web_sys::HtmlSelectElement::value)
+        el.dyn_ref::<web_sys::HtmlSelectElement>()
+            .map(web_sys::HtmlSelectElement::value)
     }
 }
 
 /// Writes `.value` on a live `<input>`, `<textarea>`, or `<select>` only when it differs, so an
 /// unchanged value never resets the caret or selection.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn write_dom_control_value(el: &web_sys::Element, val: &str) {
+pub fn write_dom_control_value(el: &web_sys::Element, val: &str) {
     use wasm_bindgen::JsCast;
     if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
         if inp.value() != val {

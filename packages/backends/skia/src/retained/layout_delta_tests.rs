@@ -8,7 +8,7 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
 use nve_tables::tables::{
     ContainerType, DebugId, Display, FlexDirection, Interaction, Layout, Overflow, Overlay,
-    OverlayFlags, OverlayLayer, Position, Scroll, StateRules, TextContent, TextInput, Typography,
+    OverlayFlags, OverlayLayer, Position, Scroll, StateRules, TextContent, Typography,
     Visual,
 };
 
@@ -566,29 +566,6 @@ fn text_content_and_text_input_attach_detach_rebuild_stacking_plan_and_match_ora
     assert!(!backend.scene().chunk_for_node(box_node).unwrap().has_text_split());
     assert_matches_full_resync(&mut backend, &store, "detach TextContent");
 
-    // Attach TextInput -> splits into BgOnly + FgOnly.
-    let full_before = backend.scene().stats().layout_tree_syncs;
-    {
-        let mut tx = store.tx();
-        tx.edit::<TextInput>(box_node).value("hello");
-        tx.commit_into(&mut changes);
-    }
-    backend.commit(&store, &changes).expect("attach TextInput");
-    assert_eq!(backend.scene().stats().layout_tree_syncs, full_before + 1);
-    assert!(backend.scene().chunk_for_node(box_node).unwrap().has_text_split());
-    assert_matches_full_resync(&mut backend, &store, "attach TextInput");
-
-    // Detach TextInput -> collapses back.
-    let full_before = backend.scene().stats().layout_tree_syncs;
-    {
-        let mut tx = store.tx();
-        tx.detach::<TextInput>(box_node);
-        tx.commit_into(&mut changes);
-    }
-    backend.commit(&store, &changes).expect("detach TextInput");
-    assert_eq!(backend.scene().stats().layout_tree_syncs, full_before + 1);
-    assert!(!backend.scene().chunk_for_node(box_node).unwrap().has_text_split());
-    assert_matches_full_resync(&mut backend, &store, "detach TextInput");
 }
 
 #[test]

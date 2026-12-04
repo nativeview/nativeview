@@ -31,6 +31,7 @@ nve-image-web = { workspace = true }
 nve-progress-web = { workspace = true }
 nve-shortcuts-web = { workspace = true }
 nve-svg-web = { workspace = true }
+nve-text-input-web = { workspace = true }
 nve-store = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }
@@ -89,6 +90,7 @@ nve-backend-skia = { workspace = true }
 nve-canvas-skia = { workspace = true }
 nve-image = { workspace = true }
 nve-image-skia = { workspace = true }
+nve-text-input-skia = { workspace = true }
 
 [lints]
 workspace = true

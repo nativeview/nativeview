@@ -3560,6 +3560,8 @@ dependencies = [
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3631,6 +3633,7 @@ dependencies = [
  "nve-query",
  "nve-query-dioxus",
  "nve-rpc",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html-web",
  "wasm-bindgen",
@@ -3717,6 +3720,8 @@ dependencies = [
  "nve-svg-web",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-tv",
  "nve-tv-web",
  "nve-ui",
@@ -4416,6 +4421,7 @@ dependencies = [
  "nve-svg-skia",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input-skia",
  "nve-wire",
  "tungstenite",
  "winit",
@@ -4541,6 +4547,8 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -4736,6 +4744,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-text-input-skia"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-backend-skia-desktop",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-text-input",
+ "skia-safe",
+ "winit",
+]
+
+[[package]]
+name = "nve-text-input-web"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-text-input",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-timer"
 version = "0.1.0"
 dependencies = [
@@ -4836,6 +4874,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input-web",
  "nve-timer",
  "nve-toggle",
  "nve-tv",
@@ -4992,6 +5031,7 @@ dependencies = [
  "nve-system-env-web",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input-web",
  "nve-timer",
  "nve-tv-web",
  "nve-ui",

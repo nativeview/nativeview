@@ -23,7 +23,9 @@ use crate::gpu::external_texture::draw_external_texture;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_primitives::apply_clip;
 use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
-use crate::table_system::{PluginTextCtx, SkiaPaintPhase};
+use crate::table_system::{
+    draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, SkiaPaintPhase,
+};
 use crate::text::CosmicTextEngine;
 
 /// Pre-computed source and destination rectangles (`[x, y, width, height]`) for an external
@@ -227,10 +229,15 @@ pub struct DirectPaintCtx<'a> {
     rect: LayoutRect,
     radius: f32,
     scale_factor: f32,
+    inherited_text_color: Rgba,
+    font_size: f32,
+    font_weight: u16,
     context_tag: u32,
     plugin_epoch: u64,
     image_paint: &'a Paint,
-    direct_caches: &'a mut Vec<(TableSlot, TypeId, Box<dyn DirectPluginCache>)>,
+    font_mgr: &'a FontMgr,
+    text_engine: &'a CosmicTextEngine,
+    caches: &'a mut SkiaRendererCaches,
     current_slot: TableSlot,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&'a mut DirectContext>,
@@ -255,6 +262,81 @@ impl<'a> DirectPaintCtx<'a> {
     #[inline]
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    #[inline]
+    pub fn inherited_text_color(&self) -> Rgba {
+        self.inherited_text_color
+    }
+
+    #[inline]
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    #[inline]
+    pub fn font_weight(&self) -> u16 {
+        self.font_weight
+    }
+
+    #[inline]
+    pub fn text_engine(&self) -> &'a CosmicTextEngine {
+        self.text_engine
+    }
+
+    /// Draws shaped text at top-left `(x, y)` in canvas logical coordinates, reusing the
+    /// presenter's warm typeface LRU and shaping scratch buffer with zero steady-state allocations.
+    #[inline]
+    pub fn draw_text(&mut self, text: &str, x: f32, y: f32, style: PluginTextStyle) {
+        if text.is_empty() || style.color.a() == 0 || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        draw_shaped_or_bitmap(
+            self.canvas,
+            self.font_mgr,
+            self.text_engine,
+            &mut self.caches.base_typefaces,
+            &mut self.caches.shaped_scratch,
+            &mut self.caches.stats.typeface_hits,
+            &mut self.caches.stats.typeface_misses,
+            text,
+            x,
+            y,
+            style,
+        );
+    }
+
+    /// Records `f` into a reusable `skia_safe::Picture` clipped to `bounds`, allowing direct-paint
+    /// plugins to cache expensive text/shape drawing inside [`Self::with_cache`] for zero-alloc
+    /// steady-state replay.
+    pub fn record_picture(
+        &mut self,
+        bounds: LayoutRect,
+        f: impl FnOnce(&mut DirectPaintCtx<'_>),
+    ) -> Option<skia_safe::Picture> {
+        let mut recorder = skia_safe::PictureRecorder::new();
+        let sk_bounds = skia_safe::Rect::from_xywh(bounds.x, bounds.y, bounds.width, bounds.height);
+        let rec_canvas = recorder.begin_recording(sk_bounds, false);
+        let mut child = DirectPaintCtx {
+            canvas: rec_canvas,
+            rect: self.rect,
+            radius: self.radius,
+            scale_factor: self.scale_factor,
+            inherited_text_color: self.inherited_text_color,
+            font_size: self.font_size,
+            font_weight: self.font_weight,
+            context_tag: self.context_tag,
+            plugin_epoch: self.plugin_epoch,
+            image_paint: self.image_paint,
+            font_mgr: self.font_mgr,
+            text_engine: self.text_engine,
+            caches: self.caches,
+            current_slot: self.current_slot,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            direct_context: self.direct_context.as_deref_mut(),
+        };
+        f(&mut child);
+        recorder.finish_recording_as_picture(Some(&sk_bounds))
     }
 
     /// Active Ganesh GPU context tag (`0` for CPU raster / abandoned context, non-zero for live GPU).
@@ -312,17 +394,18 @@ impl<'a> DirectPaintCtx<'a> {
     ) -> R {
         let slot = self.current_slot;
         let tid = TypeId::of::<T>();
-        let idx = if let Some(pos) = self.direct_caches.iter().position(|(s, _, _)| *s == slot) {
-            if self.direct_caches[pos].1 != tid {
-                self.direct_caches[pos].1 = tid;
-                self.direct_caches[pos].2 = Box::new(T::default());
+        let direct_caches = &mut self.caches.direct_caches;
+        let idx = if let Some(pos) = direct_caches.iter().position(|(s, _, _)| *s == slot) {
+            if direct_caches[pos].1 != tid {
+                direct_caches[pos].1 = tid;
+                direct_caches[pos].2 = Box::new(T::default());
             }
             pos
         } else {
-            self.direct_caches.push((slot, tid, Box::new(T::default())));
-            self.direct_caches.len() - 1
+            direct_caches.push((slot, tid, Box::new(T::default())));
+            direct_caches.len() - 1
         };
-        let cache = self.direct_caches[idx]
+        let cache = direct_caches[idx]
             .2
             .as_any_mut()
             .downcast_mut::<T>()
@@ -355,6 +438,8 @@ pub(crate) fn draw_plugin_op(
     radius: f32,
     scale_factor: f32,
     inherited_text_color: Rgba,
+    font_size: f32,
+    font_weight: u16,
     context_tag: u32,
     plugins: SkiaPluginContext<'_>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -396,10 +481,15 @@ pub(crate) fn draw_plugin_op(
                 rect,
                 radius,
                 scale_factor,
+                inherited_text_color,
+                font_size,
+                font_weight,
                 context_tag,
                 plugin_epoch,
                 image_paint,
-                direct_caches: &mut caches.direct_caches,
+                font_mgr,
+                text_engine,
+                caches,
                 current_slot: sys.slot(),
                 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
                 direct_context: direct_context.as_deref_mut(),

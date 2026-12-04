@@ -5,7 +5,7 @@ Web DOM, SSR, hydration, and WASM `StoreBackend` (`packages/backends/web`, **Bac
 ## Key Public API
 
 - `WebBackend`, `HydrationReport`, `HydrationMismatch`, `SsrOutput`, `SsrDocumentOptions`
-- Crate-root re-exports: `layout_to_css`, `style_to_css`, `ImeCompositionGuard`, `KeyboardInsets`
+- Crate-root re-exports: `layout_to_css`, `style_to_css`, `KeyboardInsets`
 - Public submodules: `canvas`, `native_view`, `streaming`
 
 ```rust

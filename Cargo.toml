@@ -112,6 +112,8 @@ members = [
     "packages/modules/system-env",
     "packages/modules/system-env/web",
     "packages/modules/text-input",
+    "packages/modules/text-input/skia",
+    "packages/modules/text-input/web",
     "packages/modules/toggle",
     "packages/modules/toggle/skia",
     "packages/modules/toggle/web",
@@ -267,6 +269,8 @@ nve-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
 nve-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
 nve-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/web" }
 nve-text-input = { version = "0.1.0", path = "packages/modules/text-input" }
+nve-text-input-skia = { version = "0.1.0", path = "packages/modules/text-input/skia" }
+nve-text-input-web = { version = "0.1.0", path = "packages/modules/text-input/web" }
 nve-toggle = { version = "0.1.0", path = "packages/modules/toggle" }
 nve-toggle-skia = { version = "0.1.0", path = "packages/modules/toggle/skia" }
 nve-toggle-web = { version = "0.1.0", path = "packages/modules/toggle/web" }

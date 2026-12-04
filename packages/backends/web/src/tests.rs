@@ -222,7 +222,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
 
 #[test]
 fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
-    use nve_tables::tables::{LinkTarget, TextInput};
+    use nve_tables::tables::LinkTarget;
     use crate::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
     // URL scheme & control-char smuggling vectors
@@ -351,10 +351,8 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     let mut tx = store.tx();
     let txt = tx.create();
     let link = tx.create();
-    let inp = tx.create();
     let txt_clamped = tx.create();
-    let inp_zero = tx.create();
-    tx.set_children(NodeId::ROOT, &[txt, txt_clamped, link, inp, inp_zero]);
+    tx.set_children(NodeId::ROOT, &[txt, txt_clamped, link]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
         .font_family("Inter;}</style><script>alert(1)</script>")
@@ -364,8 +362,6 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     tx.edit::<Link>(link)
         .href("https://example.com")
         .target(LinkTarget::Blank);
-    tx.edit::<TextInput>(inp).max_length(None);
-    tx.edit::<TextInput>(inp_zero).max_length(Some(0));
     tx.commit_into(&mut changes);
     web.commit(&store, &changes).unwrap();
 
@@ -373,8 +369,6 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert!(!doc.contains("<script>alert(1)</script>"));
     assert!(doc.contains("target=\"_blank\""));
     assert!(doc.contains("rel=\"noopener noreferrer\""));
-    assert!(!doc.contains("maxlength=\"65535\""));
-    assert!(doc.contains("maxlength=\"0\""), "Some(0) max_length must be emitted: {doc}");
     assert!(!doc.contains("-webkit-line-clamp:0;"), "None max_lines must not emit broken CSS clamp: {doc}");
     assert_eq!(
         doc.matches("display:-webkit-box").count(),
@@ -1373,65 +1367,43 @@ fn synchronous_reentrant_commit_during_event_callback_has_no_refcell_borrow_conf
     use std::rc::Rc;
 
     use nve_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
-    use nve_tables::tables::{Interaction, TextInput};
+    use nve_tables::tables::Interaction;
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
     use crate::events::WebEventState;
-    use crate::input_attrs::InputSyncTracker;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let (btn, inp) = {
+    let btn = {
         let mut tx = store.tx();
         let b = tx.create();
-        let i = tx.create();
-        tx.set_children(NodeId::ROOT, &[b, i]);
+        tx.set_children(NodeId::ROOT, &[b]);
         tx.edit::<Interaction>(b).listen(InteractionEvent::Press);
-        tx.edit::<TextInput>(i).value("init");
         tx.commit_into(&mut changes);
-        (b, i)
+        b
     };
 
     let state = Rc::new(RefCell::new(WebEventState::new()));
-    let sync = Rc::new(RefCell::new(InputSyncTracker::new()));
     let events = Rc::new(RefCell::new(EventBatchBuf::new()));
     state.borrow_mut().sync(&store, &changes, |_, _, _| {});
 
     // Simulate synchronous `on_event` pumping `WebBackend::commit` -> `state.borrow_mut()` &
-    // `sync.borrow_mut()` & `events.borrow_mut().clear()` inside click / input / compositionend.
+    // `events.borrow_mut().clear()` inside click callback.
     let reentrant_commit = |st: &Rc<RefCell<WebEventState>>,
-                            sy: &Rc<RefCell<InputSyncTracker>>,
                             ev: &Rc<RefCell<EventBatchBuf>>,
                             s: &NodeStore,
                             c: &ChangeSet| {
         st.borrow_mut().sync(s, c, |_, _, _| {});
-        sy.borrow_mut().remove(inp);
         ev.borrow_mut().clear();
     };
 
-    // 1. Click path: drop `st_ref` before `notify_event`.
+    // Click path: drop `st_ref` before `notify_event`.
     let st_ref = state.borrow();
     let click_id = st_ref.listens::<Interaction>(btn, InteractionEvent::Press).then_some(btn);
     drop(st_ref);
     assert_eq!(click_id, Some(btn));
     events.borrow_mut().push_press(SurfaceId::ROOT, btn, TimestampUs(1), 5.0, 5.0);
-    reentrant_commit(&state, &sync, &events, &store, &changes);
-
-    // 2. Input path: release `sync.borrow_mut()` before `notify_event`.
-    let changed = sync.borrow_mut().on_input_event(inp, "abc".into(), false);
-    assert_eq!(changed.as_deref(), Some("abc"));
-    if let Some(val) = changed {
-        events.borrow_mut().push_text_change(SurfaceId::ROOT, inp, TimestampUs(2), &val);
-        reentrant_commit(&state, &sync, &events, &store, &changes);
-    }
-
-    // 3. CompositionEnd path: drop `guard` before `notify_event`.
-    {
-        let mut guard = sync.borrow_mut();
-        let _ = guard.on_input_event(inp, "你好".into(), true);
-        drop(guard);
-        reentrant_commit(&state, &sync, &events, &store, &changes);
-    }
+    reentrant_commit(&state, &events, &store, &changes);
 }
 
 #[test]

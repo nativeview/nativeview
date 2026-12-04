@@ -10,7 +10,7 @@ pub mod variants;
 use core::fmt::Write as _;
 
 use nve_abi::Xxh64Hasher;
-use nve_tables::tables::{TextContent, TextInput};
+use nve_tables::tables::TextContent;
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NVE_BASE_RESET_CSS};
@@ -252,7 +252,7 @@ impl WebBackend {
             write_attr("style", &inline, out);
         }
 
-        // Core table attributes: DebugId, Link, TextInput, Accessibility, Interaction
+        // Core table attributes: DebugId, Link, Accessibility, Interaction
         let id_scope = self.id_scope.as_deref();
         write_core_ssr_attrs(store, id, tag, id_scope, out);
 
@@ -287,11 +287,15 @@ impl WebBackend {
                     is_suspense_wrapper: registry.is_ssr_stream_wrapper(store, id),
                 });
             }
+            let text_mask = active & registry.ssr_text_mask();
+            let wrote_text = !suppressed_children
+                && text_mask != 0
+                && registry
+                    .find_map_in_mask(text_mask, |sys| sys.write_ssr_text(store, id, out).then_some(()))
+                    .is_some();
             if suppressed_children {
                 out.push_str(&plugin_inner);
-            } else if let Some(ti) = store.try_row::<TextInput>(id) && ti.multiline() {
-                if !ti.value().is_empty() { push_text_escaped(ti.value(), out); }
-            } else {
+            } else if !wrote_text {
                 if let Some(tc) = store.try_row::<TextContent>(id) && !tc.text().is_empty() {
                     push_text_escaped(tc.text(), out);
                 }

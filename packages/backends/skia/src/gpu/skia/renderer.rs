@@ -386,6 +386,15 @@ impl SkiaCanvasRenderer {
                         } else {
                             crate::table_system::SkiaPaintPhase::Foreground
                         };
+                        let (font_size, font_weight) = plugins
+                            .0
+                            .try_row::<nve_tables::tables::Typography>(*node_id)
+                            .map_or((14.0, crate::text::DEFAULT_FONT_WEIGHT), |t| {
+                                (
+                                    if t.font_size() > 0.0 { t.font_size() } else { 14.0 },
+                                    if t.font_weight() > 0 { t.font_weight() } else { crate::text::DEFAULT_FONT_WEIGHT },
+                                )
+                            });
                         crate::gpu::plugin::direct::draw_plugin_op(
                             canvas,
                             &self.font_mgr,
@@ -399,6 +408,8 @@ impl SkiaCanvasRenderer {
                             *radius,
                             scale,
                             *inherited_text_color,
+                            font_size,
+                            font_weight,
                             context_tag,
                             plugins,
                             #[cfg(any(

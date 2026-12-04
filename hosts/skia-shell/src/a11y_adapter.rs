@@ -50,7 +50,7 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
     #[inline] fn scroll_content_size(&self, id: NodeId) -> Option<(f32, f32)> { self.backend.scroll_content_size(self.store, id) }
     #[inline] fn sticky_delta(&self, id: NodeId) -> (f32, f32) { self.backend.layout_tree().compute_sticky_delta(self.store, id) }
     #[inline] fn focused_node(&self) -> Option<NodeId> { self.backend.focused_node() }
-    #[inline] fn text_input_value(&self, id: NodeId) -> Option<Cow<'_, str>> { self.backend.text_input_value(self.store, id).map(Cow::Owned) }
+    #[inline] fn text_input_value(&self, id: NodeId) -> Option<Cow<'_, str>> { self.backend.editable_node_value(self.store, id).map(Cow::Owned) }
     #[inline] fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool { self.backend.is_node_display_contents_effective(store, id) }
     #[inline] fn inline_node_bounds(&self, paragraph_id: NodeId, inline_id: NodeId) -> Option<LayoutRect> { self.backend.inline_node_bounds(self.store, paragraph_id, inline_id) }
     #[inline] fn paragraph_text(&self, paragraph_id: NodeId) -> Option<&str> { self.backend.paragraph_text(self.store, paragraph_id) }
@@ -68,8 +68,7 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
 
     #[inline]
     fn text_selection_bytes(&self, id: NodeId) -> Option<(usize, usize)> {
-        let fs = self.backend.focus_state();
-        (fs.focused_node == Some(id)).then_some((fs.selection_anchor, fs.caret_byte_index))
+        self.backend.editable_selection_bytes(id)
     }
 
     #[inline]

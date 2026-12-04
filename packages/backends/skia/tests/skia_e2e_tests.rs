@@ -127,7 +127,6 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     );
     assert_eq!(backend.hit_test(&store, 1.0, 1.0), None);
     assert_eq!(backend.hit_test_interaction(&store, 1.0, 1.0), None);
-    assert!(!backend.is_text_input(&store, hidden));
     backend.set_focused_node(&store, Some(hidden));
     assert_eq!(backend.focused_node(), None);
 
@@ -139,6 +138,7 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
         tx.edit::<TextInput>(v)
             .input_kind(InputKind::Text)
             .value("visible");
+        tx.edit::<Visual>(v).background(Rgba::rgb(20, 20, 20));
         tx.edit::<Layout>(v)
             .width(Length::points(180.0))
             .height(Length::points(36.0));
@@ -146,7 +146,6 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
         v
     };
     backend.commit(&store, &changes).unwrap();
-    assert!(backend.is_text_input(&store, visible));
     backend.set_focused_node(&store, Some(visible));
     assert_eq!(backend.focused_node(), Some(visible));
     assert!(backend.scene().live_op_count() > 0);
@@ -158,7 +157,6 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     }
     backend.commit(&store, &changes).unwrap();
     assert_eq!(backend.focused_node(), None);
-    assert!(!backend.is_text_input(&store, visible));
     assert_eq!(backend.scene().live_op_count(), 0);
     let vr = backend.layout_of(visible).expect("now-hidden layout");
     assert_eq!((vr.width, vr.height), (0.0, 0.0));

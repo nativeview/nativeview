@@ -328,6 +328,12 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
 
     /// Releases cached plugin memory in response to OS memory pressure.
     fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
+
+    /// When `true`, nodes carrying this plugin's table suppress default `TextContent` painting.
+    fn suppresses_text_content(&self) -> bool { false }
+
+    /// Optional focused-node editing handler exposed by editable-control plugins.
+    fn edit_handler(&self) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> { None }
 }
 
 /// Most removed nodes a [`RemovedNodeLog`] keeps; a presenter that falls further behind clears its
@@ -406,6 +412,8 @@ pub struct SkiaTableRegistry {
     before_borders: u128,
     invalidates_on_children: u128,
     remove_node: u128,
+    suppresses_text: u128,
+    edit_handlers: u128,
     external_frames: Arc<ExternalFrameRegistry>,
     wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     generation: u64,
@@ -426,6 +434,8 @@ impl SkiaTableRegistry {
             before_borders: 0,
             invalidates_on_children: 0,
             remove_node: 0,
+            suppresses_text: 0,
+            edit_handlers: 0,
             external_frames: Arc::new(ExternalFrameRegistry::new()),
             wake_sink: None,
             generation: crate::next_plugin_epoch(),
@@ -446,6 +456,8 @@ impl SkiaTableRegistry {
         let bb = system.paint_phase() == SkiaPaintPhase::BeforeBorders;
         let inv_children = system.invalidates_on_children();
         let handles_remove = system.may_handle_remove_node();
+        let supp_text = system.suppresses_text_content();
+        let has_edit = system.edit_handler().is_some();
         if let Some(ref sink) = self.wake_sink {
             system.set_wake_sink(Some(Arc::clone(sink)));
         }
@@ -457,6 +469,8 @@ impl SkiaTableRegistry {
         self.before_borders = (self.before_borders & !bit) | if bb { bit } else { 0 };
         self.invalidates_on_children = (self.invalidates_on_children & !bit) | if inv_children { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if handles_remove { bit } else { 0 };
+        self.suppresses_text = (self.suppresses_text & !bit) | if supp_text { bit } else { 0 };
+        self.edit_handlers = (self.edit_handlers & !bit) | if has_edit { bit } else { 0 };
         self.generation = crate::next_plugin_epoch();
         self
     }
@@ -471,6 +485,40 @@ impl SkiaTableRegistry {
     #[inline] pub fn foreground_mask(&self) -> u128 { self.slots.registered_mask() & !self.before_borders }
     #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.invalidates_on_children }
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    #[inline] pub fn suppresses_text_mask(&self) -> u128 { self.suppresses_text }
+    #[inline]
+    pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&Arc<dyn SkiaTableSystem>> {
+        let mask = if self.edit_handlers == 0 { 0 } else { store.node_tables(node).raw() & self.edit_handlers };
+        if mask == 0 { return None; }
+        self.slots
+            .iter_masked(mask)
+            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+    }
+    #[inline]
+    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> {
+        self.edit_system_for(store, node).and_then(|s| s.edit_handler())
+    }
+    #[inline]
+    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler)) {
+        if self.edit_handlers != 0 {
+            self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+                if let Some(h) = sys.edit_handler() { f(h); }
+            });
+        }
+    }
+    #[inline]
+    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> bool) -> bool {
+        self.edit_handlers != 0 && self.slots.any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    }
+    #[inline]
+    pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> Option<R>) -> Option<R> {
+        if self.edit_handlers == 0 { return None; }
+        let mut out = None;
+        self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+            if out.is_none() && let Some(h) = sys.edit_handler() { out = f(h); }
+        });
+        out
+    }
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
     #[inline] pub fn has_external_texture_systems(&self) -> bool { self.external_texture != 0 }
@@ -517,7 +565,10 @@ impl SkiaTableRegistry {
     }
     #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
     pub fn reset(&mut self) {
-        for sys in self.slots.iter() { sys.reset(); }
+        for sys in self.slots.iter() {
+            sys.reset();
+            if let Some(h) = sys.edit_handler() { h.reset_edit_state(); }
+        }
         self.removed = RemovedNodeLog::new();
     }
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {

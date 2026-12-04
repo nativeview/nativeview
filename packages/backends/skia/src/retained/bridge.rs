@@ -15,12 +15,11 @@ macro_rules! sync_env {
         SceneSyncEnv {
             store: $store,
             layout_tree: &$self.layout_tree,
-            focus: &$self.focus,
+            focused_node: $self.focused_node,
             frame_hooks: &$self.frame_hooks,
             table_registry: &$self.table_registry,
             plugin_epochs: &$self.plugin_epochs,
             base_plugin_epoch: $self.base_plugin_epoch,
-            text_engine: $self.text_engine.as_ref(),
         }
     };
 }

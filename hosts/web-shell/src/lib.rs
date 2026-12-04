@@ -65,7 +65,8 @@ pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
         .register_table_system(nve_video_web::VideoWebSystem::default())
         .register_table_system(nve_webview_web::WebViewWebSystem::default())
         .register_table_system(nve_camera_web::CameraWebSystem::new())
-        .register_table_system(nve_date_text_web::DateTextWebSystem::new());
+        .register_table_system(nve_date_text_web::DateTextWebSystem::new())
+        .register_table_system(nve_text_input_web::TextInputWebSystem::new());
 }
 
 #[cfg(target_arch = "wasm32")]

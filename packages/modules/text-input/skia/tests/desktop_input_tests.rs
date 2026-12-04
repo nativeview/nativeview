@@ -1,213 +1,12 @@
-use std::path::Path;
+mod common;
 
-use nve_abi::{
-    ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, TextInputEvent,
-    ValidatedEvents,
-};
-use nve_tables::tables::{
-    register_core_tables, FlexDirection, Interaction, Layout, TextInput, Typography, Visual,
-};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nve_abi::{ColorRgba, NodeId};
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::text_exchange::InMemoryTextExchange;
-use crate::input::format_keydown_shorthand;
-use crate::{DesktopApp, DesktopHostError, DesktopSession};
+use common::{format_keydown_shorthand, new_text_session};
 
 const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
-
-pub(crate) struct MockTextInputApp {
-    pub(crate) title_value: String,
-    password_value: String,
-    has_custom_listener: bool,
-    focus_log: Vec<(NodeId, &'static str)>,
-    text_changes: Vec<(NodeId, String)>,
-    submits: Vec<(NodeId, String)>,
-    keydowns: Vec<(NodeId, String)>,
-    store: NodeStore,
-    encoder: WireEncoder,
-    changes: ChangeSet,
-    initialized: bool,
-    frame_buf: Vec<u8>,
-}
-
-impl MockTextInputApp {
-    fn new(has_custom_listener: bool) -> Self {
-        register_core_tables();
-        Self {
-            title_value: String::new(),
-            password_value: "pw".to_string(),
-            has_custom_listener,
-            focus_log: Vec::new(),
-            text_changes: Vec::new(),
-            submits: Vec::new(),
-            keydowns: Vec::new(),
-            store: NodeStore::new(),
-            encoder: WireEncoder::default(),
-            changes: ChangeSet::default(),
-            initialized: false,
-            frame_buf: Vec::new(),
-        }
-    }
-}
-
-impl DesktopApp for MockTextInputApp {
-    fn generation(&self) -> u64 {
-        1
-    }
-
-    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
-        let mut tx = self.store.tx();
-        if !self.initialized {
-            for id in [1u32, 2, 10, 11, 12] {
-                let _ = tx.create_at(NodeId::new(id, 0));
-            }
-            tx.set(NodeId::new(2, 0), Layout::WIDTH, Length::percent(100.0));
-            tx.set(NodeId::new(2, 0), Layout::HEIGHT, Length::percent(100.0));
-            let p12 = Length::points(12.0);
-            tx.set(NodeId::new(2, 0), Layout::PADDING_TOP, p12);
-            tx.set(NodeId::new(2, 0), Layout::PADDING_RIGHT, p12);
-            tx.set(NodeId::new(2, 0), Layout::PADDING_BOTTOM, p12);
-            tx.set(NodeId::new(2, 0), Layout::PADDING_LEFT, p12);
-            tx.set(NodeId::new(2, 0), Layout::ROW_GAP, Length::points(10.0));
-            tx.set(NodeId::new(2, 0), Layout::COLUMN_GAP, Length::points(10.0));
-            tx.set(NodeId::new(2, 0), Layout::FLEX_DIRECTION, FlexDirection::Column);
-            tx.set(NodeId::new(2, 0), Visual::BACKGROUND, Rgba::rgb(15, 23, 42));
-            if self.has_custom_listener {
-                tx.edit::<Interaction>(NodeId::new(2, 0))
-                    .listeners(EventSet::one(InteractionEvent::KeyDown));
-            }
-
-            for id in [10u32, 11, 12] {
-                let nid = NodeId::new(id, 0);
-                tx.attach::<TextInput>(nid);
-                tx.set(nid, Layout::WIDTH, Length::points(260.0));
-                tx.set(nid, Layout::HEIGHT, Length::points(36.0));
-                tx.set(nid, Layout::PADDING_LEFT, Length::points(10.0));
-                tx.set(nid, Layout::PADDING_RIGHT, Length::points(10.0));
-                tx.set(nid, Visual::BACKGROUND, Rgba::rgb(30, 41, 59));
-                tx.set(nid, Typography::COLOR, Rgba::rgb(241, 245, 249));
-                tx.set(nid, Typography::FONT_SIZE, 14.0);
-            }
-            tx.set(NodeId::new(10, 0), Visual::BORDER_COLOR, Rgba::rgb(71, 85, 105));
-            tx.set(NodeId::new(10, 0), Visual::BORDER_WIDTH, 1.0);
-            tx.set(NodeId::new(10, 0), Visual::BORDER_RADIUS, 6.0);
-            tx.set_str(NodeId::new(10, 0), TextInput::PLACEHOLDER, "Search...");
-            tx.edit::<Interaction>(NodeId::new(10, 0)).listeners(
-                EventSet::one(InteractionEvent::Focus)
-                    .with(InteractionEvent::Blur)
-                    .with(InteractionEvent::KeyDown),
-            );
-            tx.edit::<TextInput>(NodeId::new(10, 0)).listeners(
-                EventSet::one(TextInputEvent::Change).with(TextInputEvent::Submit),
-            );
-
-            tx.set(NodeId::new(11, 0), Visual::BORDER_RADIUS, 6.0);
-            tx.set(NodeId::new(11, 0), TextInput::SECURE, true);
-            tx.edit::<Interaction>(NodeId::new(11, 0))
-                .listeners(EventSet::one(InteractionEvent::Focus).with(InteractionEvent::Blur));
-            tx.edit::<TextInput>(NodeId::new(11, 0))
-                .listeners(EventSet::one(TextInputEvent::Change));
-
-            tx.set_children(
-                NodeId::new(2, 0),
-                &[NodeId::new(10, 0), NodeId::new(11, 0), NodeId::new(12, 0)],
-            );
-            tx.set_children(NodeId::ROOT, &[NodeId::new(2, 0)]);
-            self.initialized = true;
-        }
-        tx.set_str(NodeId::new(10, 0), TextInput::VALUE, &self.title_value);
-        tx.set_str(NodeId::new(11, 0), TextInput::VALUE, &self.password_value);
-        tx.commit_into(&mut self.changes);
-        self.frame_buf.clear();
-        self.encoder
-            .encode(&self.store, &self.changes, &mut self.frame_buf);
-        &self.frame_buf
-    }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        let mut handled = false;
-        for ev in events.iter() {
-            if let Some(ie) = ev.interaction() {
-                match ie {
-                    InteractionEvent::Focus => {
-                        self.focus_log.push((ev.node(), "focus"));
-                        handled = true;
-                    }
-                    InteractionEvent::Blur => {
-                        self.focus_log.push((ev.node(), "blur"));
-                        handled = true;
-                    }
-                    InteractionEvent::KeyDown => {
-                        let shorthand = format_keydown_shorthand(
-                            ev.key(),
-                            ev.meta(),
-                            ev.ctrl(),
-                            ev.shift(),
-                            ev.alt(),
-                        );
-                        self.keydowns.push((ev.node(), shorthand));
-                        handled = true;
-                    }
-                    _ => {}
-                }
-            } else if let Some(te) = ev.text_input() {
-                match te {
-                    TextInputEvent::Change => {
-                        let text = ev.text().to_owned();
-                        if ev.node() == NodeId::new(10, 0) {
-                            self.title_value = text.clone();
-                            handled = true;
-                        } else if ev.node() == NodeId::new(11, 0) {
-                            self.password_value = text.clone();
-                            handled = true;
-                        }
-                        self.text_changes.push((ev.node(), text));
-                    }
-                    TextInputEvent::Submit => {
-                        self.submits.push((ev.node(), ev.text().to_owned()));
-                        handled = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        handled
-    }
-
-    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
-        false
-    }
-
-    fn reload(
-        &mut self,
-        _new_dylib_path: &Path,
-        _surface_id: SurfaceId,
-    ) -> Result<u64, DesktopHostError> {
-        Ok(1)
-    }
-}
-
-pub(crate) fn new_text_session(has_custom_listener: bool) -> DesktopSession<MockTextInputApp> {
-    let viewport = Viewport {
-        width: 320.0,
-        height: 220.0,
-        scale_factor: 1.0,
-    };
-    let mut session = DesktopSession::new(
-        MockTextInputApp::new(has_custom_listener),
-        SurfaceId::ROOT,
-        viewport,
-        ColorRgba::BLACK,
-        false,
-    )
-    .with_text_exchange(Box::new(InMemoryTextExchange::new()));
-    session.render_and_rasterize().unwrap();
-    session
-}
 
 #[test]
 fn format_keydown_shorthand_produces_compact_strings() {
@@ -232,7 +31,7 @@ fn format_keydown_shorthand_produces_compact_strings() {
 
 #[test]
 fn click_focus_and_blur_transitions_emit_events_and_update_focus_ring_pixels() {
-    let mut session = new_text_session(false);
+    let (mut session, _ti) = new_text_session(false);
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     let r11 = session.layout_of(NodeId::new(11, 0)).unwrap();
 
@@ -293,7 +92,7 @@ fn click_focus_and_blur_transitions_emit_events_and_update_focus_ring_pixels() {
 
 #[test]
 fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_submit() {
-    let mut session = new_text_session(false);
+    let (mut session, ti) = new_text_session(false);
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     session
         .handle_click_logical(r10.x + 15.0, r10.y + 15.0)
@@ -338,7 +137,7 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Home), None, none)
         .unwrap());
-    assert_eq!(session.backend().focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index, 0);
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Delete), None, none)
         .unwrap());
@@ -348,7 +147,7 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
         .unwrap());
-    assert_eq!(session.backend().focus_state().caret_byte_index, 1);
+    assert_eq!(ti.focus_state().caret_byte_index, 1);
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::End), None, none)
         .unwrap());
@@ -361,11 +160,11 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
     assert!(session
         .handle_keyboard_input(&Key::Character("a".into()), None, cmd)
         .unwrap());
-    assert_eq!(session.backend().focus_state().selection_range(), Some((0, "afe 🚀!".len())));
+    assert_eq!(ti.focus_state().selection_range(), Some((0, "afe 🚀!".len())));
     assert!(session
         .handle_keyboard_input(&Key::Character("done".into()), Some("done"), none)
         .unwrap());
-    assert_eq!(session.backend().focus_state().selection_range(), None);
+    assert_eq!(ti.focus_state().selection_range(), None);
     assert_eq!(session.app().title_value, "done");
 
     // Enter emits typed Submit on the focused TextInput node.
@@ -377,7 +176,7 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
 
 #[test]
 fn cjk_ime_preedit_commit_and_escape_behavior() {
-    let mut session = new_text_session(true);
+    let (mut session, ti) = new_text_session(true);
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     session
         .handle_click_logical(r10.x + 15.0, r10.y + 15.0)
@@ -394,14 +193,14 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
     assert!(session
         .handle_ime(&Ime::Preedit("にほん".to_string(), Some((0, "にほん".len()))))
         .unwrap());
-    assert_eq!(session.backend().focus_state().ime_preedit.as_deref(), Some("にほん"));
+    assert_eq!(ti.focus_state().ime_preedit.as_deref(), Some("にほん"));
     assert_eq!(session.app().text_changes.len(), changes_before);
 
     // Pressing Escape while IME preedit is active cancels preedit without blurring.
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .unwrap());
-    assert_eq!(session.backend().focus_state().ime_preedit.as_deref(), None);
+    assert_eq!(ti.focus_state().ime_preedit.as_deref(), None);
     assert_eq!(session.focused_node(), Some(NodeId::new(10, 0)));
 
     // Re-enter IME composition and Commit CJK text -> emits TextChange and clears preedit.
@@ -411,9 +210,9 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
     assert!(session
         .handle_ime(&Ime::Commit("漢字".to_string()))
         .unwrap());
-    assert_eq!(session.backend().focus_state().ime_preedit.as_deref(), None);
+    assert_eq!(ti.focus_state().ime_preedit.as_deref(), None);
     assert_eq!(session.app().title_value, "NVE 漢字");
-    assert_eq!(session.backend().focus_state().caret_byte_index, "NVE 漢字".len());
+    assert_eq!(ti.focus_state().caret_byte_index, "NVE 漢字".len());
 
     // Cmd+K while focused forwards binary keydown shortcut instead of typing 'k'.
     assert!(session
@@ -436,7 +235,7 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
 
 #[test]
 fn uncontrolled_text_input_updates_value_and_caret_locally() {
-    let mut session = new_text_session(false);
+    let (mut session, ti) = new_text_session(false);
     let r12 = session.layout_of(NodeId::new(12, 0)).unwrap();
     session
         .handle_click_logical(r12.x + 15.0, r12.y + 15.0)
@@ -447,14 +246,14 @@ fn uncontrolled_text_input_updates_value_and_caret_locally() {
     assert!(session
         .handle_keyboard_input(&Key::Character("hi".into()), Some("hi"), none)
         .unwrap());
-    assert_eq!(session.backend().text_input_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("hi"));
-    assert_eq!(session.backend().focus_state().caret_byte_index, 2);
+    assert_eq!(session.backend().editable_node_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("hi"));
+    assert_eq!(ti.focus_state().caret_byte_index, 2);
 
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none)
         .unwrap());
-    assert_eq!(session.backend().text_input_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("h"));
-    assert_eq!(session.backend().focus_state().caret_byte_index, 1);
+    assert_eq!(session.backend().editable_node_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("h"));
+    assert_eq!(ti.focus_state().caret_byte_index, 1);
 }
 
 #[test]
@@ -462,7 +261,7 @@ fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
     use nve_backend_skia::FocusModality;
     use winit::keyboard::{KeyCode, PhysicalKey};
 
-    let mut session = new_text_session(false);
+    let (mut session, ti) = new_text_session(false);
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     session.handle_click_logical(r10.x + 10.0, r10.y + 10.0).unwrap();
     assert_eq!(session.focused_node(), Some(NodeId::new(10, 0)));
@@ -525,7 +324,7 @@ fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
         )
         .unwrap());
     assert_eq!(
-        session.backend().focus_state().selection_range(),
+        ti.focus_state().selection_range(),
         None,
         "AZERTY Cmd+Q (physical KeyA) must not hijack into SelectAll"
     );

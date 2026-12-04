@@ -126,7 +126,7 @@ pub struct NodeChunkMeta {
     pub plugin_epoch: u64,
     pub child_inherit_hash: u64,
     pub resolved_text: ResolvedChunkText,
-    /// Offset within `op_slice` where foreground ops (`TextInput`/`TextContent`/`Plugin`) begin,
+    /// Offset within `op_slice` where foreground ops (`TextContent`/`Plugin`) begin,
     /// separating CSS 2.1 Appendix E Step 1/3 background/border from Step 7 foreground.
     pub fg_op_offset: u16,
     pub flags: u16,
@@ -308,7 +308,7 @@ impl ChunkArenas {
         self.ops.get(start..start.saturating_add(fg)).unwrap_or(&[])
     }
 
-    /// Step 7 foreground slice (`TextInput`, `TextContent`, `Plugin`).
+    /// Step 7 foreground slice (`TextContent`, foreground `Plugin`s).
     #[inline]
     pub fn op_fg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;

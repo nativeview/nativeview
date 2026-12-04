@@ -2,11 +2,10 @@
 //! positional hydration), `COMPOSITE`-only 120 Hz fast lane, and `WebTableRegistry` plugin DOM
 //! synchronization.
 
-use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
     DebugId, DragDrop, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode, Scroll,
-    TableSemantics, TextInput,
+    TableSemantics,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use wasm_bindgen::JsCast;
@@ -64,7 +63,12 @@ impl WebBackend {
             self.pending_events.borrow_mut().clear();
         }
         if let Some(ref mut delegator) = self.delegated_events {
-            delegator.set_suspended(suspended, &self.event_state.borrow(), &self.live_elements);
+            delegator.set_suspended(
+                suspended,
+                &self.event_state.borrow(),
+                &self.live_elements,
+                self.renderer.registry(),
+            );
         }
     }
 
@@ -495,38 +499,6 @@ impl WebBackend {
             let _ = el.remove_attribute("rel");
         }
 
-        if let Some(ti) = store.try_row::<TextInput>(id) {
-            let val = ti.value();
-            // Adopted SSR controls keep their pre-hydration `.value` until 3-way reconciliation.
-            #[cfg(feature = "hydrate")]
-            let defer_value = self.deferred_controls.contains(&id);
-            #[cfg(not(feature = "hydrate"))]
-            let defer_value = false;
-            let write_value = self
-                .input_sync
-                .borrow_mut()
-                .on_backend_value_commit(id, val, defer_value);
-            if write_value {
-                crate::input_attrs::write_dom_control_value(el, val);
-            }
-            if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-                if nve_tables::tables::is_password_input(ti) {
-                    inp.set_type("password");
-                } else if ti.input_kind() == nve_tables::tables::InputKind::Text {
-                    let _ = el.remove_attribute("type");
-                } else {
-                    inp.set_type(ti.input_kind().keyword());
-                }
-            }
-            set_or_remove_attr(el, "placeholder", ti.placeholder());
-            set_or_remove_attr(el, "autocomplete", ti.autofill().map_or("", |a| a.whatwg_token()));
-            let im = if ti.input_mode() != nve_tables::InputMode::Text { ti.input_mode().whatwg_token() } else { "" };
-            set_or_remove_attr(el, "inputmode", im);
-            set_bool_attr(el, "required", ti.required());
-            set_bool_attr(el, "readonly", ti.read_only());
-            let ml_str = ti.max_length().map(|ml| ml.to_string());
-            set_or_remove_attr(el, "maxlength", ml_str.as_deref().unwrap_or(""));
-        }
         if let Some(inter) = store.try_row::<Interaction>(id) {
             set_bool_attr(el, "disabled", inter.disabled());
             if inter.disabled() || crate::aria::should_remove_core_attr("aria-disabled", self.renderer.plugin_attrs(id)) {

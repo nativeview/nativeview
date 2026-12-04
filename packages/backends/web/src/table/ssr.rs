@@ -1,12 +1,11 @@
 //! Deterministic SSR rendering for [`WebStoreRenderer`] and shared core SSR attribute emission.
 
-use crate::css::Keyword;
 use core::fmt::Write as _;
 
 use nve_tables::tables::{
     DebugId, DragDrop, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, PointerEvents, Scroll, TextContent, TextInput, Transform, Typography,
-    Visibility, Visual,
+    PointerCaptureMode, PointerEvents, Scroll, TextContent, Transform, Typography, Visibility,
+    Visual,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -39,9 +38,9 @@ pub(crate) fn effective_tab_index(
     (focusable && !disabled && !native_focusable).then_some(0)
 }
 
-/// Emits shared core HTML attributes (`DebugId`, `Link`, `TextInput`, `Interaction`,
-/// `Accessibility`) for a single `NodeStore` node, used by both
-/// [`crate::WebBackend::render_ssr`] and [`WebStoreRenderer::render_ssr`].
+/// Emits shared core HTML attributes (`DebugId`, `Link`, `Interaction`, `Accessibility`) for a
+/// single `NodeStore` node, used by both [`crate::WebBackend::render_ssr`] and
+/// [`WebStoreRenderer::render_ssr`].
 pub(crate) fn write_core_ssr_attrs(
     store: &NodeStore,
     id: NodeId,
@@ -99,41 +98,6 @@ pub(crate) fn write_core_ssr_attrs(
             if !rel.is_empty() {
                 write_attr("rel", &rel, out);
             }
-        }
-    }
-    if let Some(ti) = store.try_row::<TextInput>(id) {
-        if !ti.multiline() {
-            if nve_tables::tables::is_password_input(ti) {
-                write_attr("type", "password", out);
-            } else {
-                let html_type = ti.input_kind().keyword();
-                if html_type != "text" {
-                    write_attr("type", html_type, out);
-                }
-            }
-            let v = ti.value();
-            if !v.is_empty() {
-                write_attr("value", v, out);
-            }
-        }
-        let ph = ti.placeholder();
-        if !ph.is_empty() {
-            write_attr("placeholder", ph, out);
-        }
-        if let Some(ac) = ti.autofill() {
-            write_attr("autocomplete", ac.whatwg_token(), out);
-        }
-        if ti.input_mode() != nve_tables::InputMode::Text {
-            write_attr("inputmode", ti.input_mode().whatwg_token(), out);
-        }
-        if ti.required() {
-            out.push_str(" required");
-        }
-        if ti.read_only() {
-            out.push_str(" readonly");
-        }
-        if let Some(ml) = ti.max_length() {
-            let _ = write!(out, " maxlength=\"{ml}\"");
         }
     }
     if let Some(inter) = store.try_row::<Interaction>(id) {
@@ -269,12 +233,16 @@ impl WebStoreRenderer {
                 .find_map_in_mask(inner_mask, |sys| sys.write_ssr_inner(store, node, out).then_some(()))
                 .is_some();
 
-        if !owned_inner {
-            if let Some(ti) = store.try_row::<TextInput>(node) {
-                if ti.multiline() {
-                    push_text_escaped(ti.value(), out);
-                }
-            } else if let Some(tc) = store.try_row::<TextContent>(node) {
+        let text_mask = active & self.registry.ssr_text_mask();
+        let owned_text = !owned_inner
+            && text_mask != 0
+            && self
+                .registry
+                .find_map_in_mask(text_mask, |sys| sys.write_ssr_text(store, node, out).then_some(()))
+                .is_some();
+
+        if !owned_inner && !owned_text {
+            if let Some(tc) = store.try_row::<TextContent>(node) {
                 push_text_escaped(tc.text(), out);
             }
             for &child in store.children(node) {

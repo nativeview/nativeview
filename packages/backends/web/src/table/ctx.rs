@@ -140,6 +140,7 @@ pub struct WebSystemCommitCtx<'a> {
     #[cfg(target_arch = "wasm32")]
     pub live_element: Option<&'a web_sys::Element>,
     pub(crate) is_retagged: bool,
+    pub(crate) hydration_deferred: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) track_connected_sync: bool,
     pub(crate) connected_sync: &'a mut Vec<(TableSlot, NodeId)>,
@@ -156,6 +157,13 @@ impl<'a> WebSystemCommitCtx<'a> {
     #[inline]
     pub fn id_scope(&self) -> Option<&'a str> {
         self.id_scope
+    }
+
+    /// Returns `true` when this node is an adopted SSR form control still awaiting 3-way
+    /// hydration reconciliation (plugins must preserve the user's pre-hydration DOM value).
+    #[inline]
+    pub fn is_hydration_deferred(&self) -> bool {
+        self.hydration_deferred
     }
 
     #[inline]

@@ -63,6 +63,13 @@ pub struct TextInput {
     pub max_length: Option<u16>,
 }
 
+/// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
+/// [`InputKind::Password`] (`secure` can be cleared while `type="password"` stays).
+#[inline]
+pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
+    ti.secure() || ti.input_kind() == InputKind::Password
+}
+
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nve.text_input").0);
 const _: () = assert!(TextInput::DESC.words() == 12);
 const _: () = assert!(TextInput::DESC.events_word == 0);

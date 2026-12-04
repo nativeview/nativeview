@@ -13,9 +13,12 @@ use nve_tables::tables::{
 };
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::input::{is_focusable, word_bounds_at};
-use super::tests::new_text_session;
-use crate::{DesktopApp, DesktopHostError, DesktopSession};
+mod common;
+
+use common::new_text_session;
+use nve_backend_skia::word_bounds_at;
+use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nve_text_input_skia::TextInputSkiaSystem;
 
 #[test]
 fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
@@ -23,7 +26,7 @@ fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
     assert_eq!(word_bounds_at("hello world_42!", 8), (6, 14));
     assert_eq!(word_bounds_at("hello world_42!", 15), (14, 15));
 
-    let mut session = new_text_session(false);
+    let (mut session, ti) = new_text_session(false);
     let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
     let mid_y = r10.y + r10.height * 0.5;
     let none = ModifiersState::empty();
@@ -58,7 +61,7 @@ fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
     session
         .handle_keyboard_input(&Key::Named(NamedKey::Home), None, none)
         .unwrap();
-    assert_eq!(session.backend().focus_state().selection_range(), None);
+    assert_eq!(ti.focus_state().selection_range(), None);
     for _ in 0..5 {
         session
             .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, shift)
@@ -91,15 +94,15 @@ fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
         .handle_keyboard_input(&Key::Named(NamedKey::Home), None, shift)
         .unwrap();
     assert_eq!(
-        session.backend().focus_state().selection_range(),
+        ti.focus_state().selection_range(),
         Some((0, " world hello".len()))
     );
     session
         .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
         .unwrap();
-    assert_eq!(session.backend().focus_state().selection_range(), None);
+    assert_eq!(ti.focus_state().selection_range(), None);
     assert_eq!(
-        session.backend().focus_state().caret_byte_index,
+        ti.focus_state().caret_byte_index,
         " world hello".len()
     );
 
@@ -107,10 +110,9 @@ fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
     session
         .handle_pointer_down_logical(r10.x + 10.0, mid_y, 0, none)
         .unwrap();
-    assert_eq!(session.backend().focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index, 0);
     assert!(session.handle_pointer_move_logical(r10.x + 220.0, mid_y).unwrap());
-    let drag_range = session
-        .backend()
+    let drag_range = ti
         .focus_state()
         .selection_range()
         .expect("drag should create non-empty range selection");
@@ -121,7 +123,7 @@ fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
     // Subsequent pointer move after mouse up does NOT change selection.
     assert!(!session.handle_pointer_move_logical(r10.x + 12.0, mid_y).unwrap());
     assert_eq!(
-        session.backend().focus_state().selection_range(),
+        ti.focus_state().selection_range(),
         Some(drag_range)
     );
 
@@ -249,6 +251,9 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
         ColorRgba::BLACK,
         false,
     );
+    session
+        .backend_mut()
+        .register_table_system(TextInputSkiaSystem::new());
     session.render_and_rasterize().unwrap();
 
     assert_eq!(
@@ -260,7 +265,11 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
         let r = session.layout_of(id).expect("layout entry");
         assert_eq!((r.width, r.height), (0.0, 0.0), "node {id} must be 0x0");
         assert!(
-            !is_focusable(session.replica.backend(), session.replica.store(), id),
+            !nve_engine::is_focusable_node(
+                session.store(),
+                &session.backend().layout_tree().scene().style_cascade(),
+                id,
+            ),
             "node {id} must not be focusable"
         );
         assert!(

@@ -42,6 +42,7 @@ use nve_runtime::direct::nve_runtime_direct_event_sink;
 use nve_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
 use nve_store::NveTable;
 use nve_svg_skia::SvgSkiaSystem;
+use nve_text_input_skia::TextInputSkiaSystem;
 use nve_system_env::{
     box_system_env_backend_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
     ColorScheme, LocaleSnapshot, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend,
@@ -68,6 +69,7 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_table_system(ProgressSkiaSystem::new());
     backend.register_table_system(GaugeSkiaSystem);
     backend.register_table_system(SvgSkiaSystem);
+    backend.register_table_system(TextInputSkiaSystem::new());
     backend.register_frame_hook(MotionDriver::new());
 }
 

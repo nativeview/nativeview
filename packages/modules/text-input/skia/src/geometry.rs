@@ -1,28 +1,26 @@
-//! `TextInput` display-list emission (placeholder, secure bullet masking, BiDi-aware multi-run
-//! range selection highlights, vertical caret, IME preedit underline, focus ring), logical-X
-//! grapheme-safe hit-testing, and exact live caret/preedit screen-rect computation over `&NodeStore`.
+//! Pure geometry, BiDi hit-testing, horizontal scrolling, selection rects, and device-pixel-snapped
+//! caret/IME rect calculations for `nve.text_input` on Skia.
 
-#[cfg(test)]
-use nve_abi::ColorRgba;
+use nve_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{is_password_input, Layout, TextContent, TextInput};
+use nve_tables::tables::{Layout, TextContent, Typography};
+use nve_text_input::{is_password_input, InputKind, TextInput};
 
-use crate::text::CosmicTextEngine;
-#[cfg(test)]
-use crate::text::TextAlign;
-#[cfg(test)]
-use nve_engine::editing::TextFocusState;
-use nve_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
-#[cfg(test)]
-use crate::{
-    PaintOp, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
-};
+use nve_backend_skia::CosmicTextEngine;
 
-const CARET_WIDTH: f32 = 2.0;
+pub(crate) const CARET_WIDTH: f32 = 2.0;
 
 #[inline]
-pub(crate) fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
+pub fn is_text_input_node(store: &NodeStore, id: NodeId) -> bool {
+    store.is_live(id)
+        && store
+            .try_row::<TextInput>(id)
+            .is_some_and(|t| t.input_kind() != InputKind::Hidden)
+}
+
+#[inline]
+pub fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
     if let Some(ti) = store.try_row::<TextInput>(id) {
         let v = ti.value();
         if !v.is_empty() {
@@ -36,18 +34,45 @@ pub(crate) fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
 }
 
 #[inline]
-pub(crate) fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<TextInput>(id).is_some_and(is_password_input)
+pub fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
+    store
+        .try_row::<TextInput>(id)
+        .is_some_and(is_password_input)
 }
 
 #[inline]
-pub(crate) fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
+pub fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
     store
         .try_row::<TextInput>(id)
         .is_some_and(|t| t.multiline())
 }
 
-pub(crate) fn measure_caret_advance(
+#[inline]
+pub fn is_read_only_node(store: &NodeStore, id: NodeId) -> bool {
+    store
+        .try_row::<TextInput>(id)
+        .is_some_and(|t| t.read_only())
+}
+
+#[inline]
+pub fn resolved_font_size(store: &NodeStore, id: NodeId, fallback: f32) -> f32 {
+    store
+        .try_row::<Typography>(id)
+        .map(|t| t.font_size())
+        .filter(|&s| s > 0.0)
+        .unwrap_or(fallback)
+}
+
+#[inline]
+pub fn sanitize_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+pub fn measure_caret_advance(
     text_engine: &CosmicTextEngine,
     text: &str,
     byte_index: usize,
@@ -62,7 +87,7 @@ pub(crate) fn measure_caret_advance(
     shaped.caret_x_at(text, idx)
 }
 
-pub(crate) fn compute_text_input_inner_rect(
+pub fn compute_text_input_inner_rect(
     store: &NodeStore,
     id: NodeId,
     rect: LayoutRect,
@@ -71,7 +96,13 @@ pub(crate) fn compute_text_input_inner_rect(
     let (pad_l, pad_r, mut pad_t, pad_b) = store
         .try_row::<Layout>(id)
         .map(|l| {
-            let px = |len: nve_store::Length| if len.is_points() { len.value().max(0.0) } else { 0.0 };
+            let px = |len: nve_store::Length| {
+                if len.is_points() {
+                    len.value().max(0.0)
+                } else {
+                    0.0
+                }
+            };
             (
                 px(l.padding_left()),
                 px(l.padding_right()),
@@ -91,7 +122,7 @@ pub(crate) fn compute_text_input_inner_rect(
     }
 }
 
-pub(crate) fn cursor_byte_index_at_local_x(
+pub fn cursor_byte_index_at_local_x(
     text_engine: &CosmicTextEngine,
     committed: &str,
     font_size: f32,
@@ -118,7 +149,7 @@ pub(crate) fn cursor_byte_index_at_local_x(
     shaped.hit_test_x(committed, local_x)
 }
 
-pub(crate) fn compute_text_input_scroll_x(
+pub fn compute_text_input_scroll_x(
     text_engine: &CosmicTextEngine,
     committed: &str,
     caret_byte: usize,
@@ -131,7 +162,13 @@ pub(crate) fn compute_text_input_scroll_x(
     let caret_advance = if is_secure {
         let bullets = "•".repeat(grapheme_count(committed));
         let before_bullets = "•".repeat(grapheme_count(&committed[..caret_byte]));
-        measure_caret_advance(text_engine, &bullets, before_bullets.len(), font_size, font_weight)
+        measure_caret_advance(
+            text_engine,
+            &bullets,
+            before_bullets.len(),
+            font_size,
+            font_weight,
+        )
     } else {
         measure_caret_advance(text_engine, committed, caret_byte, font_size, font_weight)
     };
@@ -144,7 +181,7 @@ pub(crate) fn compute_text_input_scroll_x(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn selection_rects_for_range(
+pub fn selection_rects_for_range(
     text_engine: &CosmicTextEngine,
     committed: &str,
     start: usize,
@@ -178,7 +215,8 @@ pub(crate) fn selection_rects_for_range(
         .into_iter()
         .filter_map(|(x_left, width)| {
             let sx0 = (text_rect.x + x_left - scroll_x).max(text_rect.x);
-            let sx1 = (text_rect.x + x_left + width - scroll_x).min(text_rect.x + text_rect.width);
+            let sx1 =
+                (text_rect.x + x_left + width - scroll_x).min(text_rect.x + text_rect.width);
             (sx1 > sx0).then_some(LayoutRect {
                 x: sx0,
                 y: text_rect.y,
@@ -190,7 +228,7 @@ pub(crate) fn selection_rects_for_range(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_caret_raw_rect(
+pub fn compute_caret_raw_rect(
     text_engine: &CosmicTextEngine,
     committed: &str,
     caret_byte: usize,
@@ -257,7 +295,7 @@ pub(crate) fn compute_caret_raw_rect(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_ime_cursor_rect(
+pub fn compute_ime_cursor_rect(
     text_engine: &CosmicTextEngine,
     committed: &str,
     caret_byte: usize,
@@ -276,7 +314,7 @@ pub(crate) fn compute_ime_cursor_rect(
     {
         return LayoutRect::default();
     }
-    let scale = crate::text_cache::sanitize_scale(scale_factor);
+    let scale = sanitize_scale(scale_factor);
     let caret_byte = clamp_grapheme_boundary(committed, caret_byte);
     let scroll_x = compute_text_input_scroll_x(
         text_engine,
@@ -301,195 +339,23 @@ pub(crate) fn compute_ime_cursor_rect(
     if has_preedit {
         raw
     } else {
-        // Snap caret geometry to the physical device-pixel grid (assuming axis-aligned unscaled
-        // ancestor transforms) so a 2pt caret always renders as `round(2 * scale)` crisp columns
-        // with zero subpixel smear, and clamp horizontally so snapping never overhangs `PushClip`.
-        let snapped_w = (raw.width.max(0.0) * scale).round().max(1.0) / scale;
-        let max_x = (text_rect.x + text_rect.width.max(0.0) - snapped_w).max(text_rect.x);
-        let snapped_x = ((raw.x * scale).round() / scale).max(text_rect.x).min(max_x);
-        let snapped_y = (raw.y * scale).round() / scale;
-        let snapped_h = (raw.height.max(0.0) * scale).round().max(1.0) / scale;
-        LayoutRect {
-            x: snapped_x,
-            y: snapped_y,
-            width: snapped_w,
-            height: snapped_h,
-        }
+        snap_caret_rect(raw, text_rect, scale)
     }
 }
 
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_text_input_ops(
-    store: &NodeStore,
-    id: NodeId,
-    rect: LayoutRect,
-    radius: f32,
-    text_color: ColorRgba,
-    font_size: f32,
-    font_weight: u16,
-    scale_factor: f32,
-    focus: &TextFocusState,
-    text_engine: &CosmicTextEngine,
-    ops: &mut Vec<PaintOp>,
-) {
-    let is_focused = focus.focused_node == Some(id);
-    let fs = if font_size > 0.0 { font_size } else { 14.0 };
-    let text_rect = compute_text_input_inner_rect(store, id, rect, fs);
-    let is_secure = is_secure_node(store, id);
-
-    let committed = if is_focused {
-        focus
-            .uncontrolled_value
-            .as_deref()
-            .unwrap_or_else(|| raw_text_input_value(store, id))
-    } else {
-        raw_text_input_value(store, id)
-    };
-    let preedit = if is_focused {
-        focus.ime_preedit.as_deref().filter(|p| !p.is_empty())
-    } else {
-        None
-    };
-
-    if is_focused {
-        ops.push(PaintOp::StrokeRoundedRect {
-            rect,
-            radius,
-            width: 2.0,
-            color: FOCUS_RING_COLOR,
-        });
+#[inline]
+pub(crate) fn snap_caret_rect(raw: LayoutRect, text_rect: LayoutRect, scale: f32) -> LayoutRect {
+    let snapped_w = (raw.width.max(0.0) * scale).round().max(1.0) / scale;
+    let max_x = (text_rect.x + text_rect.width.max(0.0) - snapped_w).max(text_rect.x);
+    let snapped_x = ((raw.x * scale).round() / scale)
+        .max(text_rect.x)
+        .min(max_x);
+    let snapped_y = (raw.y * scale).round() / scale;
+    let snapped_h = (raw.height.max(0.0) * scale).round().max(1.0) / scale;
+    LayoutRect {
+        x: snapped_x,
+        y: snapped_y,
+        width: snapped_w,
+        height: snapped_h,
     }
-
-    let placeholder = store
-        .try_row::<TextInput>(id)
-        .map(|t| t.placeholder())
-        .unwrap_or("");
-    let placeholder_color = ColorRgba::rgba(148, 163, 184, 180);
-
-    let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index);
-    let scroll_x = if is_focused {
-        compute_text_input_scroll_x(
-            text_engine,
-            committed,
-            caret_byte,
-            fs,
-            font_weight,
-            is_secure,
-            text_rect.width,
-        )
-    } else {
-        0.0
-    };
-
-    ops.push(PaintOp::PushClip {
-        rect: text_rect,
-        radius: 0.0,
-    });
-
-    if is_focused
-        && preedit.is_none()
-        && let Some((sel_start, sel_end)) = focus.selection_range()
-    {
-        for sel_rect in selection_rects_for_range(
-            text_engine,
-            committed,
-            sel_start,
-            sel_end,
-            fs,
-            font_weight,
-            is_secure,
-            text_rect,
-            scroll_x,
-        ) {
-            ops.push(PaintOp::FillRoundedRect {
-                rect: sel_rect,
-                radius: 2.0,
-                color: FOCUS_SELECTION_COLOR,
-            });
-        }
-    }
-
-    if committed.is_empty() && preedit.is_none() {
-        if !placeholder.is_empty() {
-            ops.push(PaintOp::DrawText {
-                rect: text_rect,
-                text: placeholder.to_owned(),
-                font_size: fs,
-                font_weight,
-                text_align: TextAlign::Left,
-                color: placeholder_color,
-            });
-        }
-    } else {
-        let display_text = if is_secure {
-            let mut s = "•".repeat(grapheme_count(committed));
-            if let Some(p) = preedit {
-                s.push_str(p);
-            }
-            s
-        } else if let Some(p) = preedit {
-            let mut s = String::with_capacity(committed.len() + p.len());
-            s.push_str(&committed[..caret_byte]);
-            s.push_str(p);
-            s.push_str(&committed[caret_byte..]);
-            s
-        } else {
-            committed.to_owned()
-        };
-        ops.push(PaintOp::DrawText {
-            rect: LayoutRect {
-                x: text_rect.x - scroll_x,
-                y: text_rect.y,
-                width: text_rect.width + scroll_x,
-                height: text_rect.height,
-            },
-            text: display_text,
-            font_size: fs,
-            font_weight,
-            text_align: TextAlign::Left,
-            color: text_color,
-        });
-
-        if let Some(p) = preedit {
-            let x0 = measure_caret_advance(text_engine, committed, caret_byte, fs, font_weight);
-            let mut combined = String::with_capacity(committed.len() + p.len());
-            combined.push_str(&committed[..caret_byte]);
-            combined.push_str(p);
-            let x1 = measure_caret_advance(text_engine, &combined, combined.len(), fs, font_weight);
-            let underline_w = (x1 - x0).max(4.0);
-            ops.push(PaintOp::FillRoundedRect {
-                rect: LayoutRect {
-                    x: text_rect.x + x0 - scroll_x,
-                    y: text_rect.y + (fs * 1.25).min(text_rect.height - 2.0),
-                    width: underline_w,
-                    height: 2.0,
-                },
-                radius: 0.0,
-                color: IME_PREEDIT_UNDERLINE_COLOR,
-            });
-        }
-    }
-
-    if is_focused {
-        let caret = compute_ime_cursor_rect(
-            text_engine,
-            committed,
-            caret_byte,
-            preedit,
-            fs,
-            font_weight,
-            is_secure,
-            text_rect,
-            scale_factor,
-        );
-        ops.push(PaintOp::FillRoundedRect {
-            rect: caret,
-            radius: 0.0,
-            color: FOCUS_RING_COLOR,
-        });
-    }
-
-    ops.push(PaintOp::PopClip);
 }
-

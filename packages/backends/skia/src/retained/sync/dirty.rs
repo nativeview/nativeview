@@ -10,7 +10,7 @@ use nve_layout::{
 };
 use nve_store::{ChangeSet, NodeId, NveTable, ResourceId};
 use nve_tables::semantics::is_subtree_closed_overlay;
-use nve_tables::tables::{Interaction, Position, TextContent, TextInput, Visual};
+use nve_tables::tables::{Interaction, Position, TextContent, Visual};
 
 use super::SkiaStackingStyleSource;
 use crate::retained::{
@@ -486,8 +486,8 @@ impl CompositorScene {
                         }
                     }
                 }
-                let now_text_split =
-                    env.store.has::<TextContent>(id) || env.store.has::<TextInput>(id);
+                let now_text_split = env.store.has::<TextContent>(id)
+                    || env.table_registry.has_foreground_on(env.store, id);
                 let text_split_changed = meta.has_text_split() != now_text_split;
                 if text_split_changed {
                     meta.set_has_text_split(now_text_split);

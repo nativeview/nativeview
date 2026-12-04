@@ -10,13 +10,12 @@ use nve_tables::layout_ext::{
 };
 use nve_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nve_tables::tables::{
-    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, InputKind, Overflow,
-    UserSelect,
+    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, UserSelect,
 };
 use nve_tables::transform::Transform2D;
 
 /// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
-/// `dir`, `<input type>`).
+/// `dir`).
 pub trait Keyword: Copy {
     fn keyword(self) -> &'static str;
 }
@@ -53,11 +52,6 @@ css_keywords! {
     ContainerType { Normal => "normal", InlineSize => "inline-size", Size => "size" }
     PositionMode { Static => "static", Relative => "relative", Absolute => "absolute", Sticky => "sticky", Fixed => "fixed" }
     LayoutDirection { Ltr => "ltr", Rtl => "rtl" }
-    InputKind {
-        Text => "text", Email => "email", Password => "password", Tel => "tel", Url => "url",
-        Number => "number", Search => "search", Date => "date", Time => "time",
-        Hidden => "hidden",
-    }
     UserSelect {
         Auto => "auto", None => "none", Text => "text", All => "all",
     }

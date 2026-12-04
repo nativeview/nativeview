@@ -354,6 +354,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 phase,
             } => {
                 if let Some(plugins) = self.plugins {
+                    let (font_size, font_weight) = scene
+                        .chunk_for_node(node_id)
+                        .map_or((14.0, crate::text::DEFAULT_FONT_WEIGHT), |m| {
+                            (m.resolved_text.font_size, m.resolved_text.font_weight)
+                        });
                     crate::gpu::plugin::direct::draw_plugin_op(
                         self.canvas,
                         self.font_mgr,
@@ -367,6 +372,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         radius,
                         self.scale,
                         inherited_text_color,
+                        font_size,
+                        font_weight,
                         self.context_tag,
                         plugins,
                         #[cfg(any(
