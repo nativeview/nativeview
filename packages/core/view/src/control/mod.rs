@@ -1,0 +1,455 @@
+//! Reactive control flow and boundaries: [`Show`], [`Match`], [`For`], [`ForKeyed`],
+//! [`KeyedRemount`], [`SuspenseBoundary`], and [`ErrorBoundary`].
+
+mod list;
+
+use core::marker::PhantomData;
+
+use nativeview_reactive::{
+    catch_boundary_panic, create_child_scope, create_effect_with_payload_in_scope,
+    current_scope_id, in_scope, provide_context_in_scope, Callback, CapturedError,
+    ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, UiError, UiErrorReport,
+};
+
+use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::prop::{IntoProp, Prop};
+use crate::view::{AnyView, View};
+
+pub use list::{For, ForKeyed, ForKeyedRange};
+
+// ===========================================================================
+// Show
+// ===========================================================================
+
+/// Conditionally mounts `view()` when `when` is `true`, otherwise mounts optional `fallback()`.
+///
+/// Switching branches disposes the previous branch's `ScopeId` and mounts the new branch into the
+/// same [`crate::region::RegionId`] with zero wrapper nodes in `NodeStore`.
+pub struct Show<V, F, FB = fn() -> ()> {
+    when: Prop<bool>,
+    view: F,
+    fallback: Option<FB>,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<V: View + 'static, F: Fn() -> V + 'static> Show<V, F, fn() -> ()> {
+    #[inline]
+    pub fn new<M>(when: impl IntoProp<bool, M>, view: F) -> Self {
+        Self {
+            when: when.into_prop(),
+            view,
+            fallback: None,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<V: View + 'static, F: Fn() -> V + 'static, FB> Show<V, F, FB> {
+    /// Attaches a fallback branch rendered when `when` is `false`.
+    #[inline]
+    pub fn fallback<FV: View + 'static, NewFB: Fn() -> FV + 'static>(
+        self,
+        fallback: NewFB,
+    ) -> Show<V, F, NewFB> {
+        Show {
+            when: self.when,
+            view: self.view,
+            fallback: Some(fallback),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<V, F, FV, FB> View for Show<V, F, FB>
+where
+    V: View + 'static,
+    F: Fn() -> V + 'static,
+    FV: View + 'static,
+    FB: Fn() -> FV + 'static,
+{
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        match self.when {
+            Prop::Static(true) => (self.view)().mount(cx, target),
+            Prop::Static(false) => {
+                if let Some(fb) = self.fallback {
+                    fb().mount(cx, target);
+                }
+            }
+            reactive_when => {
+                let parent = target.parent();
+                let group = target.push_group(cx);
+                let parent_scope = current_scope_id();
+                let view_fn = self.view;
+                let fb_fn = self.fallback;
+                let mut current_state: Option<bool> = None;
+                let mut branch_scope: Option<ScopeId> = None;
+
+                create_effect_with_payload_in_scope(parent_scope, move |payload| {
+                    let next = reactive_when.get();
+                    if current_state == Some(next) {
+                        return;
+                    }
+                    current_state = Some(next);
+                    let _ = with_mount_cx(payload, |cx| {
+                        if let Some(old) = branch_scope.take() {
+                            cx.dispose_scope(old);
+                        }
+                        cx.regions.clear_region(group);
+                        let Some(child_scope) = create_child_scope(parent_scope) else {
+                            return;
+                        };
+                        branch_scope = Some(child_scope);
+                        in_scope(child_scope, || {
+                            let mut sub = ChildTarget::region(parent, group);
+                            if next {
+                                (view_fn)().mount(cx, &mut sub);
+                            } else if let Some(ref fb) = fb_fn {
+                                (fb)().mount(cx, &mut sub);
+                            }
+                        });
+                    });
+                });
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Match
+// ===========================================================================
+
+/// Remounts `render(&value)` whenever `value` changes according to `PartialEq`.
+pub struct Match<T: PartialEq + Clone + 'static, V, F> {
+    value: Prop<T>,
+    render: F,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static> Match<T, V, F> {
+    #[inline]
+    pub fn new<M>(value: impl IntoProp<T, M>, render: F) -> Self {
+        Self {
+            value: value.into_prop(),
+            render,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static> View
+    for Match<T, V, F>
+{
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        match self.value {
+            Prop::Static(val) => (self.render)(&val).mount(cx, target),
+            reactive_val => {
+                let parent = target.parent();
+                let group = target.push_group(cx);
+                let parent_scope = current_scope_id();
+                let render = self.render;
+                let mut prev: Option<T> = None;
+                let mut branch_scope: Option<ScopeId> = None;
+
+                create_effect_with_payload_in_scope(parent_scope, move |payload| {
+                    let changed = reactive_val.with(|next| {
+                        if prev.as_ref() == Some(next) {
+                            None
+                        } else {
+                            Some(next.clone())
+                        }
+                    });
+                    let Some(next_val) = changed else {
+                        return;
+                    };
+                    let _ = with_mount_cx(payload, |cx| {
+                        if let Some(old) = branch_scope.take() {
+                            cx.dispose_scope(old);
+                        }
+                        cx.regions.clear_region(group);
+                        let Some(child_scope) = create_child_scope(parent_scope) else {
+                            return;
+                        };
+                        branch_scope = Some(child_scope);
+                        in_scope(child_scope, || {
+                            let mut sub = ChildTarget::region(parent, group);
+                            (render)(&next_val).mount(cx, &mut sub);
+                        });
+                    });
+                    prev = Some(next_val);
+                });
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// KeyedRemount
+// ===========================================================================
+
+/// Disposes and completely remounts `render(&key)` whenever `key` changes (`PartialEq`).
+pub struct KeyedRemount<K: PartialEq + Clone + 'static, V, F> {
+    key: Prop<K>,
+    render: F,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<K: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&K) -> V + 'static>
+    KeyedRemount<K, V, F>
+{
+    #[inline]
+    pub fn new<M>(key: impl IntoProp<K, M>, render: F) -> Self {
+        Self {
+            key: key.into_prop(),
+            render,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<K: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&K) -> V + 'static> View
+    for KeyedRemount<K, V, F>
+{
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        Match {
+            value: self.key,
+            render: self.render,
+            _marker: PhantomData,
+        }
+        .mount(cx, target);
+    }
+}
+
+// ===========================================================================
+// SuspenseBoundary
+// ===========================================================================
+
+/// Suspense boundary using `Region::Switch` (zero wrapper node in `NodeStore`) so `content`'s
+/// `ScopeId` and all live `NodeStore` nodes stay alive across suspend/resolve cycles while
+/// cleanly toggling `NodeStore::is_connected`.
+pub struct SuspenseBoundary<V, FB, FV> {
+    content: V,
+    fallback: FB,
+    _marker: PhantomData<fn() -> FV>,
+}
+
+impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> SuspenseBoundary<V, FB, FV> {
+    #[inline]
+    pub fn new(content: V, fallback: FB) -> Self {
+        Self {
+            content,
+            fallback,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
+    for SuspenseBoundary<V, FB, FV>
+{
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let parent = target.parent();
+        let parent_scope = current_scope_id();
+        let Some(boundary_scope) = create_child_scope(parent_scope) else {
+            return;
+        };
+        let suspense_ctx = SuspenseContext::new_in_scope(boundary_scope);
+        provide_context_in_scope(boundary_scope, suspense_ctx.clone());
+
+        // Branch 0 = content (always kept alive), Branch 1 = fallback (mounted on demand).
+        let (switch_id, [content_branch, fallback_branch]) = target.push_switch(cx, 0);
+
+        if let Some(content_scope) = create_child_scope(boundary_scope) {
+            in_scope(content_scope, || {
+                target.mount_into_region(content_branch, |sub| {
+                    self.content.mount(cx, sub);
+                });
+            });
+        }
+
+        let fallback_fn = self.fallback;
+        let mut fallback_scope: Option<ScopeId> = None;
+
+        create_effect_with_payload_in_scope(boundary_scope, move |payload| {
+            let suspended = suspense_ctx.is_suspended();
+            let _ = with_mount_cx(payload, |cx| {
+                if suspended {
+                    if fallback_scope.is_none()
+                        && let Some(fb_scope) = create_child_scope(boundary_scope)
+                    {
+                        fallback_scope = Some(fb_scope);
+                        in_scope(fb_scope, || {
+                            let mut sub = ChildTarget::region(parent, fallback_branch);
+                            (fallback_fn)().mount(cx, &mut sub);
+                        });
+                    }
+                    cx.regions.set_switch_active(switch_id, 1);
+                } else {
+                    cx.regions.set_switch_active(switch_id, 0);
+                    if let Some(old_fb) = fallback_scope.take() {
+                        cx.dispose_scope(old_fb);
+                        cx.regions.clear_region(fallback_branch);
+                    }
+                }
+            });
+        });
+    }
+}
+
+// ===========================================================================
+// ErrorBoundary
+// ===========================================================================
+
+/// Fault-isolating boundary capturing errors from `mount()`, `flush()`, and `dispatch_events()`
+/// identically on native (`catch_unwind` + `Result`/`throw_error`) and `wasm32`
+/// (`Result`/`throw_error`).
+///
+/// Ordering guarantee: invokes `on_error(&report)` **before** disposing `child_scope`, clears its
+/// `RegionId`, and mounts `fallback(report, reset)` inside the same `Transaction`.
+type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
+
+pub struct ErrorBoundary {
+    children: Box<dyn Fn() -> AnyView>,
+    fallback: Box<dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView>,
+    on_error: Option<OnErrorFn>,
+    on_reset: Option<Callback<u32>>,
+}
+
+impl ErrorBoundary {
+    /// Creates an [`ErrorBoundary`] wrapping `children` with a `fallback` renderer.
+    pub fn new<V, FV>(
+        children: impl Fn() -> V + 'static,
+        fallback: impl Fn(UiErrorReport, ErrorBoundaryReset) -> FV + 'static,
+    ) -> Self
+    where
+        V: View + 'static,
+        FV: View + 'static,
+    {
+        Self {
+            children: Box::new(move || AnyView::new(children())),
+            fallback: Box::new(move |report, reset| AnyView::new(fallback(report, reset))),
+            on_error: None,
+            on_reset: None,
+        }
+    }
+
+    /// Registers an observer invoked with `&UiErrorReport` **strictly before** `child_scope` is
+    /// disposed.
+    pub fn on_error(mut self, f: impl Fn(&UiErrorReport) + 'static) -> Self {
+        self.on_error = Some(Box::new(f));
+        self
+    }
+
+    /// Registers a callback invoked with the incremented reset count whenever
+    /// [`ErrorBoundaryReset::reset`] is called.
+    pub fn on_reset(mut self, cb: Callback<u32>) -> Self {
+        self.on_reset = Some(cb);
+        self
+    }
+}
+
+impl View for ErrorBoundary {
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let parent = target.parent();
+        let group = target.push_group(cx);
+        let parent_scope = current_scope_id();
+        let Some(boundary_scope) = create_child_scope(parent_scope) else {
+            return;
+        };
+
+        let error_ctx = ErrorContext::new_in_scope(boundary_scope);
+        provide_context_in_scope(boundary_scope, error_ctx.clone());
+        let reset_handle = ErrorBoundaryReset::new(error_ctx.clone(), self.on_reset);
+
+        let children_fn = self.children;
+        let fallback_fn = self.fallback;
+        let on_error_fn = self.on_error;
+
+        let mut child_scope: Option<ScopeId> = None;
+        let mut showing_fallback = false;
+
+        let transition_to_fallback =
+            move |cx: &mut MountCx<'_>,
+             error_ctx: &ErrorContext,
+             on_error_fn: &Option<OnErrorFn>,
+             fallback_fn: &dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView,
+             reset_handle: &ErrorBoundaryReset,
+             child_scope: &mut Option<ScopeId>,
+             showing_fallback: &mut bool| {
+                let err = error_ctx
+                    .take_pending_error()
+                    .unwrap_or_else(|| CapturedError::from_error(UiError::new("boundary error")));
+                let report = UiErrorReport::from_captured(&err, reset_handle.reset_count());
+                // CRITICAL: invoke `on_error(&report)` BEFORE disposing `child_scope`!
+                if let Some(cb) = on_error_fn {
+                    cb(&report);
+                }
+                if let Some(old) = child_scope.take() {
+                    cx.dispose_scope(old);
+                }
+                cx.regions.clear_region(group);
+                if let Some(fb_scope) = create_child_scope(boundary_scope) {
+                    *child_scope = Some(fb_scope);
+                    *showing_fallback = true;
+                    in_scope(fb_scope, || {
+                        let mut sub = ChildTarget::region(parent, group);
+                        (fallback_fn)(report, reset_handle.clone()).mount(cx, &mut sub);
+                    });
+                }
+            };
+
+        create_effect_with_payload_in_scope(boundary_scope, move |payload| {
+            let tripped = error_ctx.is_tripped();
+            let _ = with_mount_cx(payload, |cx| {
+                if tripped {
+                    if !showing_fallback {
+                        transition_to_fallback(
+                            cx,
+                            &error_ctx,
+                            &on_error_fn,
+                            fallback_fn.as_ref(),
+                            &reset_handle,
+                            &mut child_scope,
+                            &mut showing_fallback,
+                        );
+                    }
+                    return;
+                }
+
+                if showing_fallback || child_scope.is_none() {
+                    if let Some(old) = child_scope.take() {
+                        cx.dispose_scope(old);
+                        cx.regions.clear_region(group);
+                    }
+                    showing_fallback = false;
+                    let Some(cs) = create_child_scope(boundary_scope) else {
+                        return;
+                    };
+                    child_scope = Some(cs);
+                    let mount_outcome = catch_boundary_panic(|| {
+                        in_scope(cs, || {
+                            let mut sub = ChildTarget::region(parent, group);
+                            (children_fn)().mount(cx, &mut sub);
+                        });
+                    });
+                    if let Err(panic_err) = mount_outcome {
+                        error_ctx.record_error(panic_err);
+                    }
+                    // If mounting synchronously threw (`Result::Err`, `throw_error`, or panic),
+                    // transition to fallback immediately inside this exact `Transaction`.
+                    if error_ctx.is_tripped_untracked() && !showing_fallback {
+                        transition_to_fallback(
+                            cx,
+                            &error_ctx,
+                            &on_error_fn,
+                            fallback_fn.as_ref(),
+                            &reset_handle,
+                            &mut child_scope,
+                            &mut showing_fallback,
+                        );
+                    }
+                }
+            });
+        });
+    }
+}

@@ -1,0 +1,282 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
+use nativeview_abi::{
+    DragDropEvent, DragEventMeta, DragPayload, EventBatchBuf, EventFlags,
+    InteractionEvent, SurfaceId, TimestampUs, NV_TABLE_INTERACTION,
+};
+use nativeview_reactive::{on_cleanup, try_use_context, Signal, SuspendGuard, SuspenseContext};
+use nativeview_store::NodeId;
+use nativeview_tables::tables::TextContent;
+use nativeview_view::prelude::*;
+
+
+#[test]
+fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let leaf_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let mid_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+
+    let l1 = Rc::clone(&log);
+    let l2 = Rc::clone(&log);
+    let l3 = Rc::clone(&log);
+    let l4 = Rc::clone(&log);
+    let l_drag = Rc::clone(&log);
+    let lr = Rc::clone(&leaf_ref_h);
+    let mr = Rc::clone(&mid_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let leaf_ref = use_node_ref();
+        let mid_ref = use_node_ref();
+        *lr.borrow_mut() = Some(leaf_ref);
+        *mr.borrow_mut() = Some(mid_ref);
+
+        Node::new()
+            .on_pointer(InteractionEvent::PointerDown, move |_| {
+                l1.borrow_mut().push("root".into());
+            })
+            .child(
+                Node::new()
+                    .node_ref(mid_ref)
+                    .on_pointer(InteractionEvent::PointerDown, move |cx| {
+                        l2.borrow_mut().push("mid".into());
+                        if cx.event().x() > 50.0 {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_pointer(InteractionEvent::PointerUp, move |_| {
+                        l4.borrow_mut().push("mid-reentrant-up".into());
+                    })
+                    .child(
+                        Node::new()
+                            .node_ref(leaf_ref)
+                            .on_pointer(InteractionEvent::PointerDown, move |cx| {
+                                l3.borrow_mut().push("leaf".into());
+                                if cx.event().y() > 50.0 {
+                                    // Emit a re-entrant PointerUp onto `mid`!
+                                    let target = cx.target();
+                                    cx.reentrant_buf().push_table_event(
+                                        NV_TABLE_INTERACTION,
+                                        SurfaceId::ROOT,
+                                        target,
+                                        TimestampUs(99),
+                                        InteractionEvent::PointerUp.event_id(),
+                                        EventFlags::EMPTY,
+                                        [0; 6],
+                                        &[],
+                                    );
+                                }
+                            })
+                            .on_drag(DragDropEvent::Drop, move |cx| {
+                                let view = cx.decode_drag_payload().expect("decode drag");
+                                l_drag
+                                    .borrow_mut()
+                                    .push(format!("drop:{}:{}", view.mime(), view.text().unwrap_or("")));
+                            }),
+                    ),
+            )
+    });
+
+    surface.reconcile(1);
+    let leaf = surface
+        .run_in_runtime(|| leaf_ref_h.borrow().expect("lr").get())
+        .expect("leaf mounted");
+
+    // 1. Full bubble leaf -> mid -> root.
+    let mut batch = EventBatchBuf::new();
+    batch.push_table_event(
+        NV_TABLE_INTERACTION,
+        SurfaceId::ROOT,
+        leaf,
+        TimestampUs(1),
+        InteractionEvent::PointerDown.event_id(),
+        EventFlags::EMPTY,
+        [10.0f32.to_bits(), 10.0f32.to_bits(), 0, 0, 0, 0],
+        &[],
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["leaf", "mid", "root"]);
+
+    // 2. Stop propagation at mid + re-entrant PointerUp drained cleanly right after!
+    log.borrow_mut().clear();
+    batch.clear();
+    batch.push_table_event(
+        NV_TABLE_INTERACTION,
+        SurfaceId::ROOT,
+        leaf,
+        TimestampUs(2),
+        InteractionEvent::PointerDown.event_id(),
+        EventFlags::EMPTY,
+        [100.0f32.to_bits(), 100.0f32.to_bits(), 0, 0, 0, 0],
+        &[],
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["leaf", "mid", "mid-reentrant-up"]);
+
+    // 3. DragPayloadView zero-alloc decode on Drop.
+    log.borrow_mut().clear();
+    batch.clear();
+    let payload = DragPayload {
+        mime: "text/plain".into(),
+        text: Some("hello-drop".into()),
+        ..DragPayload::default()
+    };
+    let encoded = payload.encode_to_vec_bounded().expect("encode");
+    batch.push_drop(
+        SurfaceId::ROOT,
+        leaf,
+        TimestampUs(3),
+        5.0,
+        5.0,
+        DragEventMeta::default(),
+        EventFlags::EMPTY,
+        &encoded,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*log.borrow(), vec!["drop:text/plain:hello-drop"]);
+}
+
+#[test]
+fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
+    let hits = Rc::new(RefCell::new(0u32));
+    let ctx_h = Rc::new(RefCell::new(None::<SuspenseContext>));
+    let guard_h = Rc::new(RefCell::new(None::<SuspendGuard>));
+
+    let h1 = Rc::clone(&hits);
+    let ch = Rc::clone(&ctx_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new().child(SuspenseBoundary::new(
+            Node::new()
+                .global_key_target(true)
+                .with(table_fn(move |_tx, _n| {
+                    *ch.borrow_mut() = try_use_context::<SuspenseContext>();
+                }))
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    *h1.borrow_mut() += 1;
+                    if cx.event().key() == "k" {
+                        cx.prevent_default();
+                    }
+                }),
+            || Text("suspended"),
+        ))
+    });
+
+    surface.reconcile(1);
+
+    // Send unhandled Escape key down targeting NULL -> reaches connected global_key_target,
+    // which does NOT prevent_default -> `close_request == true` and `unconsumed_key == true`!
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::NULL,
+        TimestampUs(1),
+        "Escape",
+        "Escape",
+        EventFlags::EMPTY,
+        0,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*hits.borrow(), 1);
+    assert!(surface.take_close_request());
+    assert!(surface.take_unconsumed_key());
+
+    // Send "k" key down -> handler calls `prevent_default()` -> consumed (`unconsumed_key == false`).
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::NULL,
+        TimestampUs(2),
+        "k",
+        "KeyK",
+        EventFlags::EMPTY,
+        0,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*hits.borrow(), 2);
+    assert!(!surface.take_close_request());
+    assert!(!surface.take_unconsumed_key());
+
+    // Suspend the branch -> global_key_target is now DISCONNECTED -> must be SKIPPED!
+    surface.run_in_runtime(|| {
+        let g = ctx_h.borrow().as_ref().expect("ctx").suspend();
+        *guard_h.borrow_mut() = Some(g);
+    });
+    surface.reconcile(2);
+
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::NULL,
+        TimestampUs(3),
+        "Escape",
+        "Escape",
+        EventFlags::EMPTY,
+        0,
+    );
+    assert!(!surface.dispatch_events(batch.as_validated()));
+    assert_eq!(*hits.borrow(), 2); // skipped because disconnected!
+    assert!(surface.take_close_request());
+    assert!(surface.take_unconsumed_key());
+}
+
+#[test]
+fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
+    let waker = Waker::noop();
+    let drop_write_ok = Rc::new(RefCell::new(false));
+    let dwo = Rc::clone(&drop_write_ok);
+    let sig_h = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let sh = Rc::clone(&sig_h);
+
+    let snapshot = {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let count = Signal::persisted("counter", 1u32);
+            *sh.borrow_mut() = Some(count);
+            on_cleanup(move || {
+                // Calling `try_write` inside Drop cleanup must NOT panic with `NoCurrentRuntime`!
+                let _ = count.try_write(|v| *v += 1);
+                *dwo.borrow_mut() = true;
+            });
+            Text(move || format!("count={}", count.get()))
+        });
+
+        // Before first reconcile: `poll_work` returns true WITHOUT opening a NodeStore tx!
+        assert!(surface.poll_work(waker));
+        assert!(surface.store().children(NodeId::ROOT).is_empty());
+
+        surface.reconcile(1);
+        assert!(!surface.poll_work(waker));
+
+        // `wait_for_work` stays Pending when idle.
+        let mut fut = std::pin::pin!(surface.wait_for_work());
+        let mut cx = Context::from_waker(waker);
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+
+        // Mutate signal -> `poll_work` becomes true, `reconcile` updates text.
+        surface.run_in_runtime(|| sig_h.borrow().expect("sig").set(42));
+        assert!(surface.poll_work(waker));
+        let mut nv02 = Vec::new();
+        surface.render_nv02(2, &mut nv02);
+        assert!(!nv02.is_empty());
+
+        let node = surface.store().children(NodeId::ROOT)[0];
+        assert_eq!(surface.store().row::<TextContent>(node).text(), "count=42");
+
+        surface.dump_all_state()
+    };
+
+    // Surface dropped cleanly with runtime entered across `dispose_scope(ScopeId::ROOT)`!
+    assert!(*drop_write_ok.borrow());
+
+    // Hydrate a brand new surface from `snapshot`!
+    let mut restored =
+        ReactiveSurface::with_state_snapshot(SurfaceId::ROOT, &snapshot, || {
+            let count = Signal::persisted("counter", 1u32);
+            Text(move || format!("count={}", count.get()))
+        })
+        .expect("load snapshot");
+    restored.reconcile(1);
+    let node = restored.store().children(NodeId::ROOT)[0];
+    assert_eq!(restored.store().row::<TextContent>(node).text(), "count=42");
+}

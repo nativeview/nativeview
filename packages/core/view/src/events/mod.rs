@@ -1,0 +1,557 @@
+//! Uniform zero-alloc [`EventRegistry`], HRTB [`EventListener`], [`EventCx`], and borrowed
+//! [`DragPayloadView`].
+
+mod dispatch;
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use nativeview_abi::{
+    DragFileEntry, DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, ValidatedEvent,
+};
+use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope, ScopeId};
+use nativeview_store::{HasEvents, NodeId, NodeSlotTable, TableKey, Transaction};
+use smallvec::SmallVec;
+
+use crate::context::{with_mount_cx, MountCx};
+use crate::modifier::Modifier;
+
+/// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
+/// zero per-event wrapper allocations.
+pub type EventListener = Rc<dyn for<'a, 'b> Fn(&mut EventCx<'a, ValidatedEvent<'b>>)>;
+
+/// Opaque handle uniquely identifying one registered listener for O(1) removal on scope disposal.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ListenerToken(u64);
+
+pub(crate) type SyncListenersFn = fn(&mut Transaction<'_>, NodeId, u32);
+
+fn sync_typed_listeners<T: HasEvents>(tx: &mut Transaction<'_>, node: NodeId, mask: u32) {
+    if tx.store().is_live(node) {
+        tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(mask));
+    }
+}
+
+/// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
+/// scratch buffer.
+#[derive(Debug, Clone, Copy)]
+pub struct DragPayloadView<'a> {
+    payload: &'a DragPayload,
+}
+
+impl<'a> DragPayloadView<'a> {
+    #[inline]
+    pub fn mime(&self) -> &'a str {
+        &self.payload.mime
+    }
+
+    #[inline]
+    pub fn text(&self) -> Option<&'a str> {
+        self.payload.text.as_deref()
+    }
+
+    #[inline]
+    pub fn uris(&self) -> &'a [String] {
+        &self.payload.uris
+    }
+
+    #[inline]
+    pub fn custom(&self) -> &'a [u8] {
+        &self.payload.custom
+    }
+
+    #[inline]
+    pub fn files(&self) -> &'a [DragFileEntry] {
+        &self.payload.files
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.payload.is_empty()
+    }
+}
+
+/// Mutable per-dispatch event context passed to every [`EventListener`].
+pub struct EventCx<'a, E> {
+    event: E,
+    target: NodeId,
+    current_target: NodeId,
+    propagation_stopped: bool,
+    default_prevented: bool,
+    drag_scratch: &'a mut DragPayload,
+    reentrant_buf: &'a mut EventBatchBuf,
+}
+
+impl<'a, E> EventCx<'a, E> {
+    #[inline]
+    pub(crate) fn new(
+        event: E,
+        target: NodeId,
+        current_target: NodeId,
+        drag_scratch: &'a mut DragPayload,
+        reentrant_buf: &'a mut EventBatchBuf,
+    ) -> Self {
+        Self {
+            event,
+            target,
+            current_target,
+            propagation_stopped: false,
+            default_prevented: false,
+            drag_scratch,
+            reentrant_buf,
+        }
+    }
+
+    /// Borrows the underlying event payload.
+    #[inline]
+    pub fn event(&self) -> &E {
+        &self.event
+    }
+
+    /// Original hit-tested target [`NodeId`].
+    #[inline]
+    pub fn target(&self) -> NodeId {
+        self.target
+    }
+
+    /// Ancestor (or target) [`NodeId`] whose listener is currently executing.
+    #[inline]
+    pub fn current_target(&self) -> NodeId {
+        self.current_target
+    }
+
+    /// Stops bubbling to further ancestor nodes after the current node finishes.
+    #[inline]
+    pub fn stop_propagation(&mut self) {
+        self.propagation_stopped = true;
+    }
+
+    #[inline]
+    pub fn is_propagation_stopped(&self) -> bool {
+        self.propagation_stopped
+    }
+
+    /// Marks the event's default host action (e.g. close request) as prevented.
+    #[inline]
+    pub fn prevent_default(&mut self) {
+        self.default_prevented = true;
+    }
+
+    #[inline]
+    pub fn is_default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    /// Mutable access to the reusable re-entrant [`EventBatchBuf`] drained immediately after the
+    /// active dispatch pass completes.
+    #[inline]
+    pub fn reentrant_buf(&mut self) -> &mut EventBatchBuf {
+        self.reentrant_buf
+    }
+
+    /// Enqueues a re-entrant [`ValidatedEvent`] to be dispatched after the current pass finishes.
+    #[inline]
+    pub fn emit_reentrant(&mut self, ev: ValidatedEvent<'_>) {
+        self.reentrant_buf.push_validated(ev);
+    }
+
+    #[inline]
+    pub(crate) fn set_current_target(&mut self, node: NodeId) {
+        self.current_target = node;
+    }
+}
+
+impl<'a> EventCx<'a, ValidatedEvent<'_>> {
+    /// Decodes a `NV_TABLE_DRAG_DROP` payload into the registry's reusable scratch buffer and
+    /// returns a zero-alloc [`DragPayloadView`] (`None` if payload bytes are malformed).
+    pub fn decode_drag_payload(&mut self) -> Option<DragPayloadView<'_>> {
+        if self.event.bytes().is_empty() {
+            self.drag_scratch.clear();
+        } else if self.event.decode_drag_payload_into(self.drag_scratch).is_err() {
+            self.drag_scratch.clear();
+            return None;
+        }
+        Some(DragPayloadView {
+            payload: self.drag_scratch,
+        })
+    }
+}
+
+pub(crate) struct RegisteredListener {
+    pub(crate) token: ListenerToken,
+    pub(crate) scope: ScopeId,
+    pub(crate) handler: EventListener,
+}
+
+pub(crate) struct ListenerBucket {
+    pub(crate) table: TableKey,
+    pub(crate) event: EventId,
+    pub(crate) sync_fn: Option<SyncListenersFn>,
+    pub(crate) listeners: SmallVec<[RegisteredListener; 1]>,
+}
+
+pub(crate) struct CustomListenerBucket {
+    pub(crate) name: Cow<'static, str>,
+    pub(crate) listeners: SmallVec<[RegisteredListener; 1]>,
+}
+
+#[derive(Default)]
+pub(crate) struct NodeListeners {
+    pub(crate) buckets: SmallVec<[ListenerBucket; 2]>,
+    pub(crate) custom: SmallVec<[CustomListenerBucket; 1]>,
+}
+
+impl NodeListeners {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.buckets.is_empty() && self.custom.is_empty()
+    }
+
+    pub(crate) fn table_mask_and_sync(&self, table: TableKey) -> (u32, Option<SyncListenersFn>) {
+        let mut mask = 0u32;
+        let mut sync_fn = None;
+        for b in &self.buckets {
+            if b.table == table && !b.listeners.is_empty() {
+                if b.event.raw() < 32 {
+                    mask |= 1u32 << b.event.raw();
+                }
+                if sync_fn.is_none() {
+                    sync_fn = b.sync_fn;
+                }
+            }
+        }
+        (mask, sync_fn)
+    }
+}
+
+/// Per-surface event listener registry backed by `NodeSlotTable<NodeListeners>` with zero-alloc
+/// stack bubbling, automatic `T::LISTENERS` synchronization, and reusable re-entrant buffering.
+#[derive(Default)]
+pub struct EventRegistry {
+    pub(crate) nodes: NodeSlotTable<NodeListeners>,
+    pub(crate) global_key_targets: Vec<NodeId>,
+    next_token: u64,
+    pub(crate) drag_scratch: DragPayload,
+    pub(crate) reentrant_buf: EventBatchBuf,
+    pub(crate) drain_buf: EventBatchBuf,
+    pub(crate) dispatching: bool,
+    pub(crate) close_request: bool,
+    pub(crate) unconsumed_key: bool,
+}
+
+impl EventRegistry {
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn alloc_token(&mut self) -> ListenerToken {
+        self.next_token = self.next_token.wrapping_add(1).max(1);
+        ListenerToken(self.next_token)
+    }
+
+    /// Registers a typed `HasEvents` listener on `node` and syncs `T::LISTENERS` in `tx`.
+    pub fn add_typed_listener<T: HasEvents>(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        event: T::Event,
+        handler: EventListener,
+        scope: ScopeId,
+    ) -> ListenerToken {
+        let token = self.alloc_token();
+        let table = T::DESC.key;
+        let event_id = event.event_id();
+        let sync_fn: SyncListenersFn = sync_typed_listeners::<T>;
+        let mask = self.insert_bucket_listener(
+            node,
+            table,
+            event_id,
+            Some(sync_fn),
+            RegisteredListener {
+                token,
+                scope,
+                handler,
+            },
+        );
+        sync_fn(tx, node, mask);
+        token
+    }
+
+    /// Registers a raw `(TableKey, EventId)` listener without requiring a static `HasEvents` type.
+    pub fn add_raw_listener(
+        &mut self,
+        node: NodeId,
+        table: TableKey,
+        event: EventId,
+        handler: EventListener,
+        scope: ScopeId,
+    ) -> ListenerToken {
+        let token = self.alloc_token();
+        let _ = self.insert_bucket_listener(
+            node,
+            table,
+            event,
+            None,
+            RegisteredListener {
+                token,
+                scope,
+                handler,
+            },
+        );
+        token
+    }
+
+    /// Registers a named custom event listener (`NV_TABLE_CUSTOM`).
+    pub fn add_custom_listener(
+        &mut self,
+        node: NodeId,
+        name: Cow<'static, str>,
+        handler: EventListener,
+        scope: ScopeId,
+    ) -> ListenerToken {
+        let token = self.alloc_token();
+        let reg = RegisteredListener {
+            token,
+            scope,
+            handler,
+        };
+        if let Some(nl) = self.nodes.get_mut(node) {
+            if let Some(bucket) = nl.custom.iter_mut().find(|b| b.name == name) {
+                bucket.listeners.push(reg);
+            } else {
+                let mut listeners = SmallVec::new();
+                listeners.push(reg);
+                nl.custom.push(CustomListenerBucket { name, listeners });
+            }
+        } else {
+            let mut listeners = SmallVec::new();
+            listeners.push(reg);
+            let mut nl = NodeListeners::default();
+            nl.custom.push(CustomListenerBucket { name, listeners });
+            self.nodes.insert(node, nl);
+        }
+        token
+    }
+
+    fn insert_bucket_listener(
+        &mut self,
+        node: NodeId,
+        table: TableKey,
+        event: EventId,
+        sync_fn: Option<SyncListenersFn>,
+        reg: RegisteredListener,
+    ) -> u32 {
+        let nl = if self.nodes.get(node).is_some() {
+            match self.nodes.get_mut(node) {
+                Some(v) => v,
+                None => return 0,
+            }
+        } else {
+            self.nodes.insert(node, NodeListeners::default());
+            match self.nodes.get_mut(node) {
+                Some(v) => v,
+                None => return 0,
+            }
+        };
+        if let Some(bucket) = nl
+            .buckets
+            .iter_mut()
+            .find(|b| b.table == table && b.event == event)
+        {
+            if bucket.sync_fn.is_none() {
+                bucket.sync_fn = sync_fn;
+            }
+            bucket.listeners.push(reg);
+        } else {
+            let mut listeners = SmallVec::new();
+            listeners.push(reg);
+            nl.buckets.push(ListenerBucket {
+                table,
+                event,
+                sync_fn,
+                listeners,
+            });
+        }
+        nl.table_mask_and_sync(table).0
+    }
+
+    /// Removes one listener by `token` and updates `T::LISTENERS` unless `node_scope_disposing`.
+    pub fn remove_listener(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        token: ListenerToken,
+        node_scope_disposing: bool,
+    ) {
+        let Some(nl) = self.nodes.get_mut(node) else {
+            return;
+        };
+        let mut resync: Option<(u32, SyncListenersFn)> = None;
+        for idx in 0..nl.buckets.len() {
+            let b = &mut nl.buckets[idx];
+            if let Some(pos) = b.listeners.iter().position(|l| l.token == token) {
+                b.listeners.remove(pos);
+                let table = b.table;
+                let sync_fn = b.sync_fn;
+                if b.listeners.is_empty() {
+                    nl.buckets.remove(idx);
+                }
+                if !node_scope_disposing && let Some(sf) = sync_fn {
+                    let (mask, _) = nl.table_mask_and_sync(table);
+                    resync = Some((mask, sf));
+                }
+                break;
+            }
+        }
+        if resync.is_none() {
+            for idx in 0..nl.custom.len() {
+                let b = &mut nl.custom[idx];
+                if let Some(pos) = b.listeners.iter().position(|l| l.token == token) {
+                    b.listeners.remove(pos);
+                    if b.listeners.is_empty() {
+                        nl.custom.remove(idx);
+                    }
+                    break;
+                }
+            }
+        }
+        if nl.is_empty() {
+            let _ = self.nodes.remove(node);
+        }
+        if let Some((mask, sf)) = resync {
+            sf(tx, node, mask);
+        }
+    }
+
+    /// Re-attaches `T::LISTENERS` on `node` if this registry still holds any live listeners for
+    /// `table` (used by [`crate::WhenTableModifier`] after detaching `T`).
+    pub fn resync_table_listeners(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        table: TableKey,
+    ) {
+        let Some(nl) = self.nodes.get(node) else {
+            return;
+        };
+        let (mask, sync_fn) = nl.table_mask_and_sync(table);
+        if mask != 0
+            && let Some(sf) = sync_fn
+        {
+            sf(tx, node, mask);
+        }
+    }
+
+    /// Registers `node` as a fallback global `KeyDown` target (deduplicated).
+    pub fn add_global_key_target(&mut self, node: NodeId) {
+        if !node.is_null() && !self.global_key_targets.contains(&node) {
+            self.global_key_targets.push(node);
+        }
+    }
+
+    /// Removes `node` from the global `KeyDown` fallback list.
+    pub fn remove_global_key_target(&mut self, node: NodeId) {
+        self.global_key_targets.retain(|&n| n != node);
+    }
+
+    /// Removes all listeners and global-key registrations owned by `node`.
+    pub fn remove_node(&mut self, node: NodeId) {
+        let _ = self.nodes.remove(node);
+        self.remove_global_key_target(node);
+    }
+
+    /// Takes the close-request flag from the last `dispatch_events` call.
+    #[inline]
+    pub fn take_close_request(&mut self) -> bool {
+        core::mem::take(&mut self.close_request)
+    }
+
+    /// Takes the unconsumed-key flag from the last `dispatch_events` call.
+    #[inline]
+    pub fn take_unconsumed_key(&mut self) -> bool {
+        core::mem::take(&mut self.unconsumed_key)
+    }
+
+    /// Returns `true` if `node` has at least one listener registered for `(table, event)`.
+    #[inline]
+    pub fn has_listener(&self, node: NodeId, table: TableKey, event: EventId) -> bool {
+        self.nodes.get(node).is_some_and(|nl| {
+            nl.buckets
+                .iter()
+                .any(|b| b.table == table && b.event == event && !b.listeners.is_empty())
+        })
+    }
+}
+
+// ===========================================================================
+// Event Modifiers (reused by `Node` / `LeafNode` and public `.with(...)` composition)
+// ===========================================================================
+
+/// Typed event listener [`Modifier`] synchronizing `T::LISTENERS` on mount and scope dispose.
+pub struct TypedEventModifier<T: HasEvents> {
+    pub event: T::Event,
+    pub listener: EventListener,
+}
+
+impl<T: HasEvents> Modifier for TypedEventModifier<T> {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let cur_scope = current_scope_id();
+        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
+        let token = cx
+            .events
+            .add_typed_listener::<T>(&mut cx.tx, node, self.event, self.listener, cur_scope);
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events
+                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
+            });
+        });
+    }
+}
+
+/// Raw `(TableKey, EventId)` listener [`Modifier`].
+pub struct RawEventModifier {
+    pub table: TableKey,
+    pub event: EventId,
+    pub listener: EventListener,
+}
+
+impl Modifier for RawEventModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let cur_scope = current_scope_id();
+        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
+        let token = cx
+            .events
+            .add_raw_listener(node, self.table, self.event, self.listener, cur_scope);
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events
+                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
+            });
+        });
+    }
+}
+
+/// Named custom event (`NV_TABLE_CUSTOM`) listener [`Modifier`].
+pub struct CustomEventModifier {
+    pub name: Cow<'static, str>,
+    pub listener: EventListener,
+}
+
+impl Modifier for CustomEventModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let cur_scope = current_scope_id();
+        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
+        let token = cx
+            .events
+            .add_custom_listener(node, self.name, self.listener, cur_scope);
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events
+                    .remove_listener(&mut cx.tx, node, token, node_scope_disposing);
+            });
+        });
+    }
+}

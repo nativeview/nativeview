@@ -4958,6 +4958,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-view"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-hot-reload",
+ "nativeview-interop",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "rustc-hash",
+ "smallvec",
+]
+
+[[package]]
 name = "nativeview-view-syntax"
 version = "0.1.0"
 dependencies = [
