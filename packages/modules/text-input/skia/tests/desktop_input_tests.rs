@@ -578,3 +578,57 @@ fn submit_canceling_ime_preedit_invalidates_paint_and_a11y_even_when_unhandled()
         "Submit canceling IME preedit must repaint pixels even when unhandled"
     );
 }
+
+#[test]
+fn value_gen_bump_clears_uncontrolled_value_on_controlled_reset_to_empty() {
+    use nve_backend_skia::SkiaEditHandler;
+    use nve_store::{ChangeSet, NodeStore};
+    use nve_text_input::TextInput;
+
+    let ti = nve_text_input_skia::TextInputSkiaSystem::new();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let nid = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n).value("").value_gen(0);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    ti.on_focus_changed(&store, None, Some(nid));
+    // Simulate user typing "abc" into an uncontrolled/empty-backed input with an active selection.
+    ti.set_uncontrolled_value(&store, Some("abc".into()), 3);
+    ti.set_caret_and_selection(&store, 3, 1);
+    assert_eq!(ti.value(&store, nid).as_deref(), Some("abc"));
+    assert_eq!(ti.selection_bytes(nid), Some((1, 3)));
+
+    // Commit without bumping `value_gen` keeps uncontrolled edits intact.
+    ti.on_commit_sync(&store, nid);
+    assert_eq!(ti.value(&store, nid).as_deref(), Some("abc"));
+
+    // Controlled reset to `""` via `value_gen` bump MUST clear `uncontrolled_value` and reset caret/selection.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(nid).value("").value_gen(1);
+        tx.commit_into(&mut changes);
+    }
+    ti.on_commit_sync(&store, nid);
+    assert_eq!(ti.focus_state().uncontrolled_value, None);
+    assert_eq!(ti.value(&store, nid).as_deref(), Some(""));
+    assert_eq!(ti.selection_bytes(nid), Some((0, 0)));
+
+    // Controlled reset to a non-empty value via `value_gen` bump collapses selection cleanly to the end.
+    ti.set_uncontrolled_value(&store, Some("stale".into()), 2);
+    ti.set_caret_and_selection(&store, 2, 0);
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(nid).value("fresh").value_gen(2);
+        tx.commit_into(&mut changes);
+    }
+    ti.on_commit_sync(&store, nid);
+    assert_eq!(ti.focus_state().uncontrolled_value, None);
+    assert_eq!(ti.value(&store, nid).as_deref(), Some("fresh"));
+    assert_eq!(ti.selection_bytes(nid), Some((5, 5)));
+}

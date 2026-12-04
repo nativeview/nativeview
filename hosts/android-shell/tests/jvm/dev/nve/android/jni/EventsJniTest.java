@@ -51,11 +51,13 @@ public final class EventsJniTest {
         c.eq(NativeRuntime.tick(h, 0f, out), 0, "first render");
         c.eq(title(scene, fx), "Hello NVE", "first frame");
 
+        final long testTextTable = 0x2233_4455_6677_8899L;
+        final int testTextEvent = 0;
         final int keyFlags = NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_COMPOSING;
         final int ptrFlags = NveAbi.EVENT_FLAG_MOD_SHIFT | EventRingWriter.pointerButtonFlag(2) | NveAbi.EVENT_FLAG_CAPTURE;
         final EventRingWriter ring = new EventRingWriter(ByteBuffer.allocateDirect(4096), 0);
         ring.press(fx.id("button"), 11L, 60f, 22f)
-                .textChange(fx.id("input"), 12L, "h\u00e9llo \ud83d\ude80")
+                .tableEventText(testTextTable, testTextEvent, fx.id("input"), 12L, 0, 0, 0, 0, 0, 0, 0, "h\u00e9llo \ud83d\ude80")
                 .custom(fx.id("button"), 13L, "submit", new byte[] {1, 2, 3})
                 .keyDown(fx.id("input"), 14L, "\u00e9", "KeyE", keyFlags, 69)
                 .keyUp(fx.id("input"), 15L, "VeryLongCustomKeyName", "CodeX", NveAbi.EVENT_FLAG_MOD_SHIFT, 70)
@@ -72,14 +74,14 @@ public final class EventsJniTest {
         c.eq(lines.size(), 11, "every event reached the app");
         if (lines.size() == 11) {
             final String interaction = String.format("%016x", NveAbi.TABLE_INTERACTION.value());
-            final String textInput = String.format("%016x", NveAbi.TABLE_TEXT_INPUT.value());
+            final String textTable = String.format("%016x", testTextTable);
             final String scroll = String.format("%016x", NveAbi.TABLE_SCROLL.value());
             final String layout = String.format("%016x", NveAbi.TABLE_LAYOUT.value());
             final String custom = String.format("%016x", NveAbi.TABLE_CUSTOM.value());
             c.that(lines.get(0).startsWith("surface=5 node=" + fx.id("button") + " ts=11 table=" + interaction
                     + " event=" + NveAbi.INTERACTION_EVENT_PRESS) && lines.get(0).contains("f0=60 f1=22"), "press: " + lines.get(0));
-            c.that(lines.get(1).contains("table=" + textInput + " event=" + NveAbi.TEXT_INPUT_EVENT_CHANGE)
-                    && lines.get(1).contains("text=h\u00e9llo \ud83d\ude80 "), "text change keeps UTF-8: " + lines.get(1));
+            c.that(lines.get(1).contains("table=" + textTable + " event=" + testTextEvent)
+                    && lines.get(1).contains("text=h\u00e9llo \ud83d\ude80 "), "table text event keeps UTF-8: " + lines.get(1));
             c.that(lines.get(2).contains("table=" + custom + " event=0")
                     && lines.get(2).contains("cname=submit cdata=3"), "custom name + bytes: " + lines.get(2));
             final int expectedInlineFlags = keyFlags | NveAbi.EVENT_FLAG_INLINE_KEY_UTF8 | NveAbi.EVENT_FLAG_UTF8_BYTES;
@@ -141,7 +143,7 @@ public final class EventsJniTest {
         bad.putInt(ev0 + NveAbi.EVENT_OFFSET_FLAGS, NveAbi.EVENT_FLAG_INLINE_KEY_UTF8 | NveAbi.EVENT_FLAG_KEY_SPLIT_BYTES);
         c.eq(NativeRuntime.dispatchEvents(h, bad, 80, out), NveRuntimeAbi.STATUS_INVALID_ARG, "conflicting framing flags");
         // Invalid UTF-8 in text arena slice (0xC3 0x28).
-        bad.putLong(ev0 + NveAbi.EVENT_OFFSET_TABLE, NveAbi.TABLE_TEXT_INPUT.value());
+        bad.putLong(ev0 + NveAbi.EVENT_OFFSET_TABLE, testTextTable);
         bad.putInt(ev0 + NveAbi.EVENT_OFFSET_FLAGS, NveAbi.EVENT_FLAG_UTF8_BYTES);
         bad.put(arena0, (byte) 0xC3).put(arena0 + 1, (byte) 0x28);
         c.eq(NativeRuntime.dispatchEvents(h, bad, 80, out), NveRuntimeAbi.STATUS_INVALID_ARG, "malformed UTF-8 text");

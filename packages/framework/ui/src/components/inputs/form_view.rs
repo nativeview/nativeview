@@ -17,9 +17,7 @@ use nve_dioxus::prelude::*;
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
-use crate::components::inputs::text_input::{
-    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputTable,
-};
+use crate::components::inputs::text_input::{AutofillHint, InputKind, InputMode, TextInput};
 use crate::form_draft::FormController;
 use crate::components::roles::error_text;
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
@@ -166,11 +164,11 @@ pub fn Form(
         ctrl_read.is_dirty(),
         ctrl_read.has_restored_draft(),
     );
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(feature = "web-html")]
     let form_table = TableAttr::chain_opt(
         form_table,
-        Some(table_listener_attr::<TextInputTable>(
-            nve_abi::EventSet::one(TextInputEvent::Submit),
+        Some(table_listener_attr::<nve_web_html::HtmlForm>(
+            nve_abi::EventSet::one(nve_web_html::HtmlFormEvent::Submit),
         )),
     );
     let form_error = ctrl_read.form_error().map(str::to_owned);
@@ -184,12 +182,18 @@ pub fn Form(
             accessibility_role: "form",
             nve_style: form_style,
             ontableevent: move |ev: TableEvent| {
-                let data = ev.data();
-                if data.table_key == TextInputTable::KEY
-                    && TextInputEvent::from_event_id(data.event_id) == Some(TextInputEvent::Submit)
+                #[cfg(feature = "web-html")]
                 {
-                    dispatch_form_submit(ctx);
+                    let data = ev.data();
+                    if data.table_key == nve_web_html::HtmlForm::KEY
+                        && nve_web_html::HtmlFormEvent::from_event_id(data.event_id)
+                            == Some(nve_web_html::HtmlFormEvent::Submit)
+                    {
+                        dispatch_form_submit(ctx);
+                    }
                 }
+                #[cfg(not(feature = "web-html"))]
+                let _ = ev;
             },
             if let Some(ref err_msg) = form_error {
                 text {

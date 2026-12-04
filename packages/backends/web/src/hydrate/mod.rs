@@ -340,19 +340,8 @@ impl WebBackend {
             let valid = drain_valid_pre_hydration_events(remapped, |id| store.is_live(id));
             let state = self.event_state.borrow();
             for captured in &valid {
-                let Some(target_id) =
-                    resolve_replay_target(store, &state, self.table_registry(), captured)
-                else {
-                    continue;
-                };
-                push_pre_hydration_event(
-                    captured,
-                    self.table_registry(),
-                    surface_id,
-                    TimestampUs(0),
-                    target_id,
-                    &mut events,
-                );
+                let Some(target_id) = resolve_replay_target(store, &state, self.table_registry(), captured) else { continue; };
+                push_pre_hydration_event(captured, store, &state, self.table_registry(), surface_id, TimestampUs(0), target_id, &mut events);
                 self.hydration_report.replayed_events += 1;
             }
         }

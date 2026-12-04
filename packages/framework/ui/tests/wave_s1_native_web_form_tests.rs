@@ -181,9 +181,6 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
         register_web_html_systems(hydrated.table_registry_mut());
         hydrated.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
         hydrated
-            .table_registry_mut()
-            .register(nve_text_input_web::TextInputWebSystem::new());
-        hydrated
             .commit(surface.store(), surface.last_changes())
             .unwrap();
         let report = hydrated.hydration_report();
@@ -410,4 +407,125 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
     assert_eq!(decoded.get("email"), Some("ada@nve.dev"));
     assert_eq!(decoded.get("bio"), Some("Hello from zero-JS PRG"));
     assert_eq!(decoded.get("intent"), Some("create"));
+}
+
+#[test]
+fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_submit_replay() {
+    use std::sync::Mutex;
+    use nve_backend_web::CapturedPreHydrationEvent;
+    use nve_store::NveTable;
+    use nve_tables::TestIdExt;
+    use nve_text_input::TextInput as TextInputTable;
+    use nve_web_html::{HtmlForm, HtmlFormEvent};
+
+    static SUBMITTED: Mutex<Vec<BTreeMap<String, String>>> = Mutex::new(Vec::new());
+    SUBMITTED.lock().unwrap().clear();
+
+    #[component]
+    fn ReplayFormApp() -> Element {
+        let ctrl = use_signal(|| {
+            let mut c = FormController::new();
+            c.register_text_field("email", "ada@nve.dev");
+            c
+        });
+        rsx! {
+            ThemeProvider {
+                theme: Theme::LIGHT,
+                Form {
+                    id: "replay-form",
+                    test_id: "replay-form",
+                    method: FormMethod::Post,
+                    action: "/api/login",
+                    controller: ctrl,
+                    on_submit: move |payload: FormSubmitPayload| {
+                        SUBMITTED.lock().unwrap().push(payload.values);
+                    },
+                    FormField {
+                        name: "email",
+                        label: "Email",
+                        test_id: "replay-email",
+                    }
+                    FormSubmitButton {
+                        test_id: "replay-submit",
+                        "Sign In"
+                    }
+                }
+            }
+        }
+    }
+
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, ReplayFormApp);
+    let mut server = WebBackend::new();
+    register_web_html_systems(server.table_registry_mut());
+    server.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+    surface.commit_to(FrameId(1), &mut server).unwrap();
+
+    let form_id = surface
+        .store()
+        .find_by_test_id("replay-form")
+        .expect("replay-form node");
+    let input_id = surface
+        .store()
+        .find_by_test_id("replay-email")
+        .expect("replay-email node");
+    let submit_id = surface
+        .store()
+        .find_by_test_id("replay-submit")
+        .expect("replay-submit node");
+
+    // Root-cause invariant: `<Form>` MUST NOT attach `nve.text_input` or be treated as owning children.
+    assert!(
+        !surface.store().has::<TextInputTable>(form_id),
+        "<Form> must never attach nve.text_input"
+    );
+    assert!(
+        !server.table_registry().owns_children(surface.store(), form_id),
+        "<Form> must not suppress child DOM reconciliation or hydration"
+    );
+    assert!(
+        !server.table_registry().has_value_control_on(surface.store(), form_id),
+        "<Form> must not register as a VALUE_CONTROL"
+    );
+    assert!(surface.store().has::<HtmlForm>(form_id));
+    assert_ne!(
+        surface.store().node_events_mask(HtmlForm::slot(), form_id) & HtmlFormEvent::Submit.bit(),
+        0,
+        "<Form> must listen to HtmlFormEvent::Submit"
+    );
+    assert!(surface.store().has::<TextInputTable>(input_id));
+
+    let ssr = server.render_ssr(surface.store());
+    assert!(ssr.html.contains("<form "), "{}", ssr.html);
+    assert!(ssr.html.contains("name=\"email\""), "{}", ssr.html);
+    assert!(ssr.html.contains("type=\"submit\""), "{}", ssr.html);
+
+    // Hydrate with a pre-hydration Submit on `<form>` and verify all children adopt + Submit fires.
+    let mut client = WebBackend::hydrate_from_ssr(&ssr);
+    register_web_html_systems(client.table_registry_mut());
+    client.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+    client.queue_pre_hydration_events(vec![CapturedPreHydrationEvent::Submit {
+        node_id: form_id,
+        value: String::new(),
+        age_ms: 12,
+    }]);
+    client.commit(surface.store(), surface.last_changes()).unwrap();
+
+    let report = client.hydration_report();
+    assert!(
+        report.mismatches.is_empty(),
+        "expected 0 hydration mismatches for <Form> and its children, got {:?}",
+        report.mismatches
+    );
+    assert_eq!(report.replaced_nodes, 0);
+    assert!(client.native_dom_instance_id(form_id).is_some());
+    assert!(client.native_dom_instance_id(input_id).is_some());
+    assert!(client.native_dom_instance_id(submit_id).is_some());
+    assert_eq!(report.replayed_events, 1);
+
+    let mut batch = nve_abi::EventBatchBuf::new();
+    client.drain_events(&mut batch);
+    surface.dispatch_events(batch.as_validated());
+    let seen = SUBMITTED.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "replayed HtmlFormEvent::Submit must trigger Form on_submit once");
+    assert_eq!(seen[0].get("email").map(String::as_str), Some("ada@nve.dev"));
 }

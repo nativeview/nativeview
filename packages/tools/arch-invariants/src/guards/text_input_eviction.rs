@@ -53,6 +53,8 @@ const SPEC: EvictionSpec = EvictionSpec {
         "NveTextInputHints",
         "NveTextInputRow",
         "NVE_TABLE_TEXT_INPUT",
+        "TABLE_TEXT_INPUT",
+        "nveTableTextInput",
         "nve_text_input",
         "text_input_event",
         "push_text_change",
@@ -65,6 +67,7 @@ const SPEC: EvictionSpec = EvictionSpec {
     ident_prefixes: &[
         "NVE_TABLE_TEXT_INPUT_",
         "NVE_TEXT_INPUT_EVENT_",
+        "TEXT_INPUT_EVENT_",
         "NVE_INPUT_KIND_",
         "NVE_INPUT_MODE_",
         "NVE_AUTOFILL_HINT_",
@@ -76,6 +79,10 @@ const SPEC: EvictionSpec = EvictionSpec {
         "NodeKind.TextInput",
         "NodeKind.TEXT_INPUT",
         "Kind.INPUT",
+        ".textChange(",
+        "EventRingWriter textChange(",
+        "fun textChange(",
+        "void textChange(",
     ],
     string_keys: &[
         "\"nve.text_input\"",
@@ -195,6 +202,30 @@ mod tests {
                 "packages/core/host-swift/Sources/NveHost/NveTables.swift",
                 "let k = NveInputKind.email",
             ),
+            (
+                "packages/backends/compose/src/main/kotlin/dev/nve/compose/A.kt",
+                "val k = NveAbi.TABLE_TEXT_INPUT",
+            ),
+            (
+                "packages/core/host-dart/lib/src/abi.dart",
+                "const int k = nveTableTextInput;",
+            ),
+            (
+                "packages/core/host-java/src/main/java/dev/nve/host/A.java",
+                "int e = NveAbi.TEXT_INPUT_EVENT_CHANGE;",
+            ),
+            (
+                "packages/core/host-java/src/main/java/dev/nve/host/EventRingWriter.java",
+                "public EventRingWriter textChange(int id, long ts, String s) { return this; }",
+            ),
+            (
+                "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurfaceController.kt",
+                "ring.textChange(id, ts, value)",
+            ),
+            (
+                "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java",
+                "class KindHolder { public enum Kind { CONTAINER, INPUT } }",
+            ),
         ] {
             assert!(
                 !scan(rel, snippet).is_empty(),
@@ -224,7 +255,11 @@ mod tests {
             ),
             (
                 "packages/backends/web/src/events/replay.rs",
-                "let _ = registry.push_submit_replay(sid, nid, ts, val, out);",
+                "let _ = registry.push_submit_replay(store, state, sid, nid, ts, val, out);",
+            ),
+            (
+                "packages/backends/compose/src/main/kotlin/dev/nve/compose/A.kt",
+                "val textChange = false\nfun onTextChange() {}\nval other = NveAbi.TABLE_INTERACTION\nclass KindHolder { int INPUT = 1; public enum Kind { CONTAINER, TEXT } }",
             ),
         ];
         for (rel, src) in ok_cases {

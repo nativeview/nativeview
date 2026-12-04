@@ -49,7 +49,7 @@ void test_window_inputs_and_wakes() {
   app.w.set_children(1u, kids);
   std::string number = "1";
   app.on_event = [&number](ScriptedApp& a, const h::testing::RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) return;
+    if (!nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) return;
     if (e.ev.node == kInput) {
       std::string upper = e.text;
       for (char& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
@@ -84,20 +84,20 @@ void test_window_inputs_and_wakes() {
             nve::text_input_windows::control_text(digits) == "1");
   ::SetWindowTextW(edit, L"typed");  // EN_CHANGE -> TextChange -> app echo
   pump_messages();
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "typed" &&
-            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kInput) == 1u);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "typed" &&
+            app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kInput) == 1u);
   const auto snap = nve::text_input_windows::text_input_snapshot(window.host().visual_tree(), kInput);
   NVE_CHECK(nve::text_input_windows::control_text(edit) == "TYPED" && snap && snap->value == "TYPED");
   ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "TYPED");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "TYPED");
   // A rejected edit reverts at once; an accepted one stays; write-backs never echo upstream.
   ::SetWindowTextW(digits, L"1a");
   NVE_CHECK(nve::text_input_windows::control_text(digits) == "1" &&
-            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
+            app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
   ::SetWindowTextW(digits, L"12");
   pump_messages();
   NVE_CHECK(nve::text_input_windows::control_text(digits) == "12" && number == "12" &&
-            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
+            app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
   // An app-side text-input change arrives through a queued wake.
   (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "from app");
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
@@ -260,8 +260,8 @@ void test_window_uia_and_ime_messages() {
   ::SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
   ::SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
   pump_messages();
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kInput) == 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kInput) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kInput) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kInput) == 1u);
 #endif
 
   window.close();

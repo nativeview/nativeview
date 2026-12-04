@@ -122,8 +122,6 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
         "pressable",
         "button",
         "scrollview",
-        "textinput",
-        "input",
     ] {
         let base = component(&format!("{tag} {{ test_id: \"t\", opacity: 1.0 }}"));
         let msg = expect_patch(diff_rsx_source(
@@ -141,6 +139,14 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
     assert!(
         !crate::rsx_diff::attrs::is_native_tag("a"),
         "`a` is a standalone `nve-linking` component (`Link`), not a built-in native tag"
+    );
+    assert!(
+        !crate::rsx_diff::attrs::is_native_tag("textinput"),
+        "`textinput` is a standalone `nve-text-input` component (`TextInput`), not a built-in native tag"
+    );
+    assert!(
+        !crate::rsx_diff::attrs::is_native_tag("input"),
+        "`input` is a standalone `nve-text-input` component (`TextInput`), not a built-in native tag"
     );
 }
 

@@ -173,16 +173,22 @@ fn scan_non_rust_named_enum(
     let mut brace_depth = 0usize;
     for (line_idx, line) in code_no_strings.lines().enumerate() {
         let ln = line_idx + 1;
-        let toks: Vec<&str> = ident_tokens(line).collect();
         let mut scan_from = 0usize;
         if !in_enum_body {
-            let has_enum = toks.windows(2).any(|w| w == ["enum", rule.name])
-                || toks.windows(3).any(|w| w == ["enum", "class", rule.name]);
-            if has_enum {
+            let spans: Vec<(&str, usize)> = ident_token_spans(line).collect();
+            let matched_end = spans
+                .windows(2)
+                .find(|w| w[0].0 == "enum" && w[1].0 == rule.name)
+                .map(|w| w[1].1)
+                .or_else(|| {
+                    spans
+                        .windows(3)
+                        .find(|w| w[0].0 == "enum" && w[1].0 == "class" && w[2].0 == rule.name)
+                        .map(|w| w[2].1)
+                });
+            if let Some(end) = matched_end {
                 awaiting_brace = true;
-                if let Some(pos) = line.find(rule.name) {
-                    scan_from = pos + rule.name.len();
-                }
+                scan_from = end;
             }
         }
         if awaiting_brace || in_enum_body {
@@ -306,6 +312,10 @@ fn check_rust_item_ident(
 }
 
 fn ident_tokens(line: &str) -> impl Iterator<Item = &str> {
+    ident_token_spans(line).map(|(tok, _)| tok)
+}
+
+fn ident_token_spans(line: &str) -> impl Iterator<Item = (&str, usize)> {
     let bytes = line.as_bytes();
     let mut i = 0usize;
     std::iter::from_fn(move || {
@@ -319,6 +329,6 @@ fn ident_tokens(line: &str) -> impl Iterator<Item = &str> {
         while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
             i += 1;
         }
-        Some(&line[start..i])
+        Some((&line[start..i], i))
     })
 }

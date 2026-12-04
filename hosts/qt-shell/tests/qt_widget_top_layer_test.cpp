@@ -51,6 +51,9 @@ void press_escape(NveQtWidget& widget) {
 void test_widget_top_layer_contract() {
   ScriptedApp app;
   S::mount(app.w);
+#if NVE_MOD_TEXT_INPUT
+  (void)app.w.set_str(S::kField, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "draft");
+#endif
   NveQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
   nve::host_modules::register_component_plugins(widget.host());
   NVE_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));

@@ -169,7 +169,7 @@ void test_scene_inputs_and_pointer() {
   w.set_children(1u, root_kids);
   // Controlled input: the app upper-cases what it receives.
   app.on_event = [](ScriptedApp& a, const h::testing::RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node != kEntry) return;
+    if (!nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node != kEntry) return;
     std::string upper = e.text;
     for (char& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
     (void)a.w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, upper);
@@ -183,7 +183,7 @@ void test_scene_inputs_and_pointer() {
 
   // Kinds and interaction.
   NVE_CHECK(node(host, kHeading).kind == h::NodeKind::Text && node(host, kHeading).text == "Settings");
-  NVE_CHECK(node(host, kLink).kind == h::NodeKind::View && node(host, kImgUrl).kind == h::NodeKind::Container);
+  NVE_CHECK(node(host, kLink).kind == h::NodeKind::View && node(host, kImgUrl).kind == h::NodeKind::View);
   NVE_CHECK(node(host, kDisabled).interaction.disabled && !node(host, kDisabled).wants(NVE_INTERACTION_EVENT_PRESS));
 
   // Inherited typography reaches every text-bearing descendant; explicit values win.
@@ -205,9 +205,9 @@ void test_scene_inputs_and_pointer() {
   NVE_CHECK(notes_snap && notes_snap->effective_multiline() && notes_snap->read_only);
   NVE_CHECK(host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kEntry, NVE_TEXT_INPUT_EVENT_CHANGE, "hey"));
   const auto entry_after = nve::text_input_windows::text_input_snapshot(tree, kEntry);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "hey" && entry_after && entry_after->value == "HEY");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "hey" && entry_after && entry_after->value == "HEY");
   NVE_CHECK(!host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kEntry, NVE_TEXT_INPUT_EVENT_SUBMIT, "HEY") &&
-            app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "HEY");
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "HEY");
   (void)host.dispatch_focus(kEntry, true);
   (void)host.dispatch_focus(kEntry, false);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_FOCUS, kEntry) == 1u &&

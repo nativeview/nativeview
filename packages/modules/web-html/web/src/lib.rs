@@ -6,11 +6,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod form;
 mod overlay;
 mod semantics;
 mod stream_boundary;
 mod table_cell;
 
+pub use form::HtmlFormWebSystem;
 pub use overlay::ClientRect;
 #[cfg(target_arch = "wasm32")]
 pub use overlay::emulated_light_dismiss_count;
@@ -21,7 +23,7 @@ use nve_backend_web::{
 };
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_web_html::{
-    DataAttrList, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker, WebHtml,
+    DataAttrList, HtmlDataAttrs, HtmlFormControl, HtmlInvoker, WebHtml,
 };
 pub use semantics::HtmlSemanticsWebSystem;
 pub use stream_boundary::StreamBoundaryWebSystem;
@@ -150,104 +152,6 @@ impl WebTableSystem for HtmlInvokerWebSystem {
             } else {
                 ctx.remove_attr(node, name);
             }
-        }
-    }
-}
-
-/// `WebTableSystem` plugin for [`HtmlForm`] (`nve.html.form`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct HtmlFormWebSystem;
-
-impl WebTableSystem for HtmlFormWebSystem {
-    fn slot(&self) -> TableSlot {
-        HtmlForm::slot()
-    }
-
-    fn priority(&self) -> u8 {
-        50
-    }
-
-    fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS
-    }
-
-    fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
-        Some("form")
-    }
-
-    fn matches_submit_replay(
-        &self,
-        store: &NodeStore,
-        _state: &nve_backend_web::WebEventState,
-        node: NodeId,
-    ) -> bool {
-        store.has::<HtmlForm>(node)
-    }
-
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
-        let Some(row) = store.try_row::<HtmlForm>(node) else {
-            return;
-        };
-        let action = row.action();
-        if !action.is_empty() && is_safe_web_url(action) {
-            push_attr("action", action, out);
-        }
-        let target = row.target();
-        if !target.is_empty() {
-            push_attr("target", target, out);
-        }
-        let name = row.name();
-        if !name.is_empty() {
-            push_attr("name", name, out);
-        }
-        if let Some(m) = row.method() {
-            push_attr("method", m.as_html_attr(), out);
-        }
-        if let Some(e) = row.enctype() {
-            push_attr("enctype", e.as_html_attr(), out);
-        }
-        if row.novalidate() {
-            out.push_str(" novalidate");
-        }
-    }
-
-    fn commit_node(
-        &self,
-        ctx: &mut WebSystemCommitCtx<'_>,
-        store: &NodeStore,
-        node: NodeId,
-        _dirty_words: u32,
-    ) {
-        let Some(row) = store.try_row::<HtmlForm>(node) else {
-            return;
-        };
-        let action = row.action();
-        if !action.is_empty() && is_safe_web_url(action) {
-            ctx.set_attr(node, "action", action);
-        } else {
-            ctx.remove_attr(node, "action");
-        }
-        for (attr, val) in [("target", row.target()), ("name", row.name())] {
-            if !val.is_empty() {
-                ctx.set_attr(node, attr, val);
-            } else {
-                ctx.remove_attr(node, attr);
-            }
-        }
-        if let Some(m) = row.method() {
-            ctx.set_attr(node, "method", m.as_html_attr());
-        } else {
-            ctx.remove_attr(node, "method");
-        }
-        if let Some(e) = row.enctype() {
-            ctx.set_attr(node, "enctype", e.as_html_attr());
-        } else {
-            ctx.remove_attr(node, "enctype");
-        }
-        if row.novalidate() {
-            ctx.set_attr(node, "novalidate", "");
-        } else {
-            ctx.remove_attr(node, "novalidate");
         }
     }
 }
@@ -421,7 +325,7 @@ mod tests {
     use nve_store::ChangeSet;
     use nve_backend_web::html::FOSTER_PARENT_TRAP_TAGS;
     use nve_backend_web::{StreamingError, WebBackend};
-    use nve_web_html::{FormMethod, HtmlSemantics, SemanticElement, StreamBoundary};
+    use nve_web_html::{FormMethod, HtmlForm, HtmlSemantics, SemanticElement, StreamBoundary};
 
     /// `<select>` without `<option>` children is unusable, so `SemanticElement` deliberately does
     /// not offer it; 3P plugins produce it (see [`SelectTagSystem`]).

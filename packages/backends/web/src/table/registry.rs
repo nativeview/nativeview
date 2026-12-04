@@ -30,7 +30,9 @@ impl WebTableCaps {
     pub const SSR_SLOT: Self = Self(1 << 7);
     pub const SSR_TEXT: Self = Self(1 << 8);
     pub const VALUE_CONTROL: Self = Self(1 << 9);
-    /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL` is opt-in).
+    pub const SUBMIT_TARGET: Self = Self(1 << 10);
+    /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL` and
+    /// `SUBMIT_TARGET` are opt-in).
     pub const ALL: Self = Self(0x01FF);
 
     #[inline(always)]
@@ -113,10 +115,12 @@ pub trait WebTableSystem: Send + Sync + 'static {
     }
 
     /// Returns `true` when `node` should receive a replayed pre-hydration `Submit` event.
+    /// Systems overriding this MUST include [`WebTableCaps::SUBMIT_TARGET`] in [`Self::capabilities`].
     fn matches_submit_replay(&self, _store: &NodeStore, _state: &crate::events::WebEventState, _node: NodeId) -> bool { false }
 
     /// Emits a replayed pre-hydration `Submit` event for `node` into `events`, returning `true`
-    /// when handled.
+    /// when handled. Systems overriding this MUST include [`WebTableCaps::SUBMIT_TARGET`] in
+    /// [`Self::capabilities`].
     fn push_submit_replay(&self, _surface_id: SurfaceId, _node: NodeId, _timestamp: TimestampUs, _value: &str, _events: &mut EventBatchBuf) -> bool { false }
 
     /// Returns `true` while an active IME composition should suppress routed `keydown` events.
@@ -208,6 +212,7 @@ pub struct WebTableRegistry {
     ssr_text: u128,
     value_control: u128,
     tracked_events: u128,
+    submit_target: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -232,6 +237,7 @@ impl WebTableRegistry {
             ssr_text: 0,
             value_control: 0,
             tracked_events: 0,
+            submit_target: 0,
             revision: 0,
         }
     }
@@ -259,6 +265,7 @@ impl WebTableRegistry {
         self.ssr_text = (self.ssr_text & !bit) | if caps.contains(WebTableCaps::SSR_TEXT) { bit } else { 0 };
         self.value_control = (self.value_control & !bit) | if caps.contains(WebTableCaps::VALUE_CONTROL) { bit } else { 0 };
         self.tracked_events = (self.tracked_events & !bit) | if tracked_events { bit } else { 0 };
+        self.submit_target = (self.submit_target & !bit) | if caps.contains(WebTableCaps::SUBMIT_TARGET) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -277,6 +284,7 @@ impl WebTableRegistry {
     #[inline] pub fn ssr_text_mask(&self) -> u128 { self.ssr_text }
     #[inline] pub fn value_control_mask(&self) -> u128 { self.value_control }
     #[inline] pub fn tracked_events_mask(&self) -> u128 { self.tracked_events }
+    #[inline] pub fn submit_target_mask(&self) -> u128 { self.submit_target }
 
     #[inline]
     pub fn has_value_control_on(&self, store: &NodeStore, node: NodeId) -> bool {
@@ -308,24 +316,22 @@ impl WebTableRegistry {
     }
 
     #[inline]
-    fn any_value_control(&self, mut f: impl FnMut(&dyn WebTableSystem) -> bool) -> bool {
-        self.value_control != 0 && self.find_map_in_mask(self.value_control, |sys| f(sys.as_ref()).then_some(())).is_some()
+    fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&dyn WebTableSystem) -> bool) -> bool {
+        mask != 0 && self.find_map_in_mask(mask, |sys| f(sys.as_ref()).then_some(())).is_some()
     }
 
     #[inline]
     pub fn matches_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, node: NodeId) -> bool {
-        self.any_value_control(|sys| sys.matches_submit_replay(store, state, node))
+        self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node))
     }
 
     #[inline]
-    pub fn push_submit_replay(&self, surface_id: SurfaceId, node: NodeId, timestamp: TimestampUs, value: &str, events: &mut EventBatchBuf) -> bool {
-        self.any_value_control(|sys| sys.push_submit_replay(surface_id, node, timestamp, value, events))
+    pub fn push_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, surface_id: SurfaceId, node: NodeId, timestamp: TimestampUs, value: &str, events: &mut EventBatchBuf) -> bool {
+        self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node) && sys.push_submit_replay(surface_id, node, timestamp, value, events))
     }
 
     #[inline]
-    pub fn is_composing(&self) -> bool {
-        self.any_value_control(|sys| sys.is_composing())
-    }
+    pub fn is_composing(&self) -> bool { self.any_in_mask(self.value_control, |sys| sys.is_composing()) }
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }

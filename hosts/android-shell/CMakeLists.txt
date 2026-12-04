@@ -168,7 +168,8 @@ if(NOT ANDROID)
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/NveNativeImageCache.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCacheAbi.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java")
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java"
+      "${NVE_REPO_ROOT}/packages/modules/text-input/android/src/main/java/dev/nve/modules/textinput/generated/NveTextInputTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
       OUTPUT "${NVE_JVM_CLASSES}/.stamp"

@@ -72,7 +72,7 @@ void test_controlled_text_inputs() {
   w.set_children(1u, kids);
   // kEcho / kNotes: echo; kUpper: transform to upper case; kReject: ignore edits.
   app.on_event = [](ScriptedApp& a, const RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node == kReject) return;
+    if (!nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node == kReject) return;
     std::string v = e.text;
     if (e.ev.node == kUpper) {
       for (char& c : v) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -114,41 +114,41 @@ void test_controlled_text_inputs() {
   // Typing: one TextChange per edit; the app's echo never fights the caret.
   echo->setCursorPosition(5);
   type(echo, Qt::Key_A, QStringLiteral("a"));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "helloa");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "helloa");
   NVE_CHECK(echo->text() == "helloa" && echo->cursorPosition() == 6);
   echo->setCursorPosition(0);
   type(echo, Qt::Key_X, QStringLiteral("x"));
   NVE_CHECK(echo->text() == "xhelloa" && echo->cursorPosition() == 1);  // the echo did not move the caret
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 2u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 2u);
   // Max length: QLineEdit refuses beyond 12 chars, so no TextChange either.
   for (int i = 0; i < 8; ++i) type(echo, Qt::Key_Z, QStringLiteral("z"));
-  NVE_CHECK(echo->text().size() == 12 && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text.size() == 12u);
+  NVE_CHECK(echo->text().size() == 12 && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text.size() == 12u);
   // App-driven value replaces the text and is not reported back.
-  const size_t edits = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
+  const size_t edits = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
   (void)w.set_str(kEcho, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "reset");
   flush(host);
-  NVE_CHECK(echo->text() == "reset" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
+  NVE_CHECK(echo->text() == "reset" && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
   // Submit (Return) carries the current text.
   type(echo, Qt::Key_Return, QStringLiteral("\r"));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_SUBMIT, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset");
 
   // Transforming app: the widget adopts the transformed value.
   type(upper, Qt::Key_Q, QStringLiteral("q"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "q" && upper->text() == "Q");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "q" && upper->text() == "Q");
   type(upper, Qt::Key_W, QStringLiteral("w"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Qw" && upper->text() == "QW");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Qw" && upper->text() == "QW");
   // Rejecting app (value unchanged, nothing republished): the field shows the app's value again,
   // and that write-back is no edit; the next keystroke starts from it.
   reject->setCursorPosition(5);
-  const size_t rejected = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kReject);
+  const size_t rejected = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kReject);
   type(reject, Qt::Key_S, QStringLiteral("s"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixeds" && reject->text() == "fixed");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kReject) == rejected + 1u);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixeds" && reject->text() == "fixed");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kReject) == rejected + 1u);
   reject->setCursorPosition(5);
   type(reject, Qt::Key_T, QStringLiteral("t"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixedt" && reject->text() == "fixed");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixedt" && reject->text() == "fixed");
 
   // IME: composition emits CompositionStart/Update/End, is never clobbered by app updates,
   // commits cleanly, and clears composing_ on focusOutEvent (never gets stuck).
@@ -157,23 +157,23 @@ void test_controlled_text_inputs() {
   spin();
   NVE_CHECK(echo->hasFocus() && app.count(NVE_INTERACTION_EVENT_FOCUS, kEcho) == 1u);
   echo->setCursorPosition(5);
-  const size_t before_ime = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
+  const size_t before_ime = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
   QInputMethodEvent preedit(QStringLiteral("ni"), {});
   QApplication::sendEvent(echo, &preedit);
-  NVE_CHECK(widget.isComposingNode(kEcho) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ni");
+  NVE_CHECK(widget.isComposingNode(kEcho) && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ni");
   (void)w.set_str(kEcho, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "app-wins?");
   flush(host);
   NVE_CHECK(echo->text() == "reset");  // composing: untouched
   QInputMethodEvent commit;
   commit.setCommitString(QStringLiteral("你"));
   QApplication::sendEvent(echo, &commit);
-  NVE_CHECK(!widget.isComposingNode(kEcho) && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime + 1u);  // single CHANGE, no double-fire
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "你");
+  NVE_CHECK(!widget.isComposingNode(kEcho) && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime + 1u);  // single CHANGE, no double-fire
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "你");
   NVE_CHECK(echo->text() == "reset你");
 
   // Starting a second composition then blurring clears `composing_` and emits `CompositionEnd`.
@@ -183,21 +183,21 @@ void test_controlled_text_inputs() {
   echo->clearFocus();
   spin();
   NVE_CHECK(!widget.isComposingNode(kEcho));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 2u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 2u);
   echo->setFocus();
   spin();
 
   // Multi-line: edits dispatch, host writes do not, max length is enforced by the host.
   notes->moveCursor(QTextCursor::End);
   notes->insertPlainText(QStringLiteral("\nd"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->ev.node == kNotes &&
-            app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "a\nb c\nd");
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->ev.node == kNotes &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "a\nb c\nd");
   notes->insertPlainText(QStringLiteral("efgh"));
-  NVE_CHECK(notes->toPlainText() == "a\nb c\nde" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "a\nb c\nde");
-  const size_t notes_edits = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes);
+  NVE_CHECK(notes->toPlainText() == "a\nb c\nde" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "a\nb c\nde");
+  const size_t notes_edits = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNotes);
   (void)w.set_str(kNotes, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "x\ny");
   flush(host);
-  NVE_CHECK(notes->toPlainText() == "x\ny" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
+  NVE_CHECK(notes->toPlainText() == "x\ny" && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
 
   // Multi-line (`QPlainTextEdit`) IME: Start/Update/End, single CHANGE on commit, zero CHANGE on cancel.
   notes->setFocus();
@@ -205,23 +205,23 @@ void test_controlled_text_inputs() {
   notes->moveCursor(QTextCursor::End);
   QInputMethodEvent m_preedit(QStringLiteral("ka"), {});
   QApplication::sendEvent(notes, &m_preedit);
-  NVE_CHECK(widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kNotes) == 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kNotes) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ka");
+  NVE_CHECK(widget.isComposingNode(kNotes) && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kNotes) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kNotes) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ka");
   QInputMethodEvent m_commit;
   m_commit.setCommitString(QStringLiteral("漢"));
   QApplication::sendEvent(notes, &m_commit);
-  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "漢");
+  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "漢");
   NVE_CHECK(notes->toPlainText() == "x\ny漢");
   QInputMethodEvent m_cancel_start(QStringLiteral("yo"), {});
   QApplication::sendEvent(notes, &m_cancel_start);
   QInputMethodEvent m_cancel_end;
   QApplication::sendEvent(notes, &m_cancel_end);
-  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 2u);
+  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 2u);
   echo->setFocus();
   spin();
 
