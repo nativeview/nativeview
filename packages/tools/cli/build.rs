@@ -144,16 +144,17 @@ fn main() -> Result<(), String> {
         let pascal = to_pascal(cap_dir);
         let swift_tables_target = swift_tables_target_explicit.or(swift_target);
 
+        let swift_lit = match swift_tables_target {
+            Some(t) => format!("Some({t:?})"),
+            None => "None".to_owned(),
+        };
+
         if !tables.is_empty() {
             let mut desc_refs = String::new();
             for ty in &tables {
                 let expr = format!("&<{crate_ident}::{ty} as nve_store::NveTable>::DESC");
                 let _ = writeln!(desc_refs, "            {expr},");
             }
-            let swift_lit = match swift_tables_target {
-                Some(t) => format!("Some({t:?})"),
-                None => "None".to_owned(),
-            };
             let java_lit = match java_package {
                 Some(p) => format!("Some({p:?})"),
                 None => "None".to_owned(),
@@ -179,9 +180,15 @@ fn main() -> Result<(), String> {
         };
         for codec in &codecs {
             let label = format!("{cap_dir}::{codec}");
-            let _ = writeln!(
+            let _ = write!(
                 all_codecs,
-                "    RegisteredFlatOpCodec {{ cap_dir: {cap_dir:?}, label: {label:?}, desc: &{crate_ident}::{codec}, java_package: {java_codec_lit} }},"
+                "    RegisteredFlatOpCodec {{\n\
+                 \x20       label: {label:?},\n\
+                 \x20       cap_dir: {cap_dir:?},\n\
+                 \x20       swift_target: {swift_lit},\n\
+                 \x20       java_package: {java_codec_lit},\n\
+                 \x20       desc: &{crate_ident}::{codec},\n\
+                 \x20   }},\n"
             );
         }
     }
@@ -197,10 +204,11 @@ fn main() -> Result<(), String> {
          \x20   pub tables: &'static [&'static nve_store::TableDesc],\n\
          }}\n\n\
          pub(crate) struct RegisteredFlatOpCodec {{\n\
-         \x20   pub cap_dir: &'static str,\n\
          \x20   pub label: &'static str,\n\
-         \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
+         \x20   pub cap_dir: &'static str,\n\
+         \x20   pub swift_target: Option<&'static str>,\n\
          \x20   pub java_package: Option<&'static str>,\n\
+         \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
          }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
          {module_entries}\

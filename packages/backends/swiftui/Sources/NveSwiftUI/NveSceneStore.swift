@@ -48,9 +48,13 @@ public final class NveSceneStore: ObservableObject {
 
     @Published public private(set) var frameId: UInt64 = 0
     @Published public private(set) var imageRevision: UInt64 = 0
+    @Published public private(set) var componentRevision: UInt64 = 0
     /// `layeredSceneOverlays` of the last frame it was built for (one build per frame, not per body).
     var layeredCache: (key: NveLayeredSceneKey, value: NveLayeredSceneOverlays)?
-    private let imageWakeBox = ImageWakeBox()
+    private let imageWakeBox = WakeBox(.image), componentWakeBox = WakeBox(.components)
+    private let boundSlotsLock = NSLock()
+    private var boundSlots: BoundComponentSlots?
+    private var componentObserverId: UInt64 = 0
     public private(set) var scrollOffsets: [NodeId: CGPoint] = [:]
     public private(set) var lastDirtyCount = 0
     public private(set) var lastRemovedCount = 0
@@ -61,7 +65,6 @@ public final class NveSceneStore: ObservableObject {
     public let components: NveSwiftUIComponentRegistry
     /// Decoded `ImageSrc` per resource id, valid while the id's bytes are (see `sync()`).
     private var imageSources: [UInt32: CachedImageSource] = [:]
-    /// Cached flat `nve.res.draw_list` bytes per resource id, invalidated alongside `imageSources`.
     /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`) by id, with their kind.
     private var flatResources: [UInt32: (kind: Key64, bytes: [UInt8])] = [:]
     internal var cachedFlatResourceCount: Int { flatResources.count }
@@ -84,12 +87,28 @@ public final class NveSceneStore: ObservableObject {
         self.imageCache = imageCache
         self.components = components
         self.imageWakeBox.store = self
+        self.componentWakeBox.store = self
+        let compBox = self.componentWakeBox
+        self.componentObserverId = components.addObserver { compBox.trigger(syncIfMain: true) }
+    }
+
+    deinit { components.removeObserver(componentObserverId) }
+
+    private func resolveBoundSlots(for scene: NveScene) -> BoundComponentSlots {
+        let rev = components.revision
+        boundSlotsLock.lock()
+        if let cached = boundSlots, cached.matches(scene: scene, revision: rev) { boundSlotsLock.unlock(); return cached }
+        boundSlotsLock.unlock()
+        let fresh = components.bind(scene: scene)
+        boundSlotsLock.lock(); boundSlots = fresh; boundSlotsLock.unlock()
+        return fresh
     }
 
     /// Runs `body` over the published scene; `nil` when no scene is published yet.
     public func withTables<R>(_ body: (NveRuntimeTables) -> R) -> R? {
         let result: R?? = try? session.withScene { scene in
-            scene.nodeCapacity > 1 ? body(NveRuntimeTables(scene: scene, components: components)) : nil
+            guard scene.nodeCapacity > 1 else { return nil }
+            return body(NveRuntimeTables(scene: scene, boundComponents: resolveBoundSlots(for: scene)))
         }
         return result ?? nil
     }
@@ -196,53 +215,43 @@ public final class NveSceneStore: ObservableObject {
     /// Target-size-aware `NveDecodedImage` for an `nve.image` resource; when an off-main thumbnail
     /// decode completes, coalesces a single `@MainActor` `imageRevision` bump to repaint `Canvas`.
     public func decodedImage(
-        resource id: UInt32,
-        targetSizePx: CGSize,
-        fit: NveImageFit,
-        asyncAllowed: Bool = true,
-        in scene: NveScene? = nil
+        resource id: UInt32, targetSizePx: CGSize, fit: NveImageFit,
+        asyncAllowed: Bool = true, in scene: NveScene? = nil
     ) -> NveDecodedImage? {
         guard let cached = cachedImageSource(id, in: scene) else { return nil }
-        var onDecoded: (@Sendable () -> Void)? = nil
-        if asyncAllowed {
-            let box = imageWakeBox
-            onDecoded = { box.trigger() }
-        }
+        var onDecoded: (@Sendable () -> Void)? = nil; if asyncAllowed { let box = imageWakeBox; onDecoded = { box.trigger() } }
         switch cached.source {
         case let .url(url):
-            return imageCache.decodedImage(
-                for: url, targetSizePx: targetSizePx, fit: fit,
-                asyncAllowed: asyncAllowed, onDecoded: onDecoded
-            )
+            return imageCache.decodedImage(for: url, targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
         case let .encoded(bytes):
-            return imageCache.decodedImage(
-                encoded: bytes, key: cached.encodedKey ?? "", targetSizePx: targetSizePx, fit: fit,
-                asyncAllowed: asyncAllowed, onDecoded: onDecoded
-            )
+            return imageCache.decodedImage(encoded: bytes, key: cached.encodedKey ?? "", targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
         }
     }
 
-    fileprivate func bumpImageRevision() {
-        imageRevision &+= 1
+    fileprivate func bumpImageRevision() { imageRevision &+= 1 }
+
+    internal func notifyComponentsChanged() {
+        layeredCache = nil
+        boundSlotsLock.lock(); boundSlots = nil; boundSlotsLock.unlock()
+        componentRevision &+= 1
     }
 
-    private final class ImageWakeBox: @unchecked Sendable {
+    private final class WakeBox: @unchecked Sendable {
+        enum Kind: Sendable { case image, components }
         weak var store: NveSceneStore?
-        private let lock = NSLock()
+        private let kind: Kind, lock = NSLock()
         private var pending = false
-        func trigger() {
-            lock.lock()
-            if pending { lock.unlock(); return }
-            pending = true
-            lock.unlock()
+        init(_ kind: Kind) { self.kind = kind }
+        func trigger(syncIfMain: Bool = false) {
+            if syncIfMain && Thread.isMainThread { fire(); return }
+            lock.lock(); if pending { lock.unlock(); return }; pending = true; lock.unlock()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.lock.lock()
-                self.pending = false
-                self.lock.unlock()
-                self.store?.bumpImageRevision()
+                self.lock.lock(); self.pending = false; self.lock.unlock()
+                self.fire()
             }
         }
+        private func fire() { kind == .image ? store?.bumpImageRevision() : store?.notifyComponentsChanged() }
     }
 
     /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nve.res.draw_list`,
@@ -268,52 +277,32 @@ public final class NveSceneStore: ObservableObject {
 
     /// Collects mounted text input overlays and VoiceOver accessibility elements in a single
     /// `SceneReader.open()` pass so SwiftUI body updates avoid redundant scene borrows.
-    public func sceneOverlays(
-        includeTextInputs: Bool
-    ) -> (inputs: [NveTextInputDescriptor], accessibility: [NveSceneAccessibilityElement]) {
+    public func sceneOverlays(includeTextInputs: Bool) -> (inputs: [NveTextInputDescriptor], accessibility: [NveSceneAccessibilityElement]) {
         let full = sceneOverlays(includeTextInputs: includeTextInputs, includeSelectableText: false)
         return (full.inputs, full.accessibility)
     }
 
     internal func collectSubtreeOverlays(
-        _ tables: NveRuntimeTables,
-        root: Int,
-        translate: CGPoint,
-        includeTextInputs: Bool,
-        includeSelectableText: Bool,
-        inputs: inout [NveTextInputDescriptor],
-        selectable: inout [NveSelectableTextDescriptor],
+        _ tables: NveRuntimeTables, root: Int, translate: CGPoint,
+        includeTextInputs: Bool, includeSelectableText: Bool,
+        inputs: inout [NveTextInputDescriptor], selectable: inout [NveSelectableTextDescriptor],
         accessibility: inout [NveSceneAccessibilityElement]
     ) {
         if includeTextInputs || includeSelectableText {
-            collectOverlays(
-                tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil,
-                includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
-                inputs: &inputs, selectable: &selectable
-            )
+            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil,
+                            includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
+                            inputs: &inputs, selectable: &selectable)
         }
         collect(tables, root, translate: translate, clip: nil, into: &accessibility)
     }
 
     /// Collects mounted editable text inputs, selectable read-only text nodes (`user-select: text|all`),
     /// and VoiceOver accessibility elements in a single `SceneReader.open()` pass.
-    public func sceneOverlays(
-        includeTextInputs: Bool,
-        includeSelectableText: Bool
-    ) -> (
-        inputs: [NveTextInputDescriptor],
-        selectableTexts: [NveSelectableTextDescriptor],
-        accessibility: [NveSceneAccessibilityElement]
+    public func sceneOverlays(includeTextInputs: Bool, includeSelectableText: Bool) -> (
+        inputs: [NveTextInputDescriptor], selectableTexts: [NveSelectableTextDescriptor], accessibility: [NveSceneAccessibilityElement]
     ) {
-        let layered = layeredSceneOverlays(
-            includeTextInputs: includeTextInputs,
-            includeSelectableText: includeSelectableText
-        )
-        return (
-            layered.backgroundInputs + layered.topLayerInputs,
-            layered.backgroundSelectableTexts + layered.topLayerSelectableTexts,
-            layered.backgroundAccessibility + layered.topLayerAccessibility
-        )
+        let l = layeredSceneOverlays(includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
+        return (l.backgroundInputs + l.topLayerInputs, l.backgroundSelectableTexts + l.topLayerSelectableTexts, l.backgroundAccessibility + l.topLayerAccessibility)
     }
 
     /// Returns every live visible `nve.text_input` node in paint order with surface-space bounds.
@@ -330,48 +319,28 @@ public final class NveSceneStore: ObservableObject {
     }
 
     private func collectOverlays(
-        _ t: NveRuntimeTables,
-        _ i: Int,
-        inheritedVisible: Bool,
-        opacity inheritedOpacity: Double,
-        translate: CGPoint,
-        clip: CGRect?,
-        includeInputs: Bool,
-        includeSelectable: Bool,
-        inputs outInputs: inout [NveTextInputDescriptor],
-        selectable outSelectable: inout [NveSelectableTextDescriptor]
+        _ t: NveRuntimeTables, _ i: Int, inheritedVisible: Bool, opacity inheritedOpacity: Double,
+        translate: CGPoint, clip: CGRect?, includeInputs: Bool, includeSelectable: Bool,
+        inputs outInputs: inout [NveTextInputDescriptor], selectable outSelectable: inout [NveSelectableTextDescriptor]
     ) {
         guard !t.isDisplayNone(i) else { return }
         let opacity = inheritedOpacity * t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
-        let visible: Bool = switch t.visibility(i) {
-        case .visible: true
-        case .hidden: false
-        case .inherit: inheritedVisible
-        }
+        let visible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let clipped = clip.map { rect.intersection($0) } ?? rect
-        let hasArea = !clipped.isNull && clipped.width > 0 && clipped.height > 0
-
-        if visible && hasArea {
+        if visible && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {
+            let a11y = t.accessibility(i)
+            let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
             if let input = t.textInput(i) {
                 if includeInputs {
                     let contentFrame = t.contentRect(i, borderBox: rect)
                     let contentClipped = clip.map { contentFrame.intersection($0) } ?? contentFrame
                     if !contentClipped.isNull, contentClipped.width > 0, contentClipped.height > 0 {
-                        let a11y = t.accessibility(i)
-                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? input.placeholder
                         let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
                         outInputs.append(NveTextInputDescriptor(
-                            id: id,
-                            frame: contentFrame,
-                            visibleClip: clip,
-                            props: input,
-                            style: t.textStyle(i),
-                            opacity: opacity,
-                            accessibilityLabel: label,
-                            accessibilityHint: hint
-                        ))
+                            id: id, frame: contentFrame, visibleClip: clip, props: input, style: t.textStyle(i),
+                            opacity: opacity, accessibilityLabel: a11yLabel ?? input.placeholder, accessibilityHint: hint))
                     }
                 }
             } else if includeSelectable, !t.isImage(i), !t.hasRegisteredPaintComponent(i) {
@@ -380,12 +349,12 @@ public final class NveSceneStore: ObservableObject {
                     if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,
                        let paraText = t.scene.paragraphTextString(for: span), !paraText.isEmpty
                     {
-                        var resolvedStyle = style
-                        if span.max_lines > 0 { resolvedStyle.maxLines = Int(span.max_lines) }
-                        if let align = NveTextAlign(rawValue: UInt32(span.text_align)) { resolvedStyle.align = align }
-                        if let ws = NveWhiteSpace(rawValue: UInt32(span.white_space)) { resolvedStyle.whiteSpace = ws }
-                        if let wb = NveWordBreak(rawValue: UInt32(span.word_break)) { resolvedStyle.wordBreak = wb }
-                        if let ow = NveOverflowWrap(rawValue: UInt32(span.overflow_wrap)) { resolvedStyle.overflowWrap = ow }
+                        var resolved = style
+                        if span.max_lines > 0 { resolved.maxLines = Int(span.max_lines) }
+                        if let align = NveTextAlign(rawValue: UInt32(span.text_align)) { resolved.align = align }
+                        if let ws = NveWhiteSpace(rawValue: UInt32(span.white_space)) { resolved.whiteSpace = ws }
+                        if let wb = NveWordBreak(rawValue: UInt32(span.word_break)) { resolved.wordBreak = wb }
+                        if let ow = NveOverflowWrap(rawValue: UInt32(span.overflow_wrap)) { resolved.overflowWrap = ow }
                         var mappedRuns: [NveSelectableTextRun] = []
                         if let runs = t.scene.paragraphRuns(for: span), !runs.isEmpty {
                             mappedRuns.reserveCapacity(runs.count)
@@ -393,146 +362,37 @@ public final class NveSceneStore: ObservableObject {
                                 guard let piece = t.scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
                                 let runFamily = t.scene.runFontFamily(for: run) ?? ""
                                 let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
-                                case NVE_LINE_HEIGHT_POINTS: .points
-                                case NVE_LINE_HEIGHT_PERCENT: .percent
-                                default: .auto
+                                case NVE_LINE_HEIGHT_POINTS: .points; case NVE_LINE_HEIGHT_PERCENT: .percent; default: .auto
                                 }
                                 mappedRuns.append(NveSelectableTextRun(
-                                    text: piece,
-                                    color: NveColor(Rgba(packed: run.color)),
-                                    background: NveColor(Rgba(packed: run.background)),
-                                    fontFamily: runFamily.isEmpty ? resolvedStyle.fontFamily : runFamily,
-                                    fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(resolvedStyle.fontSize)),
-                                    fontWeight: run.font_weight,
-                                    italic: UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL,
+                                    text: piece, color: NveColor(Rgba(packed: run.color)), background: NveColor(Rgba(packed: run.background)),
+                                    fontFamily: runFamily.isEmpty ? resolved.fontFamily : runFamily,
+                                    fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(resolved.fontSize)),
+                                    fontWeight: run.font_weight, italic: UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL,
                                     letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
                                     lineHeight: LengthValue(unit: lhUnit, value: run.line_height.isFinite ? run.line_height : 0),
-                                    decoration: UInt32(run.text_decoration),
-                                    hidden: (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0
-                                ))
+                                    decoration: UInt32(run.text_decoration), hidden: (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0))
                             }
                         }
-                        let a11y = t.accessibility(i)
-                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? paraText
                         outSelectable.append(NveSelectableTextDescriptor(
-                            id: id,
-                            frame: rect,
-                            visibleClip: clip,
-                            text: paraText,
-                            style: resolvedStyle,
-                            opacity: opacity,
-                            accessibilityLabel: label,
-                            baseDirection: span.base_direction,
-                            runs: mappedRuns
-                        ))
+                            id: id, frame: rect, visibleClip: clip, text: paraText, style: resolved,
+                            opacity: opacity, accessibilityLabel: a11yLabel ?? paraText, baseDirection: span.base_direction, runs: mappedRuns))
                     } else if let text = t.text(i), !text.isEmpty {
-                        let a11y = t.accessibility(i)
-                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? text
                         outSelectable.append(NveSelectableTextDescriptor(
-                            id: id,
-                            frame: rect,
-                            visibleClip: clip,
-                            text: text,
-                            style: style,
-                            opacity: opacity,
-                            accessibilityLabel: label
-                        ))
+                            id: id, frame: rect, visibleClip: clip, text: text, style: style,
+                            opacity: opacity, accessibilityLabel: a11yLabel ?? text))
                     }
                 }
             }
         }
-
         let clipsChildren = t.clipsChildren(i)
         var next = translate
-        if t.isScroll(i) {
-            let o = scrollOffset(for: id)
-            next.x -= o.x
-            next.y -= o.y
-        }
+        if t.isScroll(i) { let o = scrollOffset(for: id); next.x -= o.x; next.y -= o.y }
         for c in t.paintOrderedChildren(i) {
-            collectOverlays(
-                t, c, inheritedVisible: visible, opacity: opacity, translate: next,
-                clip: clipsChildren ? clipped : clip,
-                includeInputs: includeInputs, includeSelectable: includeSelectable,
-                inputs: &outInputs, selectable: &outSelectable)
+            collectOverlays(t, c, inheritedVisible: visible, opacity: opacity, translate: next,
+                            clip: clipsChildren ? clipped : clip, includeInputs: includeInputs,
+                            includeSelectable: includeSelectable, inputs: &outInputs, selectable: &outSelectable)
         }
-    }
-
-    // MARK: Accessibility
-
-    public func accessibilityElements() -> [NveSceneAccessibilityElement] {
-        sceneOverlays(includeTextInputs: false, includeSelectableText: false).accessibility
-    }
-
-    private func collect(
-        _ t: NveRuntimeTables, _ i: Int, translate: CGPoint, clip: CGRect?, into out: inout [NveSceneAccessibilityElement]
-    ) {
-        guard !t.isDisplayNone(i), t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
-        let a11y = t.accessibility(i)
-        if a11y?.hidden == true { return }
-        let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
-        let visible = clip.map { rect.intersection($0) } ?? rect
-        let isVisible = !visible.isNull && visible.width > 0 && visible.height > 0
-        let input = t.textInput(i)
-        let role = Self.role(t, i, aria: a11y?.role, input: input != nil)
-        let interactive = role == .button || role == .link || role == .textField
-        var label = a11y?.label ?? ""
-        var value = a11y?.value
-        var hint = a11y?.hint
-        if let input {
-            if label.isEmpty { label = input.placeholder }
-            if !input.value.isEmpty {
-                value = input.secure ? String(repeating: "\u{2022}", count: input.value.count) : input.value
-            }
-            if hint == nil, !input.placeholder.isEmpty, label != input.placeholder { hint = input.placeholder }
-        } else if label.isEmpty {
-            label = interactive ? collectText(t, i) : (t.text(i) ?? "")
-        }
-        let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil)
-        if expose {
-            out.append(NveSceneAccessibilityElement(
-                id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
-                role: role, isInteractive: interactive, isSecure: input?.secure == true))
-            if interactive { return }  // A control's subtree is its label.
-        }
-        let clipsChildren = t.clipsChildren(i)
-        var next = translate
-        if t.isScroll(i) {
-            let o = scrollOffset(for: id)
-            next.x -= o.x
-            next.y -= o.y
-        }
-        for c in t.paintOrderedChildren(i) {
-            collect(t, c, translate: next, clip: clipsChildren ? visible : clip, into: &out)
-        }
-    }
-
-    private static func role(_ t: NveRuntimeTables, _ i: Int, aria: NveAriaRole?, input: Bool) -> NveAccessibilityRole {
-        switch aria {
-        case .button?: return .button
-        case .link?: return .link
-        case .heading?: return .header
-        case .image?: return .image
-        case .textBox?, .searchBox?: return .textField
-        case .scrollArea?: return .scrollView
-        case .text?: return .text
-        default: break
-        }
-        if input { return .textField }
-        if t.isLink(i) { return .link }
-        if t.isInteractive(i) { return .button }
-        if t.isImage(i) { return .image }
-        if t.isScroll(i) { return .scrollView }
-        if t.text(i) != nil {
-            return t.textStyle(i).fontSize >= inferredHeadingFontSize ? .header : .text
-        }
-        return .none
-    }
-
-    private func collectText(_ t: NveRuntimeTables, _ i: Int) -> String {
-        if t.isDisplayNone(i) { return "" }
-        if let text = t.text(i), !text.isEmpty { return text }
-        return t.paintOrderedChildren(i).map { collectText(t, $0) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 

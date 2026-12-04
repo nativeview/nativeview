@@ -65,6 +65,7 @@ public struct NveSurfaceRepresentable: View {
     public let vtableSymbol: String
     internal let propsToken: NvePropsToken
     private let externalController: NveSurfaceController?
+    private let components: NveSwiftUIComponentRegistry
     private let onEvent: ((NveEvent) -> Void)?
 
     @StateObject private var owned = OwnedController()
@@ -74,6 +75,7 @@ public struct NveSurfaceRepresentable: View {
         vtableSymbol: String = "nve_get_interface",
         props: [String: Any] = [:],
         controller: NveSurfaceController? = nil,
+        components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry(),
         onEvent: ((NveEvent) -> Void)? = nil
     ) {
         self.componentName = componentName
@@ -81,6 +83,7 @@ public struct NveSurfaceRepresentable: View {
         let entries = try? NveBinValue.canonicalEntries(from: props)
         propsToken = .dynamic(entries.map(NveBinValue.map))
         externalController = controller
+        self.components = components
         self.onEvent = onEvent
     }
 
@@ -90,17 +93,19 @@ public struct NveSurfaceRepresentable: View {
         vtableSymbol: String = "nve_get_interface",
         directProps: P,
         controller: NveSurfaceController? = nil,
+        components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry(),
         onEvent: ((NveEvent) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.vtableSymbol = vtableSymbol
         propsToken = .direct(NveEquatableDirectProps(directProps))
         externalController = controller
+        self.components = components
         self.onEvent = onEvent
     }
 
     public var body: some View {
-        if let active = externalController ?? owned.controller(symbol: vtableSymbol) {
+        if let active = externalController ?? owned.controller(symbol: vtableSymbol, components: components) {
             NveSurfaceBody(
                 controller: active,
                 store: active.store,
@@ -177,9 +182,9 @@ private final class OwnedController: ObservableObject {
     private var cached: NveSurfaceController?
     private var failed = false
 
-    func controller(symbol: String) -> NveSurfaceController? {
+    func controller(symbol: String, components: NveSwiftUIComponentRegistry) -> NveSurfaceController? {
         if cached == nil && !failed {
-            cached = try? NveSurfaceController(vtableSymbol: symbol)
+            cached = try? NveSurfaceController(vtableSymbol: symbol, components: components)
             failed = cached == nil
         }
         return cached

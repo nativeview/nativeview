@@ -115,6 +115,7 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/core/store/src/table.rs"
       "${_nve_repo_root}/packages/core/components/src/*.rs"
       "${_nve_repo_root}/packages/modules/canvas/src/*.rs"
+      "${_nve_repo_root}/packages/modules/charts/src/*.rs"
       "${_nve_repo_root}/packages/modules/svg/src/*.rs"
       "${_nve_repo_root}/packages/modules/blur/src/*.rs"
       "${_nve_repo_root}/packages/modules/video/src/*.rs"
@@ -126,10 +127,12 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/modules/toggle/src/*.rs"
       "${_nve_repo_root}/packages/modules/widgets/src/*.rs"
       "${_nve_repo_root}/packages/modules/*/src/spec.rs"
+      "${_nve_repo_root}/packages/modules/*/Cargo.toml"
       "${_nve_repo_root}/packages/core/hybrid-spec/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/templates/*"
-      "${_nve_repo_root}/packages/tools/cli/src/codegen.rs"
+      "${_nve_repo_root}/packages/tools/cli/build.rs"
+      "${_nve_repo_root}/packages/tools/cli/src/codegen/*.rs"
       "${_nve_repo_root}/packages/tools/cli/src/policy_registry.rs"
     )
     foreach(_src IN LISTS _nve_abi_sources)

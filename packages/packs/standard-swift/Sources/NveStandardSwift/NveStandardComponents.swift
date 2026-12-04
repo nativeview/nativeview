@@ -6,8 +6,7 @@ import NveSwiftUI
 public enum NveStandardComponents {
     /// Registers `NveSvgPaintComponent` and `NveCanvasPaintComponent` onto `registry`.
     public static func register(on registry: NveSwiftUIComponentRegistry) {
-        registry.register(NveSvgPaintComponent())
-        registry.register(NveCanvasPaintComponent())
+        registry.register([NveSvgPaintComponent(), NveCanvasPaintComponent()])
     }
 
     /// Creates a new `NveSwiftUIComponentRegistry` pre-populated with standard components.

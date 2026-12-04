@@ -1,7 +1,7 @@
 // Focused Track 1B-2/3B Apple Native Parity suite (`nve_macos_parity_test`):
 // - `nve.canvas` CoreGraphics 8-opcode + 1-pt polyline + 66-clip overflow + malformed (NaN/Inf/
-//   negative/unaligned/trailing/non-finite bounds) + live `NveAppleCanvasView` `drawRect:` & dirty
-//   resource redraws + zero-alloc `hasDrawList`.
+//   negative/unaligned/trailing/non-finite bounds) + live `NveApplePaintHostView` `drawRect:` & dirty
+//   resource redraws + zero-alloc `hasPaintPayload`.
 // - Shared typography: bold/italic named family (`Menlo`), cached `platform_font`, `white_space: pre`
 //   multi-line preservation on `NSTextField`, `overline` pixels, `letter_spacing`, `line_height`
 //   (points & percent), and `max_lines`.

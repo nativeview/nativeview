@@ -418,10 +418,10 @@ public struct NveSceneCanvasView: View {
         skipTextIds: Set<NodeId>,
         capturesHits: Bool
     ) -> some View {
-        let imageRev = store.imageRevision
+        let imageRev = store.imageRevision, compRev = store.componentRevision
         let scale = displayScale
         let canvas = Canvas { context, size in
-            _ = imageRev
+            _ = (imageRev, compRev)
             NveSceneRenderer.drawTopLayers(
                 store: store, into: &context, viewportSize: size,
                 skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
@@ -443,10 +443,10 @@ public struct NveSceneCanvasView: View {
 
     @ViewBuilder
     private func interactiveCanvas(skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>) -> some View {
-        let imageRev = store.imageRevision
+        let imageRev = store.imageRevision, compRev = store.componentRevision
         let scale = displayScale
         let canvas = Canvas { context, size in
-            _ = imageRev
+            _ = (imageRev, compRev)
             if let backgroundColor {
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor))
             }

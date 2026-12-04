@@ -41,6 +41,14 @@ let package = Package(
             path: "swiftui/Sources/NveCanvasSwiftUI"
         ),
         .testTarget(
+            name: "NveCanvasAppleTests",
+            dependencies: [
+                "NveCanvasApple",
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveCanvasAppleTests"
+        ),
+        .testTarget(
             name: "NveCanvasSwiftUITests",
             dependencies: [
                 "NveCanvasSwiftUI",

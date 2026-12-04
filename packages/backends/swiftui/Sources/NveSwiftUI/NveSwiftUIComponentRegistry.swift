@@ -44,43 +44,80 @@ public extension NveSwiftUIPaintComponent {
     var phase: NveSwiftUIPaintPhase { .beforeBorders }
 }
 
-/// 128-slot dense LUT + 128-bit bitmask registry of SwiftUI `PaintComponent`s indexed by `primary_slot`.
+/// Immutable per-scene snapshot of bound 128-slot `PaintComponent` entries and bitmasks, cached
+/// per-surface on `NveSceneStore` so shared registries never race on ARC arrays or cross-corrupt.
+public struct BoundComponentSlots: @unchecked Sendable {
+    public let sceneEpoch: UInt32, tableCount: Int, registryRevision: UInt64
+    fileprivate let slots: [(component: any NveSwiftUIPaintComponent, tableIndex: Int)?]
+    fileprivate let maskLo: UInt64, maskHi: UInt64
+
+    @inline(__always)
+    public func matches(scene: NveScene, revision: UInt64) -> Bool {
+        sceneEpoch == scene.sceneEpoch && tableCount == scene.tables.count && registryRevision == revision
+    }
+    @inline(__always)
+    public func hasSlot(_ primarySlot: UInt8) -> Bool {
+        primarySlot < 64 ? (maskLo & (UInt64(1) &<< primarySlot)) != 0
+                         : primarySlot < 128 && (maskHi & (UInt64(1) &<< (primarySlot - 64))) != 0
+    }
+    @inline(__always)
+    public func entry(forSlot primarySlot: UInt8) -> (component: any NveSwiftUIPaintComponent, tableIndex: Int)? {
+        let i = Int(primarySlot); return i < slots.count ? slots[i] : nil
+    }
+}
+
+/// Thread-safe registry of SwiftUI `PaintComponent`s snapshotting immutable `BoundComponentSlots`.
 public final class NveSwiftUIComponentRegistry: @unchecked Sendable {
     public static let maxSlots = 128
     private let lock = NSLock()
     private var entries: [any NveSwiftUIPaintComponent] = []
-    private var revision: UInt64 = 0
-    private var isBound = false, boundEpoch: UInt32 = 0, boundTableCount = -1, boundRevision: UInt64 = 0
-    private var slots: [(component: any NveSwiftUIPaintComponent, tableIndex: Int)?] = Array(repeating: nil, count: maxSlots)
-    private var maskLo: UInt64 = 0, maskHi: UInt64 = 0
+    private var _revision: UInt64 = 0, nextObserverId: UInt64 = 1
+    private var observers: [UInt64: @Sendable () -> Void] = [:]
 
     public init(_ components: [any NveSwiftUIPaintComponent] = []) {
-        for component in components { register(component) }
+        if !components.isEmpty { register(components) }
     }
 
-    public func register(_ component: any NveSwiftUIPaintComponent) {
-        lock.lock(); defer { lock.unlock() }
-        entries.removeAll { $0.tableKey == component.tableKey }
-        entries.append(component)
-        revision &+= 1
+    public var revision: UInt64 { lock.lock(); defer { lock.unlock() }; return _revision }
+    public var count: Int { lock.lock(); defer { lock.unlock() }; return entries.count }
+
+    public func register(_ component: any NveSwiftUIPaintComponent) { register([component]) }
+
+    public func register(_ components: [any NveSwiftUIPaintComponent]) {
+        guard !components.isEmpty else { return }
+        lock.lock()
+        for c in components { entries.removeAll { $0.tableKey == c.tableKey }; entries.append(c) }
+        _revision &+= 1
+        let cbs = Array(observers.values)
+        lock.unlock()
+        for cb in cbs { cb() }
     }
 
     public func unregister(tableKey: Key64) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         let before = entries.count
         entries.removeAll { $0.tableKey == tableKey }
-        if entries.count != before { revision &+= 1 }
+        let cbs: [@Sendable () -> Void] = entries.count != before ? { _revision &+= 1; return Array(observers.values) }() : []
+        lock.unlock()
+        for cb in cbs { cb() }
     }
 
-    public var count: Int { lock.lock(); defer { lock.unlock() }; return entries.count }
-
-    public func bindIfNeeded(scene: NveScene) {
-        let epoch = scene.sceneEpoch, tableCount = scene.tables.count
+    internal func addObserver(_ handler: @escaping @Sendable () -> Void) -> UInt64 {
         lock.lock(); defer { lock.unlock() }
-        if isBound && boundEpoch == epoch && boundTableCount == tableCount && boundRevision == revision { return }
-        for i in 0..<Self.maxSlots { slots[i] = nil }
-        maskLo = 0; maskHi = 0
-        for component in entries {
+        let id = nextObserverId; nextObserverId &+= 1; observers[id] = handler; return id
+    }
+    internal func removeObserver(_ id: UInt64) { lock.lock(); defer { lock.unlock() }; observers.removeValue(forKey: id) }
+
+    /// Snapshots an immutable `BoundComponentSlots` binding the registered components to `scene`.
+    public func bind(scene: NveScene) -> BoundComponentSlots {
+        lock.lock(); let snapshot = entries; let rev = _revision; lock.unlock()
+        let epoch = scene.sceneEpoch, tableCount = scene.tables.count
+        guard !snapshot.isEmpty, tableCount > 0 else {
+            return BoundComponentSlots(sceneEpoch: epoch, tableCount: tableCount, registryRevision: rev, slots: [], maskLo: 0, maskHi: 0)
+        }
+        var slots: [(component: any NveSwiftUIPaintComponent, tableIndex: Int)?] = Array(repeating: nil, count: Self.maxSlots)
+        var maskLo: UInt64 = 0, maskHi: UInt64 = 0
+        for component in snapshot {
             let key = component.tableKey
             for ti in 0..<tableCount {
                 let raw = scene.tables[ti]
@@ -92,17 +129,6 @@ public final class NveSwiftUIComponentRegistry: @unchecked Sendable {
                 break
             }
         }
-        isBound = true; boundEpoch = epoch; boundTableCount = tableCount; boundRevision = revision
-    }
-
-    @inline(__always)
-    public func hasSlot(_ primarySlot: UInt8) -> Bool {
-        if primarySlot < 64 { return (maskLo & (UInt64(1) &<< primarySlot)) != 0 }
-        return primarySlot < 128 && (maskHi & (UInt64(1) &<< (primarySlot - 64))) != 0
-    }
-
-    @inline(__always)
-    public func entry(forSlot primarySlot: UInt8) -> (component: any NveSwiftUIPaintComponent, tableIndex: Int)? {
-        primarySlot < UInt8(Self.maxSlots) ? slots[Int(primarySlot)] : nil
+        return BoundComponentSlots(sceneEpoch: epoch, tableCount: tableCount, registryRevision: rev, slots: slots, maskLo: maskLo, maskHi: maskHi)
     }
 }

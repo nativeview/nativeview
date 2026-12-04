@@ -52,6 +52,7 @@ class SvgTable {
         r.boolean(NVE_TABLE_SVG_MIRROR_DIRECTIONAL),
     };
   }
+  [[nodiscard]] const host::BoundTable& table() const noexcept { return table_; }
 
  private:
   host::BoundTable table_;

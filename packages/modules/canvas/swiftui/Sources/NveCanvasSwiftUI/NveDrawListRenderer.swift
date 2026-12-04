@@ -1,10 +1,11 @@
 import Foundation
+import NveCanvasApple
 import NveCanvasAppleCore
 import NveHost
 import SwiftUI
 
 /// Fixed `FlatResource` (`nve.res.draw_list`) word-stream constants sourced from the generated
-/// `NveHost.NveDrawList` decoder.
+/// `NveCanvasApple.NveDrawList` decoder.
 public enum NveDrawListConstants {
     public static let wordSize: Int = 4
     public static let headerSize: Int = NveDrawList.headerSize

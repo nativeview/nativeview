@@ -1,5 +1,6 @@
 import Foundation
 import NveHost
+import NveSvgApple
 import NveSvgAppleCore
 import SwiftUI
 

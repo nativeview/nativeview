@@ -489,24 +489,17 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   return g;
 }
 
-/// Decodes live node `index` (a default `NodeData` when it has no row). `text_style` is its
-/// resolved (inherited) style.
-[[nodiscard]] inline NodeData read_node(const SceneReader& scene, const SceneTables& t, uint32_t index,
-                                        const TextStyle& text_style) noexcept {
+/// Decodes only the 5 chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`,
+/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/image/input/scroll.
+[[nodiscard]] inline NodeData read_node_chrome(const SceneReader& scene, const SceneTables& t, uint32_t index) noexcept {
   NodeData n;
   const NveNodeRow* row = scene.row(index);
   if (row == nullptr) return n;
   const RowRef l = t.layout.at(index, *row);
   const RowRef v = t.visual.at(index, *row);
   detail::read_geometry_row(scene, t, index, *row, l, v, n);
-  n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
+  n.kind = NodeKind::View;
   n.layout_events = l.events(NVE_TABLE_LAYOUT_EVENTS_WORD);
-  n.paragraph = scene.paragraph_view(index);
-  const RowRef tr = t.text.at(index, *row);
-  n.has_text = tr.present();
-  n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NVE_TABLE_TEXT_TEXT, scene);
-  n.text_style = text_style;
-
   n.display_none = is_display_none(scene, index);
   n.visual = VisualStyle{v.bits(NVE_TABLE_VISUAL_BACKGROUND),
                          v.bits(NVE_TABLE_VISUAL_BORDER_COLOR),
@@ -520,45 +513,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                         : static_cast<uint8_t>(v.bits(NVE_TABLE_VISUAL_VISIBILITY)),
                          v.bits(NVE_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NVE_TABLE_VISUAL_BACKGROUND_FILL)};
-
-  if (const RowRef r = t.image.at(index, *row); r.present()) {
-    n.has_image = true;
-    const std::optional<Rgba> tint = r.opt_color(NVE_TABLE_IMAGE_TINT);
-    n.image = ImageData{r.bits(NVE_TABLE_IMAGE_SRC),
-                        r.str(NVE_TABLE_IMAGE_ALT, scene),
-                        static_cast<uint8_t>(r.bits(NVE_TABLE_IMAGE_FIT)),
-                        tint ? std::optional<uint32_t>(tint->packed) : std::nullopt,
-                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_WIDTH).value_or(0u)),
-                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_HEIGHT).value_or(0u))};
-  }
-  if (const RowRef r = t.text_input.at(index, *row); r.present()) {
-    n.has_text_input = true;
-    n.input = TextInputData{r.events(NVE_TABLE_TEXT_INPUT_EVENTS_WORD),
-                            r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene),
-                            r.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, scene),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_SECURE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_REQUIRED),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND)),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_MODE)),
-                            detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
-                            r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
-  }
-  if (const RowRef r = t.scroll.at(index, *row); r.present()) {
-    n.has_scroll = true;
-    n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
-                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_AXES)),
-                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_SCROLLBARS)),
-                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_X)),
-                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y)),
-                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERFLOW_ANCHOR)),
-                          r.boolean(NVE_TABLE_SCROLL_PAGING),
-                          r.boolean(NVE_TABLE_SCROLL_BOUNCE),
-                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_X),
-                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y),
-                          r.bits(NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
-  }
   if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NVE_TABLE_INTERACTION_TAB_INDEX);
     n.interaction = InteractionData{r.events(NVE_TABLE_INTERACTION_EVENTS_WORD),
@@ -599,6 +553,63 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.boolean(NVE_TABLE_ACCESSIBILITY_MULTISELECTABLE),
                                r.boolean(NVE_TABLE_ACCESSIBILITY_BUSY),
                                r.bits(NVE_TABLE_ACCESSIBILITY_RELATIONS)};
+  }
+  n.has_link = t.link.has(index);
+  return n;
+}
+
+/// Decodes live node `index` (a default `NodeData` when it has no row). `text_style` is its
+/// resolved (inherited) style.
+[[nodiscard]] inline NodeData read_node(const SceneReader& scene, const SceneTables& t, uint32_t index,
+                                        const TextStyle& text_style) noexcept {
+  NodeData n = read_node_chrome(scene, t, index);
+  const NveNodeRow* row = scene.row(index);
+  if (row == nullptr) return n;
+  n.kind = t.kind_of(*row, index);
+  n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
+  n.paragraph = scene.paragraph_view(index);
+  const RowRef tr = t.text.at(index, *row);
+  n.has_text = tr.present();
+  n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NVE_TABLE_TEXT_TEXT, scene);
+  n.text_style = text_style;
+
+  if (const RowRef r = t.image.at(index, *row); r.present()) {
+    n.has_image = true;
+    const std::optional<Rgba> tint = r.opt_color(NVE_TABLE_IMAGE_TINT);
+    n.image = ImageData{r.bits(NVE_TABLE_IMAGE_SRC),
+                        r.str(NVE_TABLE_IMAGE_ALT, scene),
+                        static_cast<uint8_t>(r.bits(NVE_TABLE_IMAGE_FIT)),
+                        tint ? std::optional<uint32_t>(tint->packed) : std::nullopt,
+                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_WIDTH).value_or(0u)),
+                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_HEIGHT).value_or(0u))};
+  }
+  if (const RowRef r = t.text_input.at(index, *row); r.present()) {
+    n.has_text_input = true;
+    n.input = TextInputData{r.events(NVE_TABLE_TEXT_INPUT_EVENTS_WORD),
+                            r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene),
+                            r.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, scene),
+                            r.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE),
+                            r.boolean(NVE_TABLE_TEXT_INPUT_SECURE),
+                            r.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY),
+                            r.boolean(NVE_TABLE_TEXT_INPUT_REQUIRED),
+                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND)),
+                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_MODE)),
+                            detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
+                            r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
+  }
+  if (const RowRef r = t.scroll.at(index, *row); r.present()) {
+    n.has_scroll = true;
+    n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_AXES)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_SCROLLBARS)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_X)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERFLOW_ANCHOR)),
+                          r.boolean(NVE_TABLE_SCROLL_PAGING),
+                          r.boolean(NVE_TABLE_SCROLL_BOUNCE),
+                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_X),
+                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y),
+                          r.bits(NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
   }
   if (const RowRef r = t.debug_id.at(index, *row); r.present()) {
     n.debug_id = DebugIdData{r.str(NVE_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NVE_TABLE_DEBUG_ID_ID, scene),

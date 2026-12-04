@@ -114,8 +114,58 @@ final class NveDrawListRendererTests: XCTestCase {
         XCTAssertEqual(rgbaPixel(in: cg, x: 55, y: 80).0, 10, accuracy: 2)
         XCTAssertEqual(rgbaPixel(in: cg, x: 78, y: 80).2, 248, accuracy: 3)
 
+        // Zero-copy `UnsafeBufferPointer<UInt8>` rendering.
+        var ptrExecutedOps = 0
+        let ptrCanvas = Canvas { ctx, size in
+            drawData.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                ptrExecutedOps = (try? NveDrawListRenderer.draw(
+                    bytes, into: &ctx, in: CGRect(origin: .zero, size: size)
+                )) ?? -1
+            }
+        }.frame(width: 96, height: 96)
+        let ptrRenderer = ImageRenderer(content: ptrCanvas)
+        ptrRenderer.scale = 1.0
+        let ptrCg = try XCTUnwrap(ptrRenderer.cgImage)
+        XCTAssertEqual(ptrExecutedOps, 10)
+        XCTAssertEqual(rgbaPixel(in: ptrCg, x: 16, y: 16).0, 220, accuracy: 3)
+
+        // 1-pt polyline dot + non-finite bounds guard.
+        var dotBuilder = DrawListBuilder()
+        dotBuilder.clear(Rgba.pack(255, 255, 255))
+        dotBuilder.strokePolyline([(20, 20)], 8, Rgba.pack(220, 20, 220))
+        let dotData = dotBuilder.finish()
+        let dotView = Canvas { ctx, _ in
+            _ = try? NveDrawListRenderer.draw(dotData, into: &ctx, in: CGRect(x: 0, y: 0, width: CGFloat.nan, height: 40))
+            _ = try? NveDrawListRenderer.draw(dotData, into: &ctx, in: CGRect(x: 0, y: 0, width: 40, height: 40))
+        }.frame(width: 40, height: 40)
+        let dotRenderer = ImageRenderer(content: dotView)
+        dotRenderer.scale = 1.0
+        let dotCg = try XCTUnwrap(dotRenderer.cgImage)
+        XCTAssertGreaterThan(rgbaPixel(in: dotCg, x: 20, y: 20).0, 180)
+        XCTAssertGreaterThan(rgbaPixel(in: dotCg, x: 20, y: 20).2, 180)
+
         let retiredAttr = Data(("nve-draw1;b64," + drawData.base64EncodedString()).utf8)
         XCTAssertThrowsError(try NveDrawListRenderer.validate(retiredAttr))
+
+        // Empty flat draw list (single zero word = 4 bytes) and unbalanced clip balancing.
+        let emptyFlat = DrawListBuilder().finish()
+        XCTAssertEqual(emptyFlat, Data([0, 0, 0, 0]))
+        XCTAssertEqual(try NveDrawListRenderer.validate(emptyFlat), NveDrawListHeader(opCount: 0))
+
+        var clipTest = DrawListBuilder()
+        clipTest.restoreClip()
+        clipTest.clipRect(0, 0, 16, 16)
+        clipTest.fillRect(0, 0, 32, 32, Rgba.pack(255, 0, 0))
+        let clipData = clipTest.finish()
+        var clipOps = 0
+        let clipCanvas = Canvas { ctx, size in
+            clipOps = (try? NveDrawListRenderer.draw(clipData, into: &ctx, in: CGRect(origin: .zero, size: size))) ?? -1
+        }.frame(width: 32, height: 32)
+        let clipRenderer = ImageRenderer(content: clipCanvas)
+        clipRenderer.scale = 1.0
+        _ = try XCTUnwrap(clipRenderer.cgImage)
+        XCTAssertEqual(clipOps, 3)
     }
 
     func testDrawListValidatorRejectsTruncatedCorruptNonFiniteAndOversizedBuffers() throws {
@@ -128,25 +178,114 @@ final class NveDrawListRendererTests: XCTestCase {
         parity.restoreClip()
         XCTAssertEqual(try NveDrawListRenderer.validate(parity.finish()), NveDrawListHeader(opCount: 4))
 
+        // Truncated header (< 4 bytes)
         XCTAssertThrowsError(try NveDrawListRenderer.validate(Data())) { XCTAssertEqual($0 as? NveDrawListError, .truncated) }
         XCTAssertThrowsError(try NveDrawListRenderer.validate(Data([1, 2, 3]))) { XCTAssertEqual($0 as? NveDrawListError, .truncated) }
+
+        // Retired legacy `NVE_DRAW1` 15-byte header
+        var legacy = Data("NVE_DRAW1".utf8)
+        legacy.append(contentsOf: [1, 0, 0, 0, 0, 0])
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(legacy)) {
+            XCTAssertEqual($0 as? NveDrawListError, .opCountExceedsLimit(0x5F45_564E))
+        }
+
+        // Op count exceeds limit (maxOps + 1 and UInt32.max)
         let tooMany = UInt32(NveDrawListConstants.maxOps + 1)
         XCTAssertThrowsError(try NveDrawListRenderer.validate(encodeWords([tooMany]))) {
             XCTAssertEqual($0 as? NveDrawListError, .opCountExceedsLimit(tooMany))
         }
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(encodeWords([UInt32.max]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .opCountExceedsLimit(UInt32.max))
+        }
+
+        // Truncated opcode word and truncated op payloads
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(Data([1, 0, 0, 0, 1, 0]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .truncated)
+        }
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(Data([1, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0x00]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .truncated)
+        }
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(encodeWords([1, 2, 0, 0, 0, 0]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .truncated)
+        }
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(encodeWords([1, 6, Float(1.0).bitPattern, white, 2, 0, 0]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .truncated)
+        }
+
+        // Unknown UInt32 opcodes
         for badOp: UInt32 in [0, 9, 0x7F, 0x0001_0001] {
             XCTAssertThrowsError(try NveDrawListRenderer.validate(encodeWords([1, badOp]))) {
                 XCTAssertEqual($0 as? NveDrawListError, .unknownOpcode(badOp))
             }
         }
+
+        // Non-finite floats (NaN & +/-Infinity across ops)
         var nanBuilder = DrawListBuilder()
         nanBuilder.fillRect(.nan, 0, 10, 10, Rgba.pack(255, 0, 0))
         XCTAssertThrowsError(try NveDrawListRenderer.validate(nanBuilder.finish())) {
             XCTAssertEqual($0 as? NveDrawListError, .nonFiniteFloat)
         }
+        var infBuilder = DrawListBuilder()
+        infBuilder.fillCircle(0, .infinity, 5, Rgba.pack(255, 0, 0))
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(infBuilder.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .nonFiniteFloat)
+        }
+        var badPolyFloat = DrawListBuilder()
+        badPolyFloat.strokePolyline([(1, .nan)], 2, white)
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(badPolyFloat.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .nonFiniteFloat)
+        }
+        var badClipFloat = DrawListBuilder()
+        badClipFloat.clipRect(0, 0, -.infinity, 10)
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(badClipFloat.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .nonFiniteFloat)
+        }
+
+        // Oversized polyline vertex count (maxPolylinePoints + 1 and UInt32.max overflow)
+        let overPts = UInt32(NveDrawListConstants.maxPolylinePoints + 1)
+        let badPoly = encodeWords([1, NveDrawListRenderer.opStrokePolyline, Float(2.0).bitPattern, white, overPts])
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(badPoly)) {
+            XCTAssertEqual($0 as? NveDrawListError, .sliceLenExceedsLimit(overPts))
+        }
+        let maxPoly = encodeWords([1, NveDrawListRenderer.opStrokePolyline, Float(2.0).bitPattern, white, UInt32.max])
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(maxPoly)) {
+            XCTAssertEqual($0 as? NveDrawListError, .sliceLenExceedsLimit(UInt32.max))
+        }
+
+        // Trailing bytes (1, 2, and 4 bytes)
+        var b = DrawListBuilder()
+        b.clear(black)
+        var trailing2 = b.finish(); trailing2.append(contentsOf: [0xDE, 0xAD])
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(trailing2)) {
+            XCTAssertEqual($0 as? NveDrawListError, .trailingBytes(2))
+        }
+        var trailing4 = b.finish(); trailing4.append(contentsOf: [0xDE, 0xAD, 0xBE, 0xEF])
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(trailing4)) {
+            XCTAssertEqual($0 as? NveDrawListError, .trailingBytes(4))
+        }
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(Data([0, 0, 0, 0, 0xAA]))) {
+            XCTAssertEqual($0 as? NveDrawListError, .trailingBytes(1))
+        }
+
+        // Negative radii and stroke widths rejected; `-0.0` accepted
+        var negRRect = DrawListBuilder()
+        negRRect.fillRoundedRect(0, 0, 10, 10, -0.5, white)
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(negRRect.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .negativeFloat)
+        }
         var negCircle = DrawListBuilder()
         negCircle.fillCircle(0, 0, -1, white)
         XCTAssertThrowsError(try NveDrawListRenderer.validate(negCircle.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .negativeFloat)
+        }
+        var negLine = DrawListBuilder()
+        negLine.strokeLine(0, 0, 5, 5, -0.25, white)
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(negLine.finish())) {
+            XCTAssertEqual($0 as? NveDrawListError, .negativeFloat)
+        }
+        var negPoly = DrawListBuilder()
+        negPoly.strokePolyline([(0, 0)], -2, white)
+        XCTAssertThrowsError(try NveDrawListRenderer.validate(negPoly.finish())) {
             XCTAssertEqual($0 as? NveDrawListError, .negativeFloat)
         }
         var negZero = DrawListBuilder()

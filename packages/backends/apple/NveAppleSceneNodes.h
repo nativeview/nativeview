@@ -15,6 +15,19 @@ NodeView node_view(const nve::host::NodeData &node);
 /// The core platform view class `node` realizes (without copies).
 NodeKind node_kind(const nve::host::NodeData &node) noexcept;
 
+/// Geometry + chrome-only `NodeView` decoded from the 5 chrome tables (`Layout`, `Visual`,
+/// `Interaction`, `Accessibility`, `DragDrop`) without touching text/image/input/scroll tables.
+struct NodeChrome {
+  nve::host::NodeGeometry geometry{};
+  NodeView view{};
+};
+
+/// Reads only chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`, `DragDrop`) for
+/// `sync_node_chrome` / `mount_batch` on component-managed nodes (skips 13-table `read_node`).
+NodeChrome read_node_chrome(const nve::host::SceneReader &scene,
+                            const nve::host::SceneTables &tables,
+                            uint32_t index);
+
 /// Core view subtag (kind + text-input secure/multiline + selectable text) for `SlotTagAdapter`.
 uint16_t core_node_subtag(const nve::host::SceneReader &scene,
                           const nve::host::SceneTables &tables,

@@ -31,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Schedules one counted redraw on this view (and its foreground overlay if attached).
 - (void)nveScheduleRedraw;
+/// Keeps any lazy `PaintPhase::Foreground` overlay above all child views after z-order restacking.
+- (void)nvePromoteForegroundOverlay;
 
 #ifdef __cplusplus
 /// Binds this host view to `component` for packed `nodeId` (passing `nullptr` detaches it).

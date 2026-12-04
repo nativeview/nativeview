@@ -4,7 +4,6 @@
 #include <nve/canvas/canvas.hpp>
 #include <nve/canvas/nve_canvas_tables.generated.h>
 
-#include <cstring>
 #include <unordered_map>
 #include <vector>
 
@@ -17,11 +16,12 @@ static_assert(NVE_APPLE_CG_DRAW_LIST_MAX_CLIP_DEPTH == kMaxClipDepth, "DrawList 
 DrawListDecodeResult render_draw_list_to_cgcontext(
     CGContextRef ctx,
     CGRect bounds,
-    std::span<const uint8_t> bytes) noexcept {
+    std::span<const uint8_t> bytes,
+    CGFloat corner_radius) noexcept {
   if (bytes.empty()) return DrawListDecodeResult{DrawListError::Ok, 0u, 0u};
   const DrawListDecodeResult check = validate_draw_list(bytes);
   if (!check.ok()) return check;
-  (void)nve_apple_cg_draw_list_render_bytes(ctx, bounds, 0.0, bytes.data(), bytes.size());
+  (void)nve_apple_cg_draw_list_render_bytes(ctx, bounds, corner_radius, bytes.data(), bytes.size());
   return check;
 }
 
@@ -33,21 +33,28 @@ struct CanvasNodeState {
   std::vector<uint8_t> bytes;
 };
 
-bool assign_bytes(std::vector<uint8_t> &dst, NSData *data) {
-  const uint8_t *src = data != nil && data.length > 0u ? static_cast<const uint8_t *>(data.bytes) : nullptr;
-  const size_t len = data != nil ? data.length : 0u;
-  if (len == dst.size() && (len == 0u || std::memcmp(src, dst.data(), len) == 0)) return false;
-  if (len == 0u) dst.clear();
-  else dst.assign(src, src + len);
-  return true;
-}
-
 class CanvasPaintComponent final : public nve::apple::PaintComponent {
  public:
   uint64_t table_key() const noexcept override { return NVE_TABLE_CANVAS_KEY; }
 
   void bind(const nve::host::SceneReader &scene) noexcept override {
     canvas_.bind(scene);
+  }
+
+  void prune_inactive(const nve::host::SceneReader &scene) noexcept override {
+    const auto slot = canvas_.table().slot();
+    if (!slot) {
+      nodes_.clear();
+      return;
+    }
+    const uint8_t expected = static_cast<uint8_t>(*slot);
+    std::erase_if(nodes_, [&](const auto &entry) {
+      const uint32_t nid = entry.first;
+      const uint32_t idx = nve::host::node_index(nid);
+      if (!scene.is_live(idx) || scene.node_id(idx) != nid || !canvas_.has(idx)) return true;
+      const NveNodeRow *row = scene.row(idx);
+      return row == nullptr || row->primary_slot != expected;
+    });
   }
 
   void prepare_batch(const nve::host::SceneReader &scene,
@@ -58,14 +65,17 @@ class CanvasPaintComponent final : public nve::apple::PaintComponent {
                      std::span<const uint32_t> resource_dirty_owners,
                      nve::host::ResourceBinder &binder,
                      NveAppleResourceProvider _Nullable resources,
-                     NveAppleInvalidateNode _Nullable invalidate_node) override {
+                     NveAppleInvalidateNode _Nullable invalidate_node,
+                     bool full) override {
     (void)tables;
-    (void)table;
+    const uint8_t my_slot = static_cast<uint8_t>(table.slot());
+    if (full) prune_inactive(scene);
     for (const uint32_t nid : detached_owners) nodes_.erase(nid);
 
     auto sync_node = [&](uint32_t nid, bool force_fetch) {
       const uint32_t idx = nve::host::node_index(nid);
-      if (!canvas_.has(idx)) {
+      const NveNodeRow *node_row = scene.row(idx);
+      if (node_row == nullptr || node_row->primary_slot != my_slot || !canvas_.has(idx)) {
         binder.clear(nid);
         if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
         return;
@@ -80,23 +90,21 @@ class CanvasPaintComponent final : public nve::apple::PaintComponent {
       } else if (force_fetch || st.draw_list_id != data.draw_list || st.generation != data.generation ||
                  st.bytes.empty() || scene.resource_dirty(data.draw_list)) {
         NSData *raw = resources ? resources(data.draw_list, nve::canvas::kDrawListKind.value) : nil;
-        if (assign_bytes(st.bytes, raw)) changed = true;
+        if (nve::apple::assign_nsdata_bytes(st.bytes, raw)) changed = true;
         st.draw_list_id = data.draw_list;
       }
       st.generation = data.generation;
       if (changed && invalidate_node) invalidate_node(nid);
     };
 
-    for (const uint32_t nid : dirty_owners) sync_node(nid, false);
-    for (const uint32_t nid : resource_dirty_owners) sync_node(nid, true);
+    nve::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
   }
 
-  void paint(uint32_t node_id, CGContextRef _Nullable ctx, CGRect bounds,
-             nve::apple::PaintPhase phase) const noexcept override {
-    if (phase != nve::apple::PaintPhase::BeforeBorders) return;
-    const auto it = nodes_.find(node_id);
+  void paint(const nve::apple::PaintContext &paint) const noexcept override {
+    if (paint.phase != nve::apple::PaintPhase::BeforeBorders) return;
+    const auto it = nodes_.find(paint.node_id);
     if (it == nodes_.end() || it->second.bytes.empty()) return;
-    (void)render_draw_list_to_cgcontext(ctx, bounds, it->second.bytes);
+    (void)render_draw_list_to_cgcontext(paint.ctx, paint.bounds, it->second.bytes, paint.corner_radius);
   }
 
   void clear() noexcept override { nodes_.clear(); }

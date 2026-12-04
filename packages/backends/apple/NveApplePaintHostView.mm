@@ -89,14 +89,14 @@
 #endif
       [super addSubview:_foregroundOverlay];
     }
-    [self _nvePromoteForegroundOverlay];
+    [self nvePromoteForegroundOverlay];
   } else if (_foregroundOverlay != nil) {
     [_foregroundOverlay removeFromSuperview];
     _foregroundOverlay = nil;
   }
 }
 
-- (void)_nvePromoteForegroundOverlay {
+- (void)nvePromoteForegroundOverlay {
   if (_foregroundOverlay == nil) return;
   _foregroundOverlay.frame = self.bounds;
   if (self.subviews.lastObject == _foregroundOverlay) return;
@@ -120,13 +120,14 @@
 
 - (void)_nveDrawForegroundInContext:(nullable CGContextRef)ctx bounds:(CGRect)bounds {
   if (_component && _component->phase() == nve::apple::PaintPhase::Foreground) {
-    _component->paint(_paintNodeId, ctx, bounds, nve::apple::PaintPhase::Foreground);
+    const CGFloat radius = self.layer != nil ? self.layer.cornerRadius : 0.0;
+    _component->paint(nve::apple::PaintContext{_paintNodeId, ctx, bounds, radius, nve::apple::PaintPhase::Foreground});
   }
 }
 
 - (void)didAddSubview:(NvePlatformView *)subview {
   [super didAddSubview:subview];
-  if (_foregroundOverlay != nil && subview != _foregroundOverlay) [self _nvePromoteForegroundOverlay];
+  if (_foregroundOverlay != nil && subview != _foregroundOverlay) [self nvePromoteForegroundOverlay];
 }
 
 - (void)drawRect:(CGRect)rect {
@@ -137,7 +138,8 @@
 #else
   CGContextRef ctx = UIGraphicsGetCurrentContext();
 #endif
-  _component->paint(_paintNodeId, ctx, self.bounds, nve::apple::PaintPhase::BeforeBorders);
+  const CGFloat radius = self.layer != nil ? self.layer.cornerRadius : 0.0;
+  _component->paint(nve::apple::PaintContext{_paintNodeId, ctx, self.bounds, radius, nve::apple::PaintPhase::BeforeBorders});
 }
 
 - (void)_nveSyncBackingScale {
@@ -161,14 +163,22 @@
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self _nveSyncBackingScale]; }
 - (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; if (self.window != nil) [self _nveSyncBackingScale]; }
 - (void)setFrameSize:(NSSize)newSize { [super setFrameSize:newSize]; _foregroundOverlay.frame = self.bounds; }
-- (void)layout { [super layout]; [self _nvePromoteForegroundOverlay]; }
+- (void)layout { [super layout]; [self nvePromoteForegroundOverlay]; }
+- (void)addSubview:(NSView *)view positioned:(NSWindowOrderingMode)place relativeTo:(nullable NSView *)otherView {
+  [super addSubview:view positioned:place relativeTo:otherView];
+  if (_foregroundOverlay != nil && view != _foregroundOverlay) [self nvePromoteForegroundOverlay];
+}
 - (NSView *)hitTest:(NSPoint)point {
   NSView *hit = [super hitTest:point];
   return (hit == self && !nve::apple::takes_node_presses(self)) ? nil : hit;
 }
 #else
 - (void)didMoveToWindow { [super didMoveToWindow]; if (self.window != nil) [self _nveSyncBackingScale]; }
-- (void)layoutSubviews { [super layoutSubviews]; [self _nvePromoteForegroundOverlay]; }
+- (void)layoutSubviews { [super layoutSubviews]; [self nvePromoteForegroundOverlay]; }
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return (hit == self && !nve::apple::takes_node_presses(self)) ? nil : hit;
+}
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 - (void)traitCollectionDidChange:(nullable UITraitCollection *)prev {

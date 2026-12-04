@@ -556,4 +556,94 @@ final class NveAppleParityTests: XCTestCase {
         XCTAssertTrue(m.propCounts.isEmpty, "queued syncProps after onDisappear must not push stale props")
     }
     #endif
+
+    // MARK: 8. Shared Component Registry Isolation, Post-Init Repaint, and Representable Forwarding
+
+    @MainActor
+    func testSharedComponentRegistryBindsIndependentlyAcrossSurfacesAndNotifiesPostInit() throws {
+        let keyA = Key64.of("nve.test.shared_a")
+        let keyB = Key64.of("nve.test.shared_b")
+        let blobKind = Key64.of("nve.test.shared_blob")
+        let compA = MockPaintComponent(tableKey: keyA, phase: .beforeBorders, resourceKind: blobKind)
+        let compB = MockPaintComponent(tableKey: keyB, phase: .beforeBorders, resourceKind: blobKind)
+        let sharedRegistry = NveSwiftUIComponentRegistry([compA, compB])
+
+        let greenBlob: [UInt8] = [20, 220, 40, 255]
+        let blueBlob: [UInt8] = [20, 60, 240, 255]
+        m.resources[101] = greenBlob
+        m.resourceKinds[101] = blobKind.value
+        m.resources[102] = blueBlob
+        m.resourceKinds[102] = blobKind.value
+
+        // Surface 60: Visual=slot 0, keyA=slot 1, keyB=slot 2 (tableCount=3, sceneEpoch=0).
+        var s1 = SceneBuilder()
+        let r1 = s1.node(rect: CGRect(x: 0, y: 0, width: 60, height: 40))
+        let n1a = s1.node(parent: r1, rect: CGRect(x: 0, y: 0, width: 30, height: 40))
+        let n1b = s1.node(parent: r1, rect: CGRect(x: 30, y: 0, width: 30, height: 40))
+        s1.setChildren(r1, [n1a, n1b])
+        s1.visual(r1) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(0, 0, 0)) }
+        s1.sparse(keyA, words: 1, defaults: [0], n1a, primary: true) { $0[0] = 101 }
+        s1.sparse(keyB, words: 1, defaults: [0], n1b, primary: true) { $0[0] = 102 }
+
+        // Surface 61: Visual=slot 0, keyB=slot 1, keyA=slot 2 (SAME tableCount=3, SAME sceneEpoch=0, SWAPPED slots!).
+        var s2 = SceneBuilder()
+        let r2 = s2.node(rect: CGRect(x: 0, y: 0, width: 60, height: 40))
+        let n2b = s2.node(parent: r2, rect: CGRect(x: 0, y: 0, width: 30, height: 40))
+        let n2a = s2.node(parent: r2, rect: CGRect(x: 30, y: 0, width: 30, height: 40))
+        s2.setChildren(r2, [n2b, n2a])
+        s2.visual(r2) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(0, 0, 0)) }
+        s2.sparse(keyB, words: 1, defaults: [0], n2b, primary: true) { $0[0] = 102 }
+        s2.sparse(keyA, words: 1, defaults: [0], n2a, primary: true) { $0[0] = 101 }
+
+        m.scenesBySurface[60] = s1
+        m.scenesBySurface[61] = s2
+        let c1 = try NveSurfaceController(surfaceId: 60, getInterface: noApp, runtimeApi: MockRuntime.api, components: sharedRegistry)
+        let c2 = try NveSurfaceController(surfaceId: 61, getInterface: noApp, runtimeApi: MockRuntime.api, components: sharedRegistry)
+        c1.store.sync()
+        c2.store.sync()
+
+        func render(_ store: NveSceneStore) throws -> CGImage {
+            let v = Canvas { ctx, _ in NveSceneRenderer.draw(store: store, into: &ctx) }.frame(width: 60, height: 40)
+            let r = ImageRenderer(content: v); r.scale = 1
+            return try XCTUnwrap(r.cgImage)
+        }
+
+        // Draw c1, then c2, then c1 again: neither surface corrupts the other's bound slot LUT.
+        let cg1a = try render(c1.store)
+        XCTAssertGreaterThan(pixelAt(cg1a, x: 15, y: 20).1, 180, "surface 1 left is green (slot 1 = keyA)")
+        XCTAssertGreaterThan(pixelAt(cg1a, x: 45, y: 20).2, 180, "surface 1 right is blue (slot 2 = keyB)")
+
+        let cg2 = try render(c2.store)
+        XCTAssertGreaterThan(pixelAt(cg2, x: 15, y: 20).2, 180, "surface 2 left is blue (slot 1 = keyB)")
+        XCTAssertGreaterThan(pixelAt(cg2, x: 45, y: 20).1, 180, "surface 2 right is green (slot 2 = keyA)")
+
+        let cg1b = try render(c1.store)
+        XCTAssertGreaterThan(pixelAt(cg1b, x: 15, y: 20).1, 180, "surface 1 remains uncorrupted after surface 2 bound")
+        XCTAssertGreaterThan(pixelAt(cg1b, x: 45, y: 20).2, 180)
+
+        // Post-init registration bumps @Published componentRevision, invalidates layeredCache, and repaints immediately.
+        let lateRegistry = NveSwiftUIComponentRegistry()
+        let c3 = try NveSurfaceController(surfaceId: 60, getInterface: noApp, runtimeApi: MockRuntime.api, components: lateRegistry)
+        c3.store.sync()
+        _ = c3.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false)
+        XCTAssertNotNil(c3.store.layeredCache)
+        XCTAssertEqual(c3.store.componentRevision, 0)
+        let cgBefore = try render(c3.store)
+        XCTAssertLessThan(pixelAt(cgBefore, x: 15, y: 20).1, 10, "unregistered component paints black background")
+
+        lateRegistry.register(compA)
+        XCTAssertEqual(c3.store.componentRevision, 1, "post-init register must bump componentRevision")
+        XCTAssertNil(c3.store.layeredCache, "post-init register must invalidate layeredCache")
+        let cgAfter = try render(c3.store)
+        XCTAssertGreaterThan(pixelAt(cgAfter, x: 15, y: 20).1, 180, "post-init registered component renders immediately")
+
+        lateRegistry.unregister(tableKey: keyA)
+        XCTAssertEqual(c3.store.componentRevision, 2, "unregister must bump componentRevision")
+        let cgRemoved = try render(c3.store)
+        XCTAssertLessThan(pixelAt(cgRemoved, x: 15, y: 20).1, 10, "unregistered component stops rendering")
+
+        // Both NveSurfaceRepresentable overloads accept and forward `components:`.
+        _ = NveSurfaceRepresentable(componentName: "Dyn", props: ["k": 1], components: sharedRegistry)
+        _ = NveSurfaceRepresentable(componentName: "Dir", directProps: SampleParityProps(title: "ok", count: 1), components: sharedRegistry)
+    }
 }

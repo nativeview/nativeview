@@ -232,14 +232,14 @@ using nve::apple::NodeView;
                                                                      : NSScrollElasticityAutomatic;
   }
 
-  NSArray<NSGestureRecognizer *> *clicks = [view.gestureRecognizers
-      filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
-        return [gr isKindOfClass:[NveAppleNodePressRecognizer class]];
-      }]];
-  if (node.interactive && clicks.count == 0) {
-    [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
-  } else if (!node.interactive) {
-    for (NSGestureRecognizer *gr in clicks) [view removeGestureRecognizer:gr];
+  if (node.interactive) {
+    if (!nve::apple::takes_node_presses(view)) {
+      [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
+    }
+  } else if (nve::apple::takes_node_presses(view)) {
+    for (NSGestureRecognizer *gr in [view.gestureRecognizers copy]) {
+      if ([gr isKindOfClass:[NveAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
+    }
   }
 
   if (node.semantics.disabled) {

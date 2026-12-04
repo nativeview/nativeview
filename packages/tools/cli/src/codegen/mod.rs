@@ -282,6 +282,7 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             nve_codegen::generate_flat_op_codec_files_for_module(
                 codec.desc,
                 codec.cap_dir,
+                codec.swift_target,
                 codec.java_package,
             )
             .map_err(|e| format!("{} flat-op codec codegen failed: {e}", codec.label))?,

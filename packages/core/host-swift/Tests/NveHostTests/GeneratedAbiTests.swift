@@ -104,4 +104,36 @@ final class GeneratedAbiTests: XCTestCase {
             XCTAssertNil(table.f32(0, NveTables.Accessibility.valueMin))
         }
     }
+
+    func testPackRgbaAndRunOnMainHelpers() {
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33, 0x44), 0x4433_2211)
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33), 0xFF33_2211)
+        let color = Rgba(r: 0xAA, g: 0xBB, b: 0xCC, a: 0xDD)
+        XCTAssertEqual(color.packed, 0xDDCC_BBAA)
+        XCTAssertEqual(color.r, 0xAA)
+        XCTAssertEqual(color.g, 0xBB)
+        XCTAssertEqual(color.b, 0xCC)
+        XCTAssertEqual(color.a, 0xDD)
+
+        XCTAssertEqual(runOnMain { Thread.isMainThread }, true)
+        let asyncDone = expectation(description: "runOnMainAsync on main")
+        runOnMainAsync {
+            XCTAssertTrue(Thread.isMainThread)
+            asyncDone.fulfill()
+        }
+        wait(for: [asyncDone], timeout: 2.0)
+
+        let bgSyncDone = expectation(description: "runOnMain from background")
+        let bgAsyncDone = expectation(description: "runOnMainAsync from background")
+        DispatchQueue.global().async {
+            let onMain = runOnMain { Thread.isMainThread }
+            XCTAssertTrue(onMain)
+            bgSyncDone.fulfill()
+            runOnMainAsync {
+                XCTAssertTrue(Thread.isMainThread)
+                bgAsyncDone.fulfill()
+            }
+        }
+        wait(for: [bgSyncDone, bgAsyncDone], timeout: 2.0)
+    }
 }

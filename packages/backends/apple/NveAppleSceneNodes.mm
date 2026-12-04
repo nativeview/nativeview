@@ -187,6 +187,13 @@ uint8_t resolved_user_select(const nve::host::SceneReader &scene,
 
 }  // namespace
 
+NodeChrome read_node_chrome(const nve::host::SceneReader &scene,
+                            const nve::host::SceneTables &tables,
+                            uint32_t index) {
+  const nve::host::NodeData d = nve::host::read_node_chrome(scene, tables, index);
+  return NodeChrome{d, node_view(d)};
+}
+
 uint16_t core_node_subtag(const nve::host::SceneReader &scene,
                           const nve::host::SceneTables &tables,
                           uint32_t index) noexcept {

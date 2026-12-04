@@ -238,6 +238,7 @@ final class MockRuntime: @unchecked Sendable {
     static let moduleHandle = UnsafeMutableRawPointer(bitPattern: 0x2000)!
 
     var scene = SceneBuilder()
+    var scenesBySurface: [UInt32: SceneBuilder] = [:]
     var frameId: UInt64 = 1
     var removed: [UInt32] = []
     var dirty: [UInt32] = []
@@ -298,6 +299,7 @@ final class MockRuntime: @unchecked Sendable {
     func reset() {
         let fresh = MockRuntime()
         scene = fresh.scene
+        scenesBySurface = [:]
         frameId = 1; removed = []; dirty = []; schema = NVE_RUNTIME_SCHEMA_HASH; tickChanged = true
         failNextWith = nil; lastError = ""; hitResult = 0; paintedHitStatus = 0; scroll = [:]; resources = [:]; resourceKinds = [:]; sceneEpoch = 0; dirtyResources = []
         state = []; emitted = EventBatchBuilder()
@@ -321,9 +323,10 @@ final class MockRuntime: @unchecked Sendable {
         return UnsafePointer(p)
     }
 
-    fileprivate func publish() -> NveSceneView {
-        tableViews = scene.tables.map { t in
-            let (dir, pages) = scene.rowIndex(t)
+    fileprivate func publish(_ target: SceneBuilder? = nil) -> NveSceneView {
+        let active = target ?? scene
+        tableViews = active.tables.map { t in
+            let (dir, pages) = active.rowIndex(t)
             return NveTableView(
                 key_lo: t.key.lo, key_hi: t.key.hi, slot: t.slot, words: UInt32(t.words),
                 row_count: UInt32(t.rows.count / t.words), dirty_count: 0, detached_count: 0,
@@ -333,30 +336,30 @@ final class MockRuntime: @unchecked Sendable {
         }
         // Like the runtime: every scroll container's offset, sorted by node id.
         let scrollOffsets = scroll.keys.sorted().map { NveScrollOffset(node_id: $0, x: scroll[$0]!.0, y: scroll[$0]!.1) }
-        facts = SceneFactsTable(nodeCapacity: scene.rows.count) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
-        for (slot, state) in scene.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
-        for (slot, kind) in scene.boxKinds { facts.boxKinds[slot] = kind }
-        (facts.topmostModal, facts.closeTarget) = scene.topLayerFacts()
-        for id in scene.focusable { facts.focusable[NodeId(raw: id).index] = 1 }
+        facts = SceneFactsTable(nodeCapacity: active.rows.count) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
+        for (slot, state) in active.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
+        for (slot, kind) in active.boxKinds { facts.boxKinds[slot] = kind }
+        (facts.topmostModal, facts.closeTarget) = active.topLayerFacts()
+        for id in active.focusable { facts.focusable[NodeId(raw: id).index] = 1 }
         view = NveSceneView(
-            schema_hash: schema, frame_id: frameId, node_capacity: UInt32(scene.rows.count),
+            schema_hash: schema, frame_id: frameId, node_capacity: UInt32(active.rows.count),
             dirty_count: UInt32(dirty.count), removed_count: UInt32(removed.count),
-            text_slab_len: UInt32(scene.text.count), children_slab_len: UInt32(scene.children.count),
+            text_slab_len: UInt32(active.text.count), children_slab_len: UInt32(active.children.count),
             table_count: UInt32(tableViews.count), scroll_count: UInt32(scrollOffsets.count),
             scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count), moved_count: 0,
-            paragraph_count: UInt32(scene.paragraphs.count),
-            paragraph_run_count: UInt32(scene.paragraphRuns.count),
-            paragraph_text_len: UInt32(scene.paragraphText.count),
-            overlay_count: UInt32(scene.overlays.count),
-            rows: pin(scene.rows), rects: pin(scene.rects),
-            text_slab: pin(scene.text), children_slab: pin(scene.children), dirty_indices: pin(dirty),
+            paragraph_count: UInt32(active.paragraphs.count),
+            paragraph_run_count: UInt32(active.paragraphRuns.count),
+            paragraph_text_len: UInt32(active.paragraphText.count),
+            overlay_count: UInt32(active.overlays.count),
+            rows: pin(active.rows), rects: pin(active.rects),
+            text_slab: pin(active.text), children_slab: pin(active.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
             dirty_resources: pin(dirtyResources), moved_indices: nil,
-            node_to_paragraph: scene.paragraphs.isEmpty ? nil : pin(scene.nodeToParagraph),
-            paragraphs: pin(scene.paragraphs),
-            paragraph_runs: pin(scene.paragraphRuns),
-            paragraph_text: pin(scene.paragraphText),
-            overlays: pin(scene.overlays), facts: UnsafePointer(facts.entries.baseAddress), fact_count: facts.count)
+            node_to_paragraph: active.paragraphs.isEmpty ? nil : pin(active.nodeToParagraph),
+            paragraphs: pin(active.paragraphs),
+            paragraph_runs: pin(active.paragraphRuns),
+            paragraph_text: pin(active.paragraphText),
+            overlays: pin(active.overlays), facts: UnsafePointer(facts.entries.baseAddress), fact_count: facts.count)
         return view
     }
 
@@ -412,7 +415,11 @@ final class MockRuntime: @unchecked Sendable {
         a.abi_version = NVE_RUNTIME_ABI_VERSION
         a.struct_size = UInt32(MemoryLayout<NveRuntimeApi>.size)
         a.schema_hash = NVE_RUNTIME_SCHEMA_HASH
-        a.create = { _ in MockRuntime.shared.creates += 1; return MockRuntime.handle }
+        a.create = { cfg in
+            MockRuntime.shared.creates += 1
+            let sid = cfg?.pointee.surface_id ?? 1
+            return UnsafeMutableRawPointer(bitPattern: 0x1000 + Int(sid))
+        }
         a.destroy = { _ in MockRuntime.shared.destroys += 1 }
         a.set_wake_callback = { _, cb, ctx in
             let m = MockRuntime.shared
@@ -449,10 +456,12 @@ final class MockRuntime: @unchecked Sendable {
             oy?.pointee = next.1
             return 0
         }
-        a.scene_acquire = { _, out in
+        a.scene_acquire = { h, out in
             let m = MockRuntime.shared
             m.acquires += 1
-            out?.pointee = m.publish()
+            let sid = h.map { UInt32(max(0, Int(bitPattern: $0) - 0x1000)) }
+            let target = sid.flatMap { m.scenesBySurface[$0] }
+            out?.pointee = m.publish(target)
             return 0
         }
         a.scene_release = { _ in MockRuntime.shared.releases += 1; return 0 }

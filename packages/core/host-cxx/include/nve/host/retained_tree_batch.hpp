@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,23 @@ struct UnmountItem { uint32_t id = 0u, index = 0u, tag = 0u; Handle handle{}; };
 
 template <class Handle>
 struct SyncItem { uint32_t id = 0u, index = 0u, tag = 0u; Handle* handle = nullptr; };
+
+/// Visits each owner in `resource_dirty_owners ∪ dirty_owners` at most once (calling
+/// `fn(node_id, force_fetch)` with `force_fetch = true` for resource-dirty or `full` syncs).
+template <class Fn>
+inline void for_each_unique_owner(std::span<const uint32_t> dirty_owners,
+                                  std::span<const uint32_t> resource_dirty_owners, bool full, Fn&& fn) {
+  for (const uint32_t nid : resource_dirty_owners) fn(nid, true);
+  if (dirty_owners.empty()) return;
+  if (resource_dirty_owners.empty()) { for (const uint32_t nid : dirty_owners) fn(nid, full); return; }
+  if (resource_dirty_owners.size() <= 16u) {
+    for (const uint32_t nid : dirty_owners)
+      if (std::find(resource_dirty_owners.begin(), resource_dirty_owners.end(), nid) == resource_dirty_owners.end()) fn(nid, full);
+    return;
+  }
+  std::unordered_set<uint32_t> seen(resource_dirty_owners.begin(), resource_dirty_owners.end());
+  for (const uint32_t nid : dirty_owners) if (!seen.contains(nid)) fn(nid, full);
+}
 
 /// Scoped binder handed to `prepare_batch` for plugin overflow resources (accepts packed
 /// `NveNodeId` or raw node index; bounds-checked inside `ResourceUsers`).

@@ -72,6 +72,7 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
 struct NveLayeredSceneKey: Equatable {
     let epoch: UInt32
     let frame: UInt64
+    let componentRevision: UInt64
     let includeTextInputs: Bool
     let includeSelectableText: Bool
 }
@@ -110,6 +111,7 @@ public extension NveSceneStore {
         withTables { tables in
             let key = NveLayeredSceneKey(
                 epoch: tables.scene.sceneEpoch, frame: tables.scene.frameId,
+                componentRevision: components.revision,
                 includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
             if let cached = layeredCache, cached.key == key { return cached.value }
             let value = buildLayered(tables, includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
@@ -164,5 +166,82 @@ public extension NveSceneStore {
             if ov.blocksInput { return (true, nil) }
         }
         return (false, nil)
+    }
+
+    // MARK: Accessibility
+
+    func accessibilityElements() -> [NveSceneAccessibilityElement] {
+        sceneOverlays(includeTextInputs: false, includeSelectableText: false).accessibility
+    }
+
+    internal func collect(
+        _ t: NveRuntimeTables, _ i: Int, translate: CGPoint, clip: CGRect?, into out: inout [NveSceneAccessibilityElement]
+    ) {
+        guard !t.isDisplayNone(i), t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
+        let a11y = t.accessibility(i)
+        if a11y?.hidden == true { return }
+        let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
+        let visible = clip.map { rect.intersection($0) } ?? rect
+        let isVisible = !visible.isNull && visible.width > 0 && visible.height > 0
+        let input = t.textInput(i)
+        let role = Self.role(t, i, aria: a11y?.role, input: input != nil)
+        let interactive = role == .button || role == .link || role == .textField
+        var label = a11y?.label ?? ""
+        var value = a11y?.value
+        var hint = a11y?.hint
+        if let input {
+            if label.isEmpty { label = input.placeholder }
+            if !input.value.isEmpty {
+                value = input.secure ? String(repeating: "\u{2022}", count: input.value.count) : input.value
+            }
+            if hint == nil, !input.placeholder.isEmpty, label != input.placeholder { hint = input.placeholder }
+        } else if label.isEmpty {
+            label = interactive ? collectText(t, i) : (t.text(i) ?? "")
+        }
+        let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil)
+        if expose {
+            out.append(NveSceneAccessibilityElement(
+                id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
+                role: role, isInteractive: interactive, isSecure: input?.secure == true))
+            if interactive { return }  // A control's subtree is its label.
+        }
+        let clipsChildren = t.clipsChildren(i)
+        var next = translate
+        if t.isScroll(i) {
+            let o = scrollOffset(for: id)
+            next.x -= o.x
+            next.y -= o.y
+        }
+        for c in t.paintOrderedChildren(i) {
+            collect(t, c, translate: next, clip: clipsChildren ? visible : clip, into: &out)
+        }
+    }
+
+    private static func role(_ t: NveRuntimeTables, _ i: Int, aria: NveAriaRole?, input: Bool) -> NveAccessibilityRole {
+        switch aria {
+        case .button?: return .button
+        case .link?: return .link
+        case .heading?: return .header
+        case .image?: return .image
+        case .textBox?, .searchBox?: return .textField
+        case .scrollArea?: return .scrollView
+        case .text?: return .text
+        default: break
+        }
+        if input { return .textField }
+        if t.isLink(i) { return .link }
+        if t.isInteractive(i) { return .button }
+        if t.isImage(i) { return .image }
+        if t.isScroll(i) { return .scrollView }
+        if t.text(i) != nil {
+            return t.textStyle(i).fontSize >= inferredHeadingFontSize ? .header : .text
+        }
+        return .none
+    }
+
+    private func collectText(_ t: NveRuntimeTables, _ i: Int) -> String {
+        if t.isDisplayNone(i) { return "" }
+        if let text = t.text(i), !text.isEmpty { return text }
+        return t.paintOrderedChildren(i).map { collectText(t, $0) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 }

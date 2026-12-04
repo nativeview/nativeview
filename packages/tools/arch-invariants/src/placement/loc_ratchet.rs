@@ -23,7 +23,7 @@ pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/android", 3_499),
-    ("packages/backends/apple", 8_002),
+    ("packages/backends/apple", 8_045),
     ("packages/backends/compose", 2_280),
     ("packages/backends/flutter", 2_340),
     ("packages/backends/gtk", 3_736),
@@ -57,7 +57,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-ts", 3_629),
     ("packages/packs/standard-android", 250),
     ("packages/packs/standard-flutter", 1_123),
-    ("packages/packs/standard-swift", 292),
+    ("packages/packs/standard-swift", 293),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from `files`.

@@ -104,16 +104,15 @@ public struct NveTextInputProps: Equatable, Sendable {
 }
 
 /// The published core tables of one borrowed scene, read through `NveTables`, plus an optional
-/// 128-slot `NveSwiftUIComponentRegistry` for modular `PaintComponent` leaves.
+/// immutable per-scene `BoundComponentSlots` snapshot for modular `PaintComponent` leaves.
 public struct NveRuntimeTables {
     public let scene: NveScene
     public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction: TableReader?
-    public let components: NveSwiftUIComponentRegistry?
+    public let boundComponents: BoundComponentSlots?
 
-    public init(scene: NveScene, components: NveSwiftUIComponentRegistry? = nil) {
+    public init(scene: NveScene, boundComponents: BoundComponentSlots? = nil) {
         self.scene = scene
-        self.components = components
-        components?.bindIfNeeded(scene: scene)
+        self.boundComponents = boundComponents
         layout = scene.table(key: NveTables.Layout.key)
         visual = scene.table(key: NveTables.Visual.key)
         typography = scene.table(key: NveTables.Typography.key)
@@ -126,11 +125,15 @@ public struct NveRuntimeTables {
         interaction = scene.table(key: NveTables.Interaction.key)
     }
 
+    public init(scene: NveScene, components: NveSwiftUIComponentRegistry?) {
+        self.init(scene: scene, boundComponents: components?.bind(scene: scene))
+    }
+
     /// Single bitmask check whether node `index` is realized by a registered `PaintComponent`.
     @inline(__always)
     public func hasRegisteredPaintComponent(_ index: Int) -> Bool {
-        guard let components, let row = scene.row(index) else { return false }
-        return components.hasSlot(row.primary_slot)
+        guard let boundComponents, let row = scene.row(index) else { return false }
+        return boundComponents.hasSlot(row.primary_slot)
     }
 
     /// O(1) `primary_slot` lookup returning the registered `PaintComponent`, its `TableReader`,
@@ -139,10 +142,10 @@ public struct NveRuntimeTables {
     public func registeredPaintComponent(
         at index: Int
     ) -> (component: any NveSwiftUIPaintComponent, table: TableReader, row: Int)? {
-        guard let components, let nodeRow = scene.row(index) else { return nil }
+        guard let boundComponents, let nodeRow = scene.row(index) else { return nil }
         let slot = nodeRow.primary_slot
-        guard components.hasSlot(slot),
-              let entry = components.entry(forSlot: slot),
+        guard boundComponents.hasSlot(slot),
+              let entry = boundComponents.entry(forSlot: slot),
               let table = scene.table(entry.tableIndex),
               let row = scene.tableRow(table, forNode: index)
         else { return nil }

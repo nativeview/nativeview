@@ -1,12 +1,15 @@
 // `nve.svg` on Apple (`nve_macos_svg_test`): the shared cross-host fixture painted through
 // CoreGraphics paths (`render_svg_to_cgcontext`: even-odd vs non-zero rings, open stroke, true
 // quadratic/cubic curves, unpainted and empty shapes, `xMidYMid meet`, tint, hostile payloads), and
-// a live `nve.svg` mount: `NveAppleSvgView` realized from the table, real AppKit `drawRect:`,
-// tint changes, dirty-resource redraws, and no redraw on unrelated frames.
+// a live `nve.svg` mount: `NveApplePaintHostView` realized from the table, real AppKit `drawRect:`,
+// tint changes, dirty-resource redraws, skipped-frame (`!incremental`) rewrites & pruning,
+// foreground overlay z-order over overlapping children, interactive self-hit, and off-main redraws.
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
+#import "NveAppleNodePress.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSvgPlugin.h"
+#import "NveAppleTopLayer.h"
 #import "RCTNveMacComponentView.h"
 
 #include <nve/host/nve2_builder.hpp>
@@ -204,10 +207,53 @@ void test_live_mount() {
   CHECK(view.redrawCount == 3u);
   NSBitmapImageRep *empty = render_view(view);
   CHECK(rep_at(empty, 15, 15).a == 0u);
+
+  // Skipped-frame (`!incremental`) in-place resource rewrite restores valid bytes on a clean row,
+  // and a subsequent skipped frame with identical bytes avoids redundant redraws.
+  Nve2FrameBuilder f6(6u);
+  f6.define_resource(kPicture, nve::svg::kSvgPictureKind, bytes);
+  const std::vector<uint8_t> raw6 = f6.finish();
+  CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw6.data() length:raw6.size()]]);
+  CHECK(view.redrawCount == 4u);
+  NSBitmapImageRep *restored = render_view(view);
+  CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(restored, x, y); }, 0, true, "appkit full resync") == 0);
+
+  Nve2FrameBuilder f8(8u);
+  const std::vector<uint8_t> raw8 = f8.finish();
+  CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw8.data() length:raw8.size()]]);
+  CHECK(view.redrawCount == 4u);
+
+  // Corner-radius clipping on `NveApplePaintHostView` clips SVG corners cleanly.
+  Nve2FrameBuilder f9(9u);
+  const float cornerRadius = 40.0f;
+  uint32_t rad_bits = 0u;
+  std::memcpy(&rad_bits, &cornerRadius, sizeof rad_bits);
+  f9.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 2u,
+           set_field(vis, NVE_TABLE_VISUAL_BORDER_RADIUS, rad_bits), vis);
+  const std::vector<uint8_t> raw9 = f9.finish();
+  CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw9.data() length:raw9.size()]]);
+  CHECK(view.redrawCount == 5u);
+  NSBitmapImageRep *rounded = render_view(view);
+  CHECK(rep_at(rounded, 2, 2).a == 0u);
+
+  // Node removal across a skipped (`!incremental`) frame prunes cached plugin payloads (no leak).
+  auto svgPlugin = nve::svg::apple::make_svg_paint_component();
+  RCTNveMacComponentView *pruneHost = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  [pruneHost registerTablePlugin:svgPlugin];
+  CHECK([pruneHost.nveHost submitNve2Frame:[NSData dataWithBytes:raw1.data() length:raw1.size()]]);
+  CHECK(svgPlugin->has_payload(2u));
+  Nve2FrameBuilder fSkipRemove(3u);
+  fSkipRemove.set_children(1u, {});
+  fSkipRemove.remove_nodes({2u});
+  const std::vector<uint8_t> rawSkipRemove = fSkipRemove.finish();
+  CHECK([pruneHost.nveHost submitNve2Frame:[NSData dataWithBytes:rawSkipRemove.data() length:rawSkipRemove.size()]]);
+  CHECK([pruneHost nativeViewForNodeId:2u] == nil);
+  CHECK(!svgPlugin->has_payload(2u));
 }
 
 class ForegroundPaintTestComponent final : public nve::apple::PaintComponent {
  public:
+  NveAppleInvalidateNode last_invalidate = nil;
   uint64_t table_key() const noexcept override { return NVE_TABLE_SVG_KEY; }
   nve::apple::PaintPhase phase() const noexcept override { return nve::apple::PaintPhase::Foreground; }
   void bind(const nve::host::SceneReader &) noexcept override {}
@@ -215,15 +261,16 @@ class ForegroundPaintTestComponent final : public nve::apple::PaintComponent {
                      const nve::host::TableReader &, std::span<const uint32_t> dirty,
                      std::span<const uint32_t>, std::span<const uint32_t>,
                      nve::host::ResourceBinder &, NveAppleResourceProvider,
-                     NveAppleInvalidateNode invalidate) override {
+                     NveAppleInvalidateNode invalidate, bool) override {
+    last_invalidate = invalidate;
     for (const uint32_t nid : dirty) {
       if (invalidate) invalidate(nid);
     }
   }
-  void paint(uint32_t, CGContextRef ctx, CGRect bounds, nve::apple::PaintPhase p) const noexcept override {
-    if (ctx == nullptr || p != nve::apple::PaintPhase::Foreground) return;
-    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 1.0, 1.0);
-    CGContextFillRect(ctx, CGRectMake(bounds.origin.x, bounds.origin.y, 20.0, 20.0));
+  void paint(const nve::apple::PaintContext &p) const noexcept override {
+    if (p.ctx == nullptr || p.phase != nve::apple::PaintPhase::Foreground) return;
+    CGContextSetRGBFillColor(p.ctx, 0.0, 0.0, 1.0, 1.0);
+    CGContextFillRect(p.ctx, CGRectMake(p.bounds.origin.x, p.bounds.origin.y, 20.0, 20.0));
   }
   bool has_payload(uint32_t) const noexcept override { return true; }
 };
@@ -235,26 +282,155 @@ void test_paint_host_container_hit_test_and_foreground_overlay() {
 
   // Non-interactive paint host gates self-hit to nil, yet still hits its child (including overflowing child).
   CHECK([host hitTest:NSMakePoint(20, 20)] == nil);
+  // Interactive self-hit (`takes_node_presses == true`) returns `host` itself.
+  NveAppleNodePressRecognizer *press = [[NveAppleNodePressRecognizer alloc] initWithTarget:nil action:nil];
+  [host addGestureRecognizer:press];
+  CHECK([host hitTest:NSMakePoint(20, 20)] == host);
+  [host removeGestureRecognizer:press];
+  CHECK([host hitTest:NSMakePoint(20, 20)] == nil);
+
+  // Overlapping solid red child at (0,0)-(20,20) + overflowing child at (60,10)-(100,50).
+  NveAppleContainerView *overlapChild = [[NveAppleContainerView alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)];
+  overlapChild.wantsLayer = YES;
+  overlapChild.layer.backgroundColor = NSColor.redColor.CGColor;
+  [host addSubview:overlapChild];
   NveAppleContainerView *child = [[NveAppleContainerView alloc] initWithFrame:NSMakeRect(60, 10, 40, 40)];
   [host addSubview:child];
   CHECK([host hitTest:NSMakePoint(75, 25)] == child);
   CHECK([host hitTest:NSMakePoint(95, 25)] == child);  // overflows host's 80pt width while !masksToBounds
 
-  // Lazy Foreground overlay only attaches when component requests Foreground, stays above children,
-  // and passes hit-tests through to underlying children.
+  // Lazy Foreground overlay only attaches when component requests Foreground, paints ABOVE the
+  // overlapping red child, passes hit-tests through, and survives `stack_views` z-order restacking.
   CHECK(!host.hasForegroundOverlay);
   auto fg = std::make_shared<ForegroundPaintTestComponent>();
   [host setPaintComponent:fg forNodeId:2u];
   CHECK(host.hasForegroundOverlay);
   CHECK([host hitTest:NSMakePoint(75, 25)] == child);
-  CHECK([host hitTest:NSMakePoint(20, 20)] == nil);
+  CHECK([host hitTest:NSMakePoint(20, 20)] == overlapChild);  // Foreground overlay passes hit-test through to overlapping child
+  CHECK([host hitTest:NSMakePoint(45, 45)] == nil);           // Non-interactive paint host gates empty background self-hit
   NSBitmapImageRep *rep = render_view(host);
   const fixture::Rgba8 px = rep_at(rep, 5, 5);
   CHECK(px.b > 240u && px.r < 10u && px.a > 240u);
 
+  // Restacking children via `stack_views` must NOT bury the Foreground overlay behind children.
+  std::vector<NSView *> desired = {child, overlapChild};
+  nve::apple::stack_views(host, desired, [&](NSView *v) { return v == child || v == overlapChild; });
+  CHECK(host.subviews.lastObject != overlapChild && host.subviews.lastObject != child);
+  NSBitmapImageRep *afterRestack = render_view(host);
+  const fixture::Rgba8 pxRestack = rep_at(afterRestack, 5, 5);
+  CHECK(pxRestack.b > 240u && pxRestack.r < 10u && pxRestack.a > 240u);
+
   // Switching back to BeforeBorders detaches the lazy foreground overlay.
   [host setPaintComponent:nve::svg::apple::make_svg_paint_component() forNodeId:2u];
   CHECK(!host.hasForegroundOverlay);
+}
+
+void test_off_main_invalidate_node_and_prepare_dedup() {
+  constexpr uint8_t kSvgSlot = 29u;
+  std::array<uint32_t, NVE_TABLE_SVG_WORDS> def{};
+  std::array<uint8_t, NVE_TABLE_SVG_WORDS> fx{};
+  std::copy(std::begin(NVE_TABLE_SVG_DEFAULTS), std::end(NVE_TABLE_SVG_DEFAULTS), def.begin());
+  std::copy(std::begin(NVE_TABLE_SVG_WORD_EFFECTS), std::end(NVE_TABLE_SVG_WORD_EFFECTS), fx.begin());
+
+  Nve2FrameBuilder f1(1u);
+  f1.declare_core_tables();
+  f1.declare({Key64{NVE_TABLE_SVG_KEY}, Key64{NVE_TABLE_SVG_SCHEMA_HASH}, kSvgSlot, true,
+              static_cast<uint8_t>(NVE_TABLE_SVG_FLAGS), def, fx, NVE_TABLE_SVG_STR_WORDS,
+              NVE_TABLE_SVG_RESOURCE_WORDS, NVE_TABLE_SVG_NAME,
+              static_cast<uint8_t>(NVE_TABLE_SVG_REALIZATION_PRIORITY)});
+  f1.create_nodes({1u, 2u});
+  f1.define_resource(77u, nve::svg::kSvgPictureKind, fixture::picture_bytes());
+  std::array<uint32_t, NVE_TABLE_SVG_WORDS> row = def;
+  f1.patch(kSvgSlot, 2u, set_field(row, NVE_TABLE_SVG_PICTURE, 77u), row);
+  f1.set_children(1u, {2u});
+  const std::vector<uint8_t> raw1 = f1.finish();
+
+  auto fg = std::make_shared<ForegroundPaintTestComponent>();
+  RCTNveMacComponentView *host = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  [host registerTablePlugin:fg];
+  CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw1.data() length:raw1.size()]]);
+  NveApplePaintHostView *view = (NveApplePaintHostView *)[host nativeViewForNodeId:2u];
+  CHECK([view isKindOfClass:[NveApplePaintHostView class]] && fg->last_invalidate != nil);
+  const uint64_t before = view.redrawCount;
+  dispatch_semaphore_t dispatched = dispatch_semaphore_create(0);
+  NveAppleInvalidateNode inv = fg->last_invalidate;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    inv(2u);
+    dispatch_semaphore_signal(dispatched);
+  });
+  dispatch_semaphore_wait(dispatched, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+  CHECK(view.redrawCount == before + 1u);
+
+  // `for_each_unique_owner` deduplicates owners appearing in both `dirty_owners` and `resource_dirty_owners`.
+  std::vector<uint32_t> dirty = {2u, 3u};
+  std::vector<uint32_t> resDirty = {2u, 4u};
+  std::vector<std::pair<uint32_t, bool>> visited;
+  nve::apple::for_each_unique_owner(dirty, resDirty, false, [&](uint32_t nid, bool force) {
+    visited.emplace_back(nid, force);
+  });
+  CHECK(visited.size() == 3u);
+  CHECK(visited[0] == std::make_pair(2u, true));
+  CHECK(visited[1] == std::make_pair(4u, true));
+  CHECK(visited[2] == std::make_pair(3u, false));
+
+  // Multi-plugin priority fallback: when a higher-priority PaintComponent owns `primary_slot`,
+  // `SvgPaintComponent` must NOT cache inactive payloads, and when the higher-priority table
+  // detaches, fallback to `nve.svg` must cache fresh bytes and trigger a redraw.
+  {
+    constexpr uint8_t kCanvasSlot = 28u;
+    constexpr uint8_t kSvgSlot2 = 29u;
+    constexpr uint32_t kPicId = 91u;
+    const std::vector<uint8_t> picBytes = fixture::picture_bytes();
+    auto svg = nve::svg::apple::make_svg_paint_component();
+    // Use a custom higher-priority dummy table at slot 28 with priority 20 > svg's priority 10.
+    class HighPrioCanvasDummy final : public nve::apple::PaintComponent {
+     public:
+      uint64_t table_key() const noexcept override { return Key64::of("nve.test.high_paint").value; }
+      void bind(const nve::host::SceneReader &) noexcept override {}
+      void prepare_batch(const nve::host::SceneReader &, const nve::host::SceneTables &,
+                         const nve::host::TableReader &, std::span<const uint32_t>,
+                         std::span<const uint32_t>, std::span<const uint32_t>,
+                         nve::host::ResourceBinder &, NveAppleResourceProvider,
+                         NveAppleInvalidateNode, bool) override {}
+      void paint(const nve::apple::PaintContext &) const noexcept override {}
+    };
+    const Key64 highKey = Key64::of("nve.test.high_paint");
+    std::array<uint32_t, 1> highDef{0u};
+    std::array<uint8_t, 1> highFx{4u};
+
+    Nve2FrameBuilder m1(1u);
+    m1.declare_core_tables();
+    m1.declare({highKey, Key64{1u}, kCanvasSlot, true, 0u, highDef, highFx, 0u, 0u, "nve.test.high_paint",
+                static_cast<uint8_t>(NVE_TABLE_SVG_REALIZATION_PRIORITY + 10u)});
+    m1.declare({Key64{NVE_TABLE_SVG_KEY}, Key64{NVE_TABLE_SVG_SCHEMA_HASH}, kSvgSlot2, true,
+                static_cast<uint8_t>(NVE_TABLE_SVG_FLAGS), def, fx, NVE_TABLE_SVG_STR_WORDS,
+                NVE_TABLE_SVG_RESOURCE_WORDS, NVE_TABLE_SVG_NAME,
+                static_cast<uint8_t>(NVE_TABLE_SVG_REALIZATION_PRIORITY)});
+    m1.create_nodes({1u, 2u});
+    m1.define_resource(kPicId, nve::svg::kSvgPictureKind, picBytes);
+    std::array<uint32_t, 1> hrow{1u};
+    m1.patch(kCanvasSlot, 2u, 1u, hrow);
+    std::array<uint32_t, NVE_TABLE_SVG_WORDS> srow = def;
+    m1.patch(kSvgSlot2, 2u, set_field(srow, NVE_TABLE_SVG_PICTURE, kPicId), srow);
+    m1.set_children(1u, {2u});
+    const std::vector<uint8_t> mraw1 = m1.finish();
+
+    RCTNveMacComponentView *mh = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [mh registerTablePlugin:std::make_shared<HighPrioCanvasDummy>()];
+    [mh registerTablePlugin:svg];
+    CHECK([mh.nveHost submitNve2Frame:[NSData dataWithBytes:mraw1.data() length:mraw1.size()]]);
+    CHECK(!svg->has_payload(2u));  // inactive while higher-priority table owns primary_slot
+
+    // Detach higher-priority table: `primary_slot` falls back to `nve.svg` -> fresh cache + redraw.
+    Nve2FrameBuilder m2(2u);
+    m2.detach(kCanvasSlot, {2u});
+    const std::vector<uint8_t> mraw2 = m2.finish();
+    CHECK([mh.nveHost submitNve2Frame:[NSData dataWithBytes:mraw2.data() length:mraw2.size()]]);
+    NveApplePaintHostView *fallbackView = (NveApplePaintHostView *)[mh nativeViewForNodeId:2u];
+    CHECK([fallbackView isKindOfClass:[NveApplePaintHostView class]]);
+    CHECK(svg->has_payload(2u) && fallbackView.hasPaintPayload && fallbackView.redrawCount >= 1u);
+  }
 }
 
 }  // namespace
@@ -265,6 +441,7 @@ int main() {
     test_hostile_payloads();
     test_live_mount();
     test_paint_host_container_hit_test_and_foreground_overlay();
+    test_off_main_invalidate_node_and_prepare_dedup();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

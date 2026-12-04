@@ -19,6 +19,12 @@ public final class NveSvgPaintComponent: NveSwiftUIPaintComponent, @unchecked Se
               let bytes = paintContext.store.flatResource(res, kind: NveSvgPicture.kind, in: paintContext.tables.scene)
         else { return }
         let tint = paintContext.table.color(paintContext.rowIndex, NveSvgTables.Svg.tint)?.packed
-        NveSvgPictureRenderer.draw(bytes, into: context, in: paintContext.rect, tint: tint)
+        if paintContext.cornerRadius > 0 {
+            var clipped = context
+            clipped.clip(to: Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius))
+            NveSvgPictureRenderer.draw(bytes, into: clipped, in: paintContext.rect, tint: tint)
+        } else {
+            NveSvgPictureRenderer.draw(bytes, into: context, in: paintContext.rect, tint: tint)
+        }
     }
 }

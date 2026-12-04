@@ -86,7 +86,9 @@ let package = Package(
                 .product(name: "NveVideoApple", package: "video"),
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "NveAppSceneApple", package: "app-scene"),
+                .product(name: "NveSvgApple", package: "svg"),
                 .product(name: "NveSvgSwiftUI", package: "svg"),
+                .product(name: "NveCanvasApple", package: "canvas"),
                 .product(name: "NveCanvasSwiftUI", package: "canvas"),
             ],
             path: "Tests/NveStandardSwiftTests"

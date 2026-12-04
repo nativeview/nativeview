@@ -2,7 +2,7 @@
 // outbound events, resize, calls re-entering from reconcile, runtime-loaded dylib error codes,
 // Tier-2 reload with state, core-table scenes (text input, image, scroll, accessibility, rewritten
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
-// dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveAppleSvgView`).
+// dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveApplePaintHostView`).
 #include "macos_test_support.hpp"
 #import "NveAppleKeyboardObserver.h"
 #import "NveApplePaintHostView.h"

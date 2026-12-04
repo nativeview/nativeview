@@ -279,9 +279,6 @@ using nve::apple::NodeView;
 - (void)nveUpdateNativeView:(UIView *)view forNode:(const NodeView &)node image:(id)image {
   [super nveUpdateNativeView:view forNode:node image:image];
   view.tag = static_cast<NSInteger>(node.node_id);
-  UIFont *font = nve::apple::platform_font(
-      node.style.font_size, node.style.font_weight, node.style.italic, node.style.font_family);
-  UIColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
   if ([view isKindOfClass:[NveAppleImageView class]]) {
     nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
     view.tintColor = (node.image_tint_rgba >> 24u) != 0u ? nve::apple::color_from_rgba(node.image_tint_rgba) : nil;
@@ -290,6 +287,7 @@ using nve::apple::NodeView;
     // its attributes) through `NveAppleTextLayout`; `UILabel`'s font / color / alignment setters
     // would only rewrite that string on every update.
     UILabel *label = (UILabel *)view;
+    UIColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
     const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
     if ([label isKindOfClass:[NveIosLabelView class]]) {
       NveIosLabelView *lbl = (NveIosLabelView *)label;
@@ -321,6 +319,9 @@ using nve::apple::NodeView;
       tv.attributedText = attributed;
     }
   } else if ([view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UITextView class]]) {
+    UIFont *font = nve::apple::platform_font(
+        node.style.font_size, node.style.font_weight, node.style.italic, node.style.font_family);
+    UIColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
     if (node.semantics.read_only || node.semantics.disabled) {
       _readOnlyInputs.insert(node.node_id);
     } else {
@@ -376,14 +377,14 @@ using nve::apple::NodeView;
 
   view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll || node.kind == NodeKind::TextInput ||
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
-  NSArray<UIGestureRecognizer *> *taps = [view.gestureRecognizers
-      filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
-        return [gr isKindOfClass:[NveAppleNodePressRecognizer class]];
-      }]];
-  if (node.interactive && taps.count == 0) {
-    [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
-  } else if (!node.interactive) {
-    for (UIGestureRecognizer *gr in taps) [view removeGestureRecognizer:gr];
+  if (node.interactive) {
+    if (!nve::apple::takes_node_presses(view)) {
+      [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
+    }
+  } else if (nve::apple::takes_node_presses(view)) {
+    for (UIGestureRecognizer *gr in [view.gestureRecognizers copy]) {
+      if ([gr isKindOfClass:[NveAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
+    }
   }
 }
 

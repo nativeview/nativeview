@@ -3,6 +3,7 @@
 #import "NveAppleImageCache.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSceneNodes.h"
+#import "NveAppleScrollSync.h"
 #import "NveAppleTablePluginRegistry.h"
 #import "NveAppleTopLayer.h"
 
@@ -77,6 +78,7 @@ struct NveAppleAdapter {
   nve::apple::TablePluginRegistry plugins;
   uint32_t last_paint_epoch = 0u;
   bool has_paint_epoch = false;
+  bool current_sync_full = false;
   std::unordered_map<const void *, uint32_t> ids;
   std::unordered_map<uint32_t, id> inline_images;
   std::shared_ptr<nve::apple::AppleImageCache> encoded_images =
@@ -99,6 +101,7 @@ struct NveAppleAdapter {
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();
     scene = &s;
+    current_sync_full = !incremental;
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
       plugins.clear_paint_state();
       last_paint_epoch = s.scene_epoch();
@@ -113,49 +116,18 @@ struct NveAppleAdapter {
   }
 
   void finish_sync() {
+    if (current_sync_full && scene != nullptr) plugins.prune_paint_state(*scene);
+    current_sync_full = false;
     for (NvePlatformView *container in restack) restack_managed(container);
     [restack removeAllObjects];
     for (const uint32_t id : scroll_queue) {
       if (AppleView *h = tree->find(id)) {
         h->scroll_queued = false;
-        size_scroll(*h);
+        apple::update_scroll_content_size(views, *h, ids, [this](const AppleView &v) { return container_of(v); });
       }
     }
     scroll_queue.clear();
-
-    const SceneReader *active_scene = scene;
-    if (active_scene != nullptr &&
-        [views respondsToSelector:@selector(nveUpdateScrollView:contentOffset:explicitSeek:)]) {
-      std::unordered_set<uint32_t> visited;
-      std::vector<uint32_t> next_scrolled;
-      auto sync_scroll_offset = [&](uint32_t nid) {
-        if (!visited.insert(nid).second) return;
-        AppleView *h = tree->find(nid);
-        if (h == nullptr || h->kind != NodeKind::Scroll) return;
-        const NveScrollOffset off = active_scene->scroll_offset(nid);
-        if (off.x != 0.0f || off.y != 0.0f) next_scrolled.push_back(nid);
-        const bool explicit_seek = h->scroll_seek_pending;
-        h->scroll_seek_pending = false;
-        const bool offset_changed = !h->has_applied_scroll ||
-                                    std::abs(off.x - h->last_applied_scroll_x) > 0.5f ||
-                                    std::abs(off.y - h->last_applied_scroll_y) > 0.5f;
-        if (explicit_seek || offset_changed) {
-          h->has_applied_scroll = true;
-          h->last_applied_scroll_x = off.x;
-          h->last_applied_scroll_y = off.y;
-          [views nveUpdateScrollView:h->view
-                       contentOffset:CGPointMake(off.x, off.y)
-                        explicitSeek:(explicit_seek ? YES : NO)];
-        }
-      };
-      for (const uint32_t nid : pending_scroll_seeks) sync_scroll_offset(nid);
-      pending_scroll_seeks.clear();
-      for (const uint32_t prev_id : scrolled_nodes) sync_scroll_offset(prev_id);
-      for (const NveScrollOffset &off : active_scene->scroll_offsets()) sync_scroll_offset(off.node_id);
-      scrolled_nodes = std::move(next_scrolled);
-    } else {
-      pending_scroll_seeks.clear();
-    }
+    apple::flush_scroll_offsets(views, scene, tree, pending_scroll_seeks, scrolled_nodes);
     scene = nullptr;
   }
 
@@ -170,14 +142,14 @@ struct NveAppleAdapter {
     if (row == nullptr) return 0u;
     if (const RegisteredComponent *rc = plugins.at_slot(row->primary_slot)) {
       if (rc->plugin->kind() == ComponentKind::Paint) {
-        return static_cast<uint16_t>((rc->tag_id & 0xFFu) << 8u);
+        return static_cast<uint16_t>((rc->tag_id & 0x7Fu) << 8u);
       }
-      const uint16_t sub = static_cast<const NativeViewComponent *>(rc->plugin.get())->subtag(index);
-      return static_cast<uint16_t>(((rc->tag_id & 0xFFu) << 8u) | (sub & 0xFFu));
+      const uint8_t sub = static_cast<const NativeViewComponent *>(rc->plugin.get())->subtag(index);
+      return static_cast<uint16_t>(((rc->tag_id & 0x7Fu) << 8u) | sub);
     }
     if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
-      const uint16_t sub = static_cast<const NativeViewComponent *>(mod->plugin.get())->subtag(index);
-      return static_cast<uint16_t>(0x8000u | ((mod->tag_id & 0x7Fu) << 8u) | (sub & 0xFFu));
+      const uint8_t sub = static_cast<const NativeViewComponent *>(mod->plugin.get())->subtag(index);
+      return static_cast<uint16_t>(0x8000u | ((mod->tag_id & 0x7Fu) << 8u) | sub);
     }
     return apple::core_node_subtag(s, tables, index);
   }
@@ -215,9 +187,8 @@ struct NveAppleAdapter {
     }
     auto nv = std::static_pointer_cast<NativeViewComponent>(rc->plugin);
     for (MountItem<AppleView> &m : mounts) {
-      const NodeData d = host::read_node(s, tables, m.index, host::TextStyle{});
-      const NodeView v = apple::node_view(d);
-      const TablePluginContext ctx{&s, &d, &v, host, resources, m.id, m.index};
+      const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index);
+      const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index};
       AppleView h;
       h.view = nv->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
       h.kind = NodeKind::Container;
@@ -226,8 +197,8 @@ struct NveAppleAdapter {
       h.batch_mounted = true;
       ids[(__bridge const void *)h.view] = m.id;
       *m.handle = std::move(h);
-      apply_plugin_chrome(*m.handle, v);
-      apply_z_and_place(*m.handle, v.style.z_index, d);
+      apply_plugin_chrome(*m.handle, chrome.view);
+      apply_z_and_place(*m.handle, chrome.view.style.z_index, chrome.geometry);
     }
   }
 
@@ -268,15 +239,19 @@ struct NveAppleAdapter {
   }
 
   void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index) {
-    const NodeData d = host::read_node(s, tables, index, host::TextStyle{});
-    const NodeView v = apple::node_view(d);
+    const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index);
+    const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     if (h.native_plugin != nullptr) {
-      apply_plugin_chrome(h, v);
+      apply_plugin_chrome(h, chrome.view);
     } else {
-      [views nveUpdateNativeView:h.view forNode:v image:nil];
-      h.border_radius = v.style.border_radius;
+      [views nveUpdateNativeView:h.view forNode:chrome.view image:nil];
+      h.border_radius = chrome.view.style.border_radius;
     }
-    apply_z_and_place(h, v.style.z_index, d);
+    apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
+    if (radius_changed && [h.view isKindOfClass:[NveApplePaintHostView class]]) {
+      NveApplePaintHostView *pv = (NveApplePaintHostView *)h.view;
+      if (pv.hasPaintPayload) [pv nveScheduleRedraw];
+    }
   }
 
   [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
@@ -289,7 +264,7 @@ struct NveAppleAdapter {
     const uint8_t slot = static_cast<uint8_t>(table.slot());
     if (PaintComponent *pc = plugins.paint_at(slot)) {
       pc->prepare_batch(s, tables, table, dirty_owners, detached_owners, resource_dirty_owners,
-                        binder, resources, invalidate_node);
+                        binder, resources, invalidate_node, current_sync_full);
       return;
     }
     if (NativeViewComponent *nv = plugins.native_view_at(slot)) {
@@ -308,12 +283,17 @@ struct NveAppleAdapter {
     (void)detached_owners;
     NativeViewComponent *nv = plugins.native_view_at(static_cast<uint8_t>(table.slot()));
     if (nv == nullptr) return;
+    const bool wants_view = nv->needs_view_data();
     for (const SyncItem<AppleView> &it : items) {
       if (it.handle == nullptr || !it.handle->batch_mounted || it.handle->native_plugin.get() != nv) continue;
-      const NodeData d = host::read_node(s, tables, it.index, host::TextStyle{});
-      const NodeView v = apple::node_view(d);
-      const TablePluginContext ctx{&s, &d, &v, host, resources, it.id, it.index};
-      nv->update_view(it.handle->view, ctx);
+      if (wants_view) {
+        const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, it.index);
+        const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, it.id, it.index};
+        nv->update_view(it.handle->view, ctx);
+      } else {
+        const TablePluginContext ctx{&s, nullptr, nullptr, host, resources, it.id, it.index};
+        nv->update_view(it.handle->view, ctx);
+      }
     }
   }
 
@@ -524,19 +504,6 @@ struct NveAppleAdapter {
     scroll_queue.push_back(h.node_id);
   }
 
-  void size_scroll(AppleView &h) {
-    if (h.kind != NodeKind::Scroll) return;
-    id<NveAppleComponentViewAdapter> adapter = views;
-    if (![adapter respondsToSelector:@selector(nveUpdateScrollView:contentSize:)]) return;
-    CGSize content = h.view.frame.size;
-    for (NvePlatformView *kv in container_of(h).subviews) {
-      if (ids.count((__bridge const void *)kv) == 0u) continue;
-      content.width = std::max(content.width, CGRectGetMaxX(kv.frame));
-      content.height = std::max(content.height, CGRectGetMaxY(kv.frame));
-    }
-    [adapter nveUpdateScrollView:h.view contentSize:content];
-  }
-
   void restack_managed(NvePlatformView *container) {
     std::vector<const AppleView *> sorted;
     for (NvePlatformView *kv in container.subviews) {
@@ -553,6 +520,9 @@ struct NveAppleAdapter {
     stack.clear();
     for (const AppleView *h : sorted) stack.push_back(h->view);
     nve::apple::stack_views(container, stack, [this](NvePlatformView *v) { return ids.count((__bridge const void *)v) != 0u; });
+    if ([container isKindOfClass:[NveApplePaintHostView class]]) {
+      [(NveApplePaintHostView *)container nvePromoteForegroundOverlay];
+    }
   }
 };
 
