@@ -195,7 +195,7 @@ fn p1_1_host_unbind_with_closed_panel_and_host_swap_clears_auth_token_and_repain
         "unbinding a bound mounted surface must return true so leaves repaint"
     );
     let has_tok_after_unbind = module
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
     assert!(
         !has_tok_after_unbind,
@@ -224,7 +224,7 @@ fn p1_1_host_unbind_with_closed_panel_and_host_swap_clears_auth_token_and_repain
         "direct Host A -> Host B swap on mounted surface must return true for repaint"
     );
     let has_tok_after_swap = module
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
     assert!(
         !has_tok_after_swap,
@@ -238,23 +238,23 @@ fn p1_1_host_unbind_with_closed_panel_and_host_swap_clears_auth_token_and_repain
         "KeychainSyncRow must reset from Stored to Ready after Host A -> Host B swap:\n{tree_b}"
     );
 
-    // (c) Standalone DioxusSurface (bypassing StudioWorkspaceModule) clears token via
+    // (c) Standalone ReactiveRuntimeApp (bypassing StudioWorkspaceModule) clears token via
     // StudioDirectHostBridge even when StudioPanel is closed.
     press_test_id(&mut module, &mut rep, "btn-toggle-studio", &mut frame_no);
-    module.surface_mut().in_root_scope(|| {
+    module.runtime_app().in_root_scope(|| {
         try_use_studio_sync()
             .expect("sync")
             .set_auth_token(Some("standalone-tok".into()));
     });
-    assert!(module.surface_mut().bind_direct_host(Some(host_a.direct_env())));
+    assert!(module.runtime_app_mut().bind_direct_host_sync(Some(host_a.direct_env())));
     frame_no += 1;
     render_module_frame(&mut module, &mut rep, frame_no);
     let standalone_cleared = module
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token());
     assert!(
         standalone_cleared,
-        "StudioDirectHostBridge must clear auth_token on standalone DioxusSurface host swap"
+        "StudioDirectHostBridge must clear auth_token on standalone ReactiveRuntimeApp host swap"
     );
 
     let _ = module.bind_direct_host_sync(None);
@@ -285,7 +285,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
     );
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
 
     // Idempotent re-bind with the exact same NvDirectHostEnv MUST NOT cancel in-flight ops,
     // MUST NOT hijack navigation back to the launch URL, and MUST return false!
@@ -297,7 +297,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
         host.async_host.cancelled_ids().is_empty(),
         "idempotent rebind must NOT abort live FsOpController ops"
     );
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
     assert_eq!(
         module.state_snapshot().current.active_view,
         ActiveView::Board,

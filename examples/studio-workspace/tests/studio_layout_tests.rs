@@ -213,15 +213,18 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
             cx,
             cy,
         );
-        let handled = h.surface.dispatch_events(batch.as_validated());
+        let handled =
+            nativeview_engine::RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated());
         assert!(handled);
         let t_disp = t0.elapsed().as_micros();
         let fid = h.next_frame;
         h.next_frame += 1;
-        let rec_us = h.surface.reconcile(FrameId(fid));
+        let t_rec = Instant::now();
+        let _ = h.surface.reconcile(FrameId(fid));
+        let rec_us = t_rec.elapsed().as_micros();
         let fe_us = t0.elapsed().as_micros();
-        let store = h.surface.store();
-        let changes = h.surface.last_changes();
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
         let stats = h.headless.commit(store, changes).unwrap();
         let total_us = t0.elapsed().as_micros();
         eprintln!(

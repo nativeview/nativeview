@@ -12,6 +12,7 @@ use nativeview_abi::{
     FrameId, HostServiceId, InterfaceId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId,
     SurfaceToken, NV_DIRECT_ABI_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
+use nativeview_engine::RuntimeApp;
 use nativeview_haptics::{
     HapticsBackend, ImpactStyle, NotificationHaptic, NvModHapticsHostOps,
     NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID, box_haptics_host_ops,

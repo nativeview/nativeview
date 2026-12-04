@@ -128,7 +128,7 @@ fn audit(sc: Scenario, totals: &mut AuditTotals) {
     } else {
         (4.5, 3.0)
     };
-    let store = surface.store();
+    let store = surface.surface().store();
     totals.runs += store
         .live_nodes()
         .filter(|&id| store.try_row::<TextContent>(id).is_some())
@@ -318,7 +318,7 @@ fn mounted_surface_paints_the_os_polarity_from_its_first_frame() {
             services(scheme, contrast),
         );
         surface.reconcile(FrameId(1));
-        let store = surface.store();
+        let store = surface.surface().store();
         let canvases: Vec<ColorRgba> = store
             .live_nodes()
             .filter_map(|id| {

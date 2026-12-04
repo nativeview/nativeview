@@ -126,7 +126,7 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
     let sync_path = dir.join("inline-sync.md");
     std::fs::write(&sync_path, "# Inline Sync Doc\n\nNo deadlock.\n").expect("write inline");
     host.async_host
-        .set_inline_local_async(Some(Arc::clone(module.surface().direct_host().local_async())));
+        .set_inline_local_async(Some(Arc::clone(module.direct_host().local_async())));
     host.fs
         .set_mode(FsDispatchMode::InlinePick(Ok(vec![sync_path
             .to_string_lossy()
@@ -197,7 +197,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
 
     // (a) Unmount DocsView while DocsFileActions picker is in flight -> cancels host slot + resets busy!
     press_test_id(&mut module, &mut rep, "doc-import-md", &mut frame_no);
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
     press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
     assert_eq!(
         host.async_host.cancelled_ids().len(),
@@ -205,7 +205,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         "unmounting DocsView must cancel its owned in-flight picker slot"
     );
     assert!(
-        module.surface().direct_host().local_async().is_empty(),
+        module.direct_host().local_async().is_empty(),
         "unmount cancellation must remove LocalAsyncTable entry"
     );
     // Navigate back to Docs and confirm picker can start again (fs_busy reset).
@@ -223,14 +223,14 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
     );
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
     module.bind_direct_host(None);
     assert_eq!(
         host.async_host.cancelled_ids().len(),
         3,
         "unbinding host must cancel in-flight Bridge picker slot"
     );
-    assert!(module.surface().direct_host().local_async().is_empty());
+    assert!(module.direct_host().local_async().is_empty());
     assert!(
         !module.dispatch_direct_completion(1, NvModStatus::Ok.as_i32(), &[]),
         "stale completion after unbind must return false"
@@ -257,7 +257,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
     );
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
     let cancelled_before = host.async_host.cancelled_ids().len();
     assert!(module.try_restore_state(&snap));
     assert_eq!(
@@ -265,7 +265,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         cancelled_before + 1,
         "try_restore_state must drop old surface and cancel its in-flight slab slot"
     );
-    assert!(module.surface().direct_host().is_bound());
+    assert!(module.direct_host().is_bound());
     frame_no += 1;
     render_module_frame(&mut module, &mut rep, frame_no);
     assert_eq!(
@@ -274,7 +274,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         "remounting after try_restore_state must not clobber restored route with the launch URL"
     );
 
-    // (d) Standalone `DioxusSurface` rebind Host A -> Host B (bypassing the module) with an
+    // (d) Standalone `ReactiveRuntimeApp` rebind Host A -> Host B (bypassing the module) with an
     // in-flight Bridge picker: the core cancels A's slab slot on A and never sends A's request id
     // to B; the bridge then only resets local busy state so a new picker starts on B.
     let (theme_b, locale_b) = sample_dark_en_theme_locale();
@@ -288,12 +288,12 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
         )
     };
     let _ = import_via_menu(&mut module);
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
     let (a_cancelled, a_picks) = (host.async_host.cancelled_ids().len(), host.fs.pick_calls.load(Ordering::Acquire));
-    assert!(module.surface_mut().bind_direct_host(Some(host_b.direct_env())));
+    assert!(module.runtime_app_mut().bind_direct_host_sync(Some(host_b.direct_env())));
     assert_eq!(host.async_host.cancelled_ids().len(), a_cancelled + 1, "A's picker cancelled on A");
     assert!(host_b.async_host.cancelled_ids().is_empty(), "A's request id never reaches B");
-    assert!(module.surface().direct_host().local_async().is_empty());
+    assert!(module.direct_host().local_async().is_empty());
     frame_no += 1;
     render_module_frame(&mut module, &mut rep, frame_no);
     let _ = import_via_menu(&mut module);

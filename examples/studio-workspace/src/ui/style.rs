@@ -2,10 +2,11 @@
 //! and the X-Ray inspector overlay. X-Ray is isolated here so views never branch on it for
 //! colors; they ask for a tier's [`Outline`].
 
-use dioxus_signals::ReadableExt;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::TypedStyle;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{Accessibility, AriaRole, CursorKind, Interaction, Scroll};
 use nativeview_ui::{Theme, use_theme};
+use nativeview_view::{Modifier, Prop, table_effect, table_fn};
 
 use crate::theme::{LayoutMetrics, XRayPalette};
 use crate::ui::store::use_studio;
@@ -242,21 +243,44 @@ impl StudioStyle {
     }
 }
 
-/// `data-*` attributes (`(name, value)` pairs) of a node, for web hosts and test probes.
-pub(crate) fn data_attrs<const N: usize>(
-    pairs: [(&'static str, String); N],
-) -> nativeview_dioxus::TableAttr {
-    let pairs: Vec<(String, String)> = pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-    nativeview_dioxus::table_attr_fn(move |tx, node| {
+/// Reactive `data-*` attributes written directly via [`table_effect`].
+pub(crate) fn data_attrs_effect<const N: usize>(
+    f: impl Fn() -> [(&'static str, String); N] + 'static,
+) -> impl Modifier {
+    let prop = Prop::Derived(Box::new(move || {
+        let pairs: Vec<(String, String)> =
+            f().into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        nativeview_web_html::DataAttrList::from_pairs(pairs)
+    }));
+    table_effect(prop, |tx, node, list| {
         tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
-            .entries(Some(&nativeview_web_html::DataAttrList::from_pairs(pairs.clone())));
+            .entries(Some(list));
     })
 }
 
-/// The current [`StudioStyle`]; subscribes the calling view to the theme and the `style` domain
-/// (never to the panel toggle or content).
+/// Scroll-container table modifier attaching default [`Scroll`] metadata to a `Node`.
+#[inline]
+pub(crate) fn scroll_mod() -> impl Modifier {
+    table_fn(|tx, node| {
+        let _ = tx.edit::<Scroll>(node);
+    })
+}
+
+/// Pressable interaction + default button ARIA role modifier (override role by chaining `.aria(...)` after).
+#[inline]
+pub(crate) fn pressable_mod() -> impl Modifier {
+    table_fn(|tx, node| {
+        tx.edit::<Interaction>(node)
+            .cursor(CursorKind::Pointer)
+            .focusable(true);
+        tx.edit::<Accessibility>(node).role(Some(AriaRole::Button));
+    })
+}
+
+/// The current [`StudioStyle`]; subscribes the active reactive observer to the theme and the
+/// `style` domain (never to the panel toggle or content).
 pub(crate) fn use_studio_style() -> StudioStyle {
     let t = use_theme();
-    let config = use_studio().style.read().config;
+    let config = use_studio().style.with(|s| s.config);
     StudioStyle::new(t, LayoutMetrics::from_studio(&config), config.xray)
 }

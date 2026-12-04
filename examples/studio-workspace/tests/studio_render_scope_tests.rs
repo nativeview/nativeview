@@ -1,97 +1,194 @@
-//! Re-render scope guards: an interaction re-renders only the components that read what it
-//! changed (leaf subscriptions), and host events update the mounted surface in place instead of
-//! rebuilding it.
+//! Fine-grained reactive update scope guards: under mount-once `nativeview-view`, an interaction
+//! updates only the specific `NodeStore` leaves subscribed to what it changed (zero node churn on
+//! typing / recycled-slot scroll, zero mutations on unrelated subtrees), and host events update the
+//! mounted surface in place without rebuilding the root.
 
 mod common;
 
-use nativeview_tables::TestIdExt;
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use common::{MultiBackendHarness, register_studio_tables};
 use nativeview_abi::{
-    EventBatchBuf, FrameId, NvMapEntry, NvPropsRef, NvValue, SurfaceId, TimestampUs,
-    ROOT_NODE_ID,
+    EventBatchBuf, FrameId, NodeId, NvMapEntry, NvPropsRef, NvValue, ROOT_NODE_ID, SurfaceId,
+    TimestampUs,
 };
-use nativeview_dioxus::render_probe::RenderProbe;
 use nativeview_engine::NvApp;
+use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_system_env::{ColorScheme, ThemeSnapshot};
+use nativeview_tables::TestIdExt;
 
-/// Asserts the components rendered by one interaction are exactly `expected` (name, count).
-fn assert_renders(label: &str, renders: BTreeMap<&'static str, u32>, expected: &[(&str, u32)]) {
-    let expected: BTreeMap<&str, u32> = expected.iter().copied().collect();
-    let actual: BTreeMap<&str, u32> = renders.into_iter().collect();
-    assert_eq!(actual, expected, "{label}: re-rendered components");
+fn subtree_ids(store: &NodeStore, root: NodeId) -> HashSet<NodeId> {
+    let mut ids = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if ids.insert(id) {
+            stack.extend_from_slice(store.children(id));
+        }
+    }
+    ids
+}
+
+fn touched_ids(changes: &ChangeSet) -> HashSet<NodeId> {
+    let mut set: HashSet<NodeId> = changes.touched.iter().copied().collect();
+    for t in changes.tables() {
+        for (id, _) in t.iter() {
+            set.insert(id);
+        }
+    }
+    set
+}
+
+fn assert_subtrees_untouched(label: &str, store: &NodeStore, changes: &ChangeSet, test_ids: &[&str]) {
+    let touched = touched_ids(changes);
+    for &tid in test_ids {
+        let Some(root) = store.find_by_test_id(tid) else {
+            continue;
+        };
+        let overlap: Vec<NodeId> = subtree_ids(store, root)
+            .into_iter()
+            .filter(|id| touched.contains(id))
+            .collect();
+        assert!(
+            overlap.is_empty(),
+            "[{label}] unrelated subtree '{tid}' must not be mutated (touched: {overlap:?})"
+        );
+    }
 }
 
 #[test]
-fn typing_creating_and_panel_toggles_rerender_only_their_leaves() {
+fn typing_creating_and_panel_toggles_mutate_only_their_leaves() {
     let mut h = MultiBackendHarness::new(960.0, 640.0);
-    let probe = RenderProbe::start();
 
-    // Every interaction bumps the frame counter shown by the header pill and the time-travel card.
+    // 1. Typing into the board draft input creates/removes 0 nodes and leaves sidebar,
+    //    sync card, collab bar, and existing task cards completely untouched.
     h.type_text("board-new-task-input", "Ship");
-    assert_renders(
-        "type board draft",
-        probe.take(),
-        &[
-            ("BoardComposer", 1),
-            ("TimeTravelCard", 1),
-            ("WorkspaceHeader", 1),
-        ],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(changes.created.is_empty(), "typing must create 0 nodes");
+        assert!(changes.removed.is_empty(), "typing must remove 0 nodes");
+        let input_id = store.find_by_test_id("board-new-task-input").expect("input");
+        assert!(
+            touched_ids(changes).contains(&input_id),
+            "typing must mutate board-new-task-input"
+        );
+        assert_subtrees_untouched(
+            "type board draft",
+            store,
+            changes,
+            &[
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "studio-sync-telemetry",
+                "task-open-1",
+                "task-status-1",
+            ],
+        );
+    }
 
-    // A new task: the board list, its one new card, the board tab's count, and the history.
+    // 2. Creating a new task mounts the new card without touching existing cards or sync/collab bars.
+    let existing_task_1 = h.find_by_test_id("task-open-1").expect("task-open-1");
     h.press("btn-new-task");
-    assert_renders(
-        "create task",
-        probe.take(),
-        &[
-            ("BoardView", 1),
-            ("NavTab", 1),
-            ("NavTabList", 1),
-            ("TaskCard", 1),
-            ("TimeTravelCard", 1),
-            ("WorkspaceHeader", 1),
-        ],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(
+            !changes.created.is_empty(),
+            "creating a task must mount the new card"
+        );
+        assert_eq!(
+            store.find_by_test_id("task-open-1"),
+            Some(existing_task_1),
+            "existing task card must keep its NodeId"
+        );
+        assert_subtrees_untouched(
+            "create task",
+            store,
+            changes,
+            &[
+                "collab-online-roster",
+                "collab-live-bar",
+                "studio-sync-telemetry",
+                "task-open-1",
+                "task-status-1",
+            ],
+        );
+    }
 
-    // Closing the docked panel: the shell drops it, the toggle repaints; no pane re-renders.
+    // 3. Closing the docked panel removes `studio-panel` without touching board or collab bars.
     h.press("btn-toggle-studio");
     assert!(h.find_by_test_id("studio-panel").is_none());
-    assert_renders(
-        "close studio panel",
-        probe.take(),
-        &[
-            ("StudioPanelToggle", 1),
-            ("StudioShell", 1),
-            ("WorkspaceHeader", 1),
-        ],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(
+            !changes.removed.is_empty(),
+            "closing studio panel must unmount its nodes"
+        );
+        assert_subtrees_untouched(
+            "close studio panel",
+            store,
+            changes,
+            &["board-list", "collab-online-roster", "collab-live-bar"],
+        );
+    }
 
+    // 4. Typing into the channel composer creates/removes 0 nodes and leaves sidebar/collab untouched.
     h.press("nav-engineering");
-    let _ = probe.take();
     h.type_text("chat-composer-input", "Hello");
-    assert_renders(
-        "type channel draft",
-        probe.take(),
-        &[("ChannelComposer", 1), ("WorkspaceHeader", 1)],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(changes.created.is_empty());
+        assert!(changes.removed.is_empty());
+        assert_subtrees_untouched(
+            "type channel draft",
+            store,
+            changes,
+            &["desktop-sidebar", "collab-online-roster", "collab-live-bar"],
+        );
+    }
 
+    // 5. Typing into inline doc block editor and new-block composer creates/removes 0 nodes.
     h.press("nav-docs");
     h.press("doc-block-edit-1");
-    let _ = probe.take();
     h.type_text("doc-block-input-1", "Edited");
-    assert_renders(
-        "type doc block edit",
-        probe.take(),
-        &[("DocBlockEditor", 1), ("WorkspaceHeader", 1)],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(changes.created.is_empty());
+        assert!(changes.removed.is_empty());
+        assert_subtrees_untouched(
+            "type doc block edit",
+            store,
+            changes,
+            &[
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "docs-composer",
+            ],
+        );
+    }
     h.type_text("doc-new-block-input", "New");
-    assert_renders(
-        "type new doc block",
-        probe.take(),
-        &[("DocComposer", 1), ("WorkspaceHeader", 1)],
-    );
+    {
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
+        assert!(changes.created.is_empty());
+        assert!(changes.removed.is_empty());
+        assert_subtrees_untouched(
+            "type new doc block",
+            store,
+            changes,
+            &[
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "doc-block-1",
+            ],
+        );
+    }
 }
 
 #[test]
@@ -103,11 +200,18 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
     let props = unsafe { NvPropsRef::from_slice(&entries) };
     assert!(module.set_props(props));
     let _ = module.render(FrameId(1));
-    let root = module.surface().store().find_by_test_id("workspace-root").expect("workspace-root");
-    let sidebar =
-        module.surface().store().find_by_test_id("desktop-sidebar").expect("desktop-sidebar");
-    let probe = RenderProbe::start();
+    let root = module
+        .surface()
+        .store()
+        .find_by_test_id("workspace-root")
+        .expect("workspace-root");
+    let sidebar = module
+        .surface()
+        .store()
+        .find_by_test_id("desktop-sidebar")
+        .expect("desktop-sidebar");
 
+    // 1. Host scroll updates the 100k recycled viewport in place (0 remounted panes, sidebar untouched).
     let mut scroll = EventBatchBuf::new();
     scroll.push_scroll(
         SurfaceId::ROOT,
@@ -124,16 +228,71 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
         module.state_snapshot().current.stream.scroll_offset_y,
         4_000
     );
-    assert_renders(
-        "host scroll",
-        probe.take(),
-        &[
-            ("Stream100kPanel", 1),
-            ("TimeTravelCard", 1),
-            ("WorkspaceHeader", 1),
-        ],
-    );
+    {
+        let store = module.surface().store();
+        let changes = module.surface().last_changes();
+        // Scrolling away from y=0 adds only the top-overscan slots inside `stream-viewport`.
+        let viewport = store
+            .find_by_test_id("stream-viewport")
+            .expect("stream-viewport");
+        let vp_nodes = subtree_ids(store, viewport);
+        assert!(
+            changes.created.iter().all(|id| vp_nodes.contains(id)),
+            "host scroll may only add overscan slots inside stream-viewport"
+        );
+        assert_subtrees_untouched(
+            "host scroll (initial overscan)",
+            store,
+            changes,
+            &[
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "studio-sync-telemetry",
+            ],
+        );
+    }
 
+    // Steady-state scroll (both top & bottom overscan active) recycles every slot with 0 churn!
+    let mut scroll2 = EventBatchBuf::new();
+    scroll2.push_scroll(
+        SurfaceId::ROOT,
+        ROOT_NODE_ID,
+        TimestampUs(2_000),
+        0.0,
+        400_000.0,
+        960.0,
+        2_000_000.0,
+    );
+    assert!(module.dispatch_events(scroll2.as_validated()));
+    let _ = module.render(FrameId(3));
+    assert_eq!(
+        module.state_snapshot().current.stream.scroll_offset_y,
+        400_000
+    );
+    {
+        let store = module.surface().store();
+        let changes = module.surface().last_changes();
+        assert!(
+            changes.created.is_empty() && changes.removed.is_empty(),
+            "steady-state recycled 100k stream scroll must create/remove 0 nodes (created={}, removed={})",
+            changes.created.len(),
+            changes.removed.len()
+        );
+        assert_subtrees_untouched(
+            "host scroll (steady-state recycle)",
+            store,
+            changes,
+            &[
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "studio-sync-telemetry",
+            ],
+        );
+    }
+
+    // 2. Host theme push updates the mounted surface in place without recreating root or sidebar.
     let os = module.state_snapshot().system_env.theme;
     let flipped = if os.color_scheme == Some(ColorScheme::Dark) {
         ColorScheme::Light
@@ -151,18 +310,18 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
         nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
         &raw_theme,
     ));
-    let _ = module.render(FrameId(3));
-    let renders = probe.take();
-    assert!(
-        renders.contains_key("StudioShell"),
-        "the theme change must repaint the shell: {renders:?}"
-    );
-    assert!(
-        !renders.contains_key("StudioWorkspaceApp"),
-        "host events must not remount the surface root: {renders:?}"
-    );
+    let _ = module.render(FrameId(4));
 
     let store = module.surface().store();
+    let changes = module.surface().last_changes();
+    assert!(
+        changes.created.is_empty() && changes.removed.is_empty(),
+        "host theme change must update styles in place without remounting nodes"
+    );
+    assert!(
+        touched_ids(changes).contains(&root),
+        "host theme change must repaint workspace-root"
+    );
     assert_eq!(
         store.find_by_test_id("workspace-root"),
         Some(root),

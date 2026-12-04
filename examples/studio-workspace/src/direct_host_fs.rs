@@ -5,15 +5,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dioxus_core::try_consume_context;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_abi::NvModStatus;
-use nativeview_dioxus::DirectHostHandle;
+use nativeview_app::DirectHostHandle;
 use nativeview_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend,
     FilesystemBackend, SaveFileOptions,
 };
 use nativeview_host_services::ServiceSlots;
+use nativeview_reactive::{LocalSignal, ScopeId, try_use_context};
 
 use crate::direct_host::{copy_text, haptic_confirm_batch, haptic_selection};
 use crate::sdk::StudioHostServices;
@@ -182,24 +181,24 @@ struct ActiveFsOp {
 /// completion safety, and deterministic cancellation on unmount/unbind/`try_restore_state`.
 #[derive(Clone)]
 pub(crate) struct FsOpController {
-    busy: Signal<bool>,
+    busy: LocalSignal<bool>,
     inner: Rc<RefCell<(u64, Option<ActiveFsOp>)>>,
 }
 
 impl FsOpController {
     pub(crate) fn new() -> Self {
         Self {
-            busy: Signal::new(false),
+            busy: LocalSignal::new_in_scope(ScopeId::ROOT, false),
             inner: Rc::new(RefCell::new((1, None))),
         }
     }
 
     pub(crate) fn from_root() -> Option<Self> {
-        try_consume_context::<Self>()
+        try_use_context::<Self>()
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        *self.busy.read()
+        self.busy.get()
     }
 
     fn begin_op(&self, owner: FsOpOwner) -> Option<u64> {
@@ -215,8 +214,7 @@ impl FsOpController {
             req_id: None,
         });
         drop(st);
-        let mut sig = self.busy;
-        sig.set(true);
+        self.busy.set(true);
         Some(op_gen)
     }
 
@@ -230,8 +228,7 @@ impl FsOpController {
         } else {
             st.1 = None;
             drop(st);
-            let mut sig = self.busy;
-            sig.set(false);
+            self.busy.set(false);
         }
     }
 
@@ -250,8 +247,7 @@ impl FsOpController {
         }
         st.1 = None;
         drop(st);
-        let mut sig = self.busy;
-        sig.set(false);
+        self.busy.set(false);
         true
     }
 
@@ -284,8 +280,7 @@ impl FsOpController {
             }
             st.1.take().and_then(|a| a.req_id)
         };
-        let mut sig = self.busy;
-        let _ = sig.try_write().map(|mut g| *g = false);
+        let _ = self.busy.try_set(false);
         Some(req_id)
     }
 
@@ -370,7 +365,7 @@ fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NvModStatus>) {
     let Some(store) = StudioStore::from_root() else {
         return;
     };
-    let (host, services) = (nativeview_dioxus::try_use_direct_host(), store.services());
+    let (host, services) = (nativeview_app::try_use_direct_host(), store.services());
     match res {
         Ok(paths) if !paths.is_empty() => match read_markdown_file_bounded(&paths[0]) {
             Ok(content) => {
@@ -408,7 +403,7 @@ fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String
     let Some(store) = StudioStore::from_root() else {
         return;
     };
-    let (host, services) = (nativeview_dioxus::try_use_direct_host(), store.services());
+    let (host, services) = (nativeview_app::try_use_direct_host(), store.services());
     match res {
         Ok(Some(path)) => match write_markdown_file(&path, &markdown) {
             Ok(()) => {

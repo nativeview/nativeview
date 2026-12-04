@@ -1,22 +1,21 @@
-//! Deep portable integration & render-scope tests for Aether Studio's `nativeview-sync` + `nativeview-sync-dioxus`
-//! multiplayer migration:
-//! 1. 30 Hz remote cursor moves re-render ONLY `RemoteCursorsOverlay` (0 re-renders on
-//!    `StudioShell`, `WorkspaceHeader`, `OnlineRoster`, `LiveCollabBar`, `SyncCard`).
+//! Deep portable integration & fine-grained isolation tests for Aether Studio's `nativeview-sync` +
+//! `nativeview-sync-view` multiplayer architecture:
+//! 1. 30 Hz remote cursor moves mutate ONLY `remote-cursor-<peer>` in place (0 created/removed
+//!    nodes, 0 mutations on `desktop-sidebar`, `collab-online-roster`, `collab-live-bar`,
+//!    `studio-sync-telemetry`, `board-list`). Local cursor moves produce an empty `ChangeSet`.
 //! 2. Interactive `LiveCollabBar` (`use_synced_state`, `use_synced_list`, `use_synced_counter`,
-//!    `<LiveSlot>`, `<LiveInputSlot>`) + offline-edit/partition/heal `SyncDigest` convergence
-//!    across two live `StudioWorkspaceApp` surfaces + instant reliable `PeerLeft` eviction.
+//!    `LiveSlot`, `LiveInputSlot`) + offline-edit/partition/heal `SyncDigest` convergence across
+//!    two live `StudioWorkspaceApp` surfaces + instant reliable `PeerLeft` eviction.
 
 mod common;
 
-use nativeview_tables::TestIdExt;
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::render_probe::RenderProbe;
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_store::NodeStore;
+use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_studio_workspace::{
     SHARED_NOTES_KEY, STUDIO_ROOM_ID, StudioPeerMeta, WORKSPACE_TITLE_KEY, clear_pending_room,
     create_surface, set_pending_room,
@@ -25,11 +24,13 @@ use nativeview_sync::{
     AllowAllPolicy, OutboundChannel, OutboundPacket, PeerId, PresenceTickScratch, Room, RoomConfig,
     RoomStatus, SessionId, SyncClient, SyncFrame,
 };
-use nativeview_sync_dioxus::{ManualSyncClock, RoomHandle, Shared, SyncClock};
+use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
+use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Interaction, PointerEvents, TextContent, Transform};
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+use nv_runtime::RuntimeApp;
 
-use common::{register_studio_tables};
+use common::register_studio_tables;
 
 fn collect_all_text(store: &NodeStore) -> String {
     let mut out = String::new();
@@ -42,10 +43,31 @@ fn collect_all_text(store: &NodeStore) -> String {
     out
 }
 
+fn subtree_ids(store: &NodeStore, root: NodeId) -> HashSet<NodeId> {
+    let mut ids = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if ids.insert(id) {
+            stack.extend_from_slice(store.children(id));
+        }
+    }
+    ids
+}
+
+fn touched_ids(changes: &ChangeSet) -> HashSet<NodeId> {
+    let mut set: HashSet<NodeId> = changes.touched.iter().copied().collect();
+    for t in changes.tables() {
+        for (id, _) in t.iter() {
+            set.insert(id);
+        }
+    }
+    set
+}
+
 fn mount_studio_with_room(
     room: RoomHandle,
     meta: StudioPeerMeta,
-) -> (DioxusSurface, HeadlessBackend) {
+) -> (ReactiveRuntimeApp, HeadlessBackend) {
     register_studio_tables();
     set_pending_room(room, meta, "Test Hub");
     let mut surface = create_surface(SurfaceId::ROOT);
@@ -61,23 +83,30 @@ fn mount_studio_with_room(
     surface.reconcile(FrameId(1));
     clear_pending_room();
     headless
-        .commit(surface.store(), surface.last_changes())
+        .commit(surface.surface().store(), surface.surface().last_changes())
         .expect("initial commit");
     (surface, headless)
 }
 
-fn pump_surface(surface: &mut DioxusSurface, headless: &mut HeadlessBackend, frame: &mut u64) {
+fn pump_surface(
+    surface: &mut ReactiveRuntimeApp,
+    headless: &mut HeadlessBackend,
+    frame: &mut u64,
+) -> bool {
     let waker = std::task::Waker::noop();
+    let mut ran = false;
     for _ in 0..8 {
         if !surface.poll_work(waker) {
             break;
         }
+        ran = true;
         *frame += 1;
         surface.reconcile(FrameId(*frame));
         headless
-            .commit(surface.store(), surface.last_changes())
+            .commit(surface.surface().store(), surface.surface().last_changes())
             .expect("pump commit");
     }
+    ran
 }
 
 fn pump_room_between_peers(
@@ -175,22 +204,32 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     assert_eq!(room2.online_count(), 2);
 
     // Verify LiveSlot (Output) and LiveInputSlot (Input) StreamBoundary rows exist in Studio.
-    let out_slot = s1.store().find_by_test_id("collab-live-output").expect("collab-live-output");
-    let in_slot = s1.store().find_by_test_id("collab-live-input").expect("collab-live-input");
+    let out_slot = s1
+        .surface()
+        .store()
+        .find_by_test_id("collab-live-output")
+        .expect("collab-live-output");
+    let in_slot = s1
+        .surface()
+        .store()
+        .find_by_test_id("collab-live-input")
+        .expect("collab-live-input");
     assert_eq!(
-        s1.store()
+        s1.surface()
+            .store()
             .try_row::<StreamBoundary>(out_slot)
             .and_then(|b| b.slot_role()),
         Some(StreamSlotRole::Output)
     );
     assert_eq!(
-        s1.store()
+        s1.surface()
+            .store()
             .try_row::<StreamBoundary>(in_slot)
             .and_then(|b| b.slot_role()),
         Some(StreamSlotRole::Input)
     );
 
-    // 1. 30 Hz remote cursor moves from Bob MUST re-render ONLY `RemoteCursorsOverlay` on Alice.
+    // 1. 30 Hz remote cursor moves from Bob MUST mutate ONLY `remote-cursor-2` on Alice.
     room2.set_local_cursor(120.0, 240.0);
     clock.set(11_000);
     pump_room_between_peers(
@@ -200,49 +239,51 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
         11_000,
     );
     pump_surface(&mut s1, &mut h1, &mut f1);
-    let overlay_node =
-        s1.store().find_by_test_id("remote-cursors-overlay").expect("remote-cursors-overlay");
-    let cursor_node = s1.store().find_by_test_id("remote-cursor-2")
+    let overlay_node = s1
+        .surface()
+        .store()
+        .find_by_test_id("remote-cursors-overlay")
+        .expect("remote-cursors-overlay");
+    let cursor_node = s1
+        .surface()
+        .store()
+        .find_by_test_id("remote-cursor-2")
         .expect("Alice must render Bob's remote cursor overlay node");
     assert_eq!(
-        s1.store()
+        s1.surface()
+            .store()
             .try_row::<Interaction>(overlay_node)
             .and_then(|i| i.pointer_events()),
         Some(PointerEvents::None),
         "RemoteCursorsOverlay container must set PointerEvents::None"
     );
     assert_eq!(
-        s1.store()
+        s1.surface()
+            .store()
             .try_row::<Interaction>(cursor_node)
             .and_then(|i| i.pointer_events()),
         Some(PointerEvents::None),
         "Remote cursor pill must set PointerEvents::None"
     );
     let tf = s1
+        .surface()
         .store()
         .try_row::<Transform>(cursor_node)
         .expect("Remote cursor pill must position via Transform::translate (0 CSS rule churn)");
     assert!((tf.translate_x() - 120.0).abs() < 0.5 && (tf.translate_y() - 240.0).abs() < 0.5);
 
-    // Local cursor moves on Alice MUST NOT bump remote cursor signals or re-render RemoteCursorsOverlay!
-    let local_probe = RenderProbe::start();
+    // Local cursor moves on Alice MUST NOT wake or mutate ANY node on Alice's surface!
     for step in 1..=10u64 {
         room1.set_local_cursor(50.0 + step as f32 * 5.0, 80.0 + step as f32 * 3.0);
-        pump_surface(&mut s1, &mut h1, &mut f1);
+        let ran = pump_surface(&mut s1, &mut h1, &mut f1);
+        assert!(
+            !ran || s1.surface().last_changes().is_empty(),
+            "Local cursor moves must cause 0 surface mutations"
+        );
     }
-    let local_renders: BTreeMap<&str, u32> = local_probe.take().into_iter().collect();
-    assert_eq!(
-        local_renders.get("RemoteCursorsOverlay").copied().unwrap_or(0),
-        0,
-        "Local cursor moves must cause 0 RemoteCursorsOverlay re-renders: {local_renders:?}"
-    );
-    assert_eq!(
-        local_renders.get("StudioShell").copied().unwrap_or(0),
-        0,
-        "Local cursor moves must cause 0 StudioShell re-renders: {local_renders:?}"
-    );
 
-    let probe = RenderProbe::start();
+    // 30 Hz remote cursor burst: in-place `Transform` updates on `remote-cursor-2` ONLY!
+    let mut cursor_updates = 0u32;
     for step in 1..=10u64 {
         let ts = 11_000 + step * 40;
         clock.set(ts);
@@ -253,29 +294,52 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
             &[(sid1, &room1, false), (sid2, &room2, false)],
             ts,
         );
-        pump_surface(&mut s1, &mut h1, &mut f1);
+        if pump_surface(&mut s1, &mut h1, &mut f1) {
+            let store = s1.surface().store();
+            let changes = s1.surface().last_changes();
+            assert!(
+                changes.created.is_empty() && changes.removed.is_empty(),
+                "30 Hz remote cursor updates must mutate existing pill in place (0 remounts)"
+            );
+            let touched = touched_ids(changes);
+            if touched.contains(&cursor_node) {
+                cursor_updates += 1;
+            }
+            for forbidden in [
+                "desktop-sidebar",
+                "collab-online-roster",
+                "collab-live-bar",
+                "studio-sync-telemetry",
+                "board-list",
+            ] {
+                if let Some(root) = store.find_by_test_id(forbidden) {
+                    let overlap: Vec<NodeId> = subtree_ids(store, root)
+                        .into_iter()
+                        .filter(|id| touched.contains(id))
+                        .collect();
+                    assert!(
+                        overlap.is_empty(),
+                        "{forbidden} MUST NOT mutate during 30 Hz remote cursor ticks: {overlap:?}"
+                    );
+                }
+            }
+        }
     }
-    let renders: BTreeMap<&str, u32> = probe.take().into_iter().collect();
     assert!(
-        renders.get("RemoteCursorsOverlay").copied().unwrap_or(0) >= 5,
-        "RemoteCursorsOverlay must repaint on 30 Hz cursor moves: {renders:?}"
+        cursor_updates >= 5,
+        "remote-cursor-2 must update on 30 Hz cursor moves (got {cursor_updates})"
     );
-    for forbidden in [
-        "StudioWorkspaceApp",
-        "StudioShell",
-        "CenterWorkspace",
-        "WorkspaceHeader",
-        "OnlineRoster",
-        "LiveCollabBar",
-        "SyncCard",
-        "BoardView",
-    ] {
-        assert_eq!(
-            renders.get(forbidden).copied().unwrap_or(0),
-            0,
-            "{forbidden} MUST NOT re-render during 30 Hz remote cursor ticks: {renders:?}"
-        );
-    }
+    let tf_end = s1
+        .surface()
+        .store()
+        .try_row::<Transform>(cursor_node)
+        .expect("cursor transform after burst");
+    assert!(
+        (tf_end.translate_x() - 220.0).abs() < 0.5 && (tf_end.translate_y() - 290.0).abs() < 0.5,
+        "expected final cursor position (220, 290), got ({}, {})",
+        tf_end.translate_x(),
+        tf_end.translate_y()
+    );
 
     // 2. Partition Alice, perform concurrent offline edits on BOTH peers, heal -> convergence.
     let _ = room1.with_client_mut(|c| c.on_transport_lost());
@@ -303,7 +367,7 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     pump_surface(&mut s1, &mut h1, &mut f1);
     pump_surface(&mut s2, &mut h2, &mut f2);
     assert!(
-        !collect_all_text(s2.store()).contains("Alice Offline Note"),
+        !collect_all_text(s2.surface().store()).contains("Alice Offline Note"),
         "while partitioned, Bob must not see Alice's offline note"
     );
 
@@ -320,15 +384,21 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
         pump_surface(&mut s1, &mut h1, &mut f1);
         pump_surface(&mut s2, &mut h2, &mut f2);
     }
-    let text1 = collect_all_text(s1.store());
-    let text2 = collect_all_text(s2.store());
+    let text1 = collect_all_text(s1.surface().store());
+    let text2 = collect_all_text(s2.surface().store());
     for expected in [
         "Converged After Partition",
         "Alice Offline Note",
         "Bob Concurrent Note",
     ] {
-        assert!(text1.contains(expected), "Alice missing '{expected}': {text1}");
-        assert!(text2.contains(expected), "Bob missing '{expected}': {text2}");
+        assert!(
+            text1.contains(expected),
+            "Alice missing '{expected}': {text1}"
+        );
+        assert!(
+            text2.contains(expected),
+            "Bob missing '{expected}': {text2}"
+        );
     }
 
     // 3. Bob disconnects cleanly (PeerLeft on reliable stream) -> instant ghost cursor eviction.
@@ -343,12 +413,16 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     pump_surface(&mut s1, &mut h1, &mut f1);
     assert_eq!(room1.online_count(), 1);
     assert!(
-        s1.store().find_by_test_id("remote-cursor-2").is_none(),
+        s1.surface().store().find_by_test_id("remote-cursor-2").is_none(),
         "PeerLeft must immediately evict Bob's ghost cursor without waiting for TTL"
     );
 
-    let toggle_btn = s1.store().find_by_test_id("sync-toggle-offline").expect("sync-toggle-offline");
+    let toggle_btn = s1
+        .surface()
+        .store()
+        .find_by_test_id("sync-toggle-offline")
+        .expect("sync-toggle-offline");
     let mut batch = EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, toggle_btn, TimestampUs(14_000), 10.0, 10.0);
-    assert!(s1.dispatch_events(batch.as_validated()));
+    assert!(RuntimeApp::dispatch_events(&mut s1, batch.as_validated()));
 }

@@ -560,7 +560,9 @@ pub fn render_module_frame(
     frame_no: u64,
 ) {
     let bytes = module.render(FrameId(frame_no)).to_vec();
-    rep.submit_nv02_frame(&bytes).expect("submit frame");
+    if !bytes.is_empty() {
+        rep.submit_nv02_frame(&bytes).expect("submit frame");
+    }
 }
 
 pub fn press_test_id(

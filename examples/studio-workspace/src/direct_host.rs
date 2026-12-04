@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dioxus_core::{Element, provide_root_context, try_consume_context, use_hook};
 use nativeview_abi::HostServiceId;
+use nativeview_app::{DirectHostHandle, use_direct_event, use_direct_host};
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
@@ -15,8 +15,6 @@ use nativeview_desktop_menu::{
     DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
 use nativeview_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
@@ -24,6 +22,7 @@ use nativeview_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
     NV_MOD_LINKING_SERVICE_ID, validate_linking_url,
 };
+use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope, try_use_context};
 #[cfg(feature = "secure-store")]
 use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
 #[cfg(feature = "secure-store")]
@@ -34,6 +33,7 @@ use nativeview_system_env::{
     NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot,
     decode_system_env_locale_changed, decode_system_env_theme_changed,
 };
+use nativeview_view::{View, component};
 
 #[cfg(feature = "filesystem")]
 pub use crate::direct_host_fs::{
@@ -443,7 +443,11 @@ impl LaunchUrlSync {
     /// The current surface's record, provided at its root on first use (call inside any scope of
     /// the surface; a rebuilt surface starts with a fresh record).
     pub(crate) fn from_root() -> Self {
-        try_consume_context().unwrap_or_else(|| provide_root_context(Self::default()))
+        try_use_context::<Self>().unwrap_or_else(|| {
+            let v = Self::default();
+            provide_context_in_scope(ScopeId::ROOT, v.clone());
+            v
+        })
     }
 
     /// Records `rev` (or the unbound state) as already synced.
@@ -473,35 +477,38 @@ pub(crate) fn release_host_bound_state() {
 /// Zero-render root hook component subscribing to `NV_IFACE_DIRECT_HOST = 6` events and
 /// coordinating `binding_revision()` cleanup without subscribing `StudioShell` or views.
 #[component]
-pub(crate) fn StudioDirectHostBridge() -> Element {
+pub(crate) fn StudioDirectHostBridge() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
     let services = store.services();
 
     #[cfg(feature = "filesystem")]
-    use_hook(|| provide_root_context(FsOpController::new()));
-    let url_sync = use_hook(LaunchUrlSync::from_root);
+    provide_context_in_scope(ScopeId::ROOT, FsOpController::new());
+    let url_sync = LaunchUrlSync::from_root();
 
-    let last_rev = use_hook(|| Rc::new(Cell::new(None::<u64>)));
-    let current_rev = host.binding_revision();
-    let prev_rev = last_rev.replace(Some(current_rev));
-    if prev_rev != Some(current_rev) {
-        if prev_rev.is_some() {
-            release_host_bound_state();
-        }
-        if host.peek_env().is_none() {
-            url_sync.record(None);
-        } else if url_sync.mark(current_rev) {
-            let pending = drain_pending_urls(Some(&host), Some(services.slots()));
-            if !pending.is_empty() {
-                store.update(|st| {
-                    for url in &pending {
-                        let _ = apply_launch_url(st, url);
-                    }
-                });
+    let last_rev = Rc::new(Cell::new(None::<u64>));
+    let host_for_rev = host.clone();
+    create_effect(move || {
+        let current_rev = host_for_rev.binding_revision();
+        let prev_rev = last_rev.replace(Some(current_rev));
+        if prev_rev != Some(current_rev) {
+            if prev_rev.is_some() {
+                release_host_bound_state();
+            }
+            if host_for_rev.peek_env().is_none() {
+                url_sync.record(None);
+            } else if url_sync.mark(current_rev) {
+                let pending = drain_pending_urls(Some(&host_for_rev), Some(services.slots()));
+                if !pending.is_empty() {
+                    store.update(|st| {
+                        for url in &pending {
+                            let _ = apply_launch_url(st, url);
+                        }
+                    });
+                }
             }
         }
-    }
+    });
 
     let dispatch = move |svc: HostServiceId, ev_id: u32, payload: &[u8]| {
         let services = store.services();
@@ -524,6 +531,4 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
         let d = dispatch.clone();
         use_direct_event(svc, ev_id, move |payload| d(svc, ev_id, payload));
     }
-
-    rsx! {}
 }

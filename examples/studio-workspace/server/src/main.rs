@@ -22,8 +22,8 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use nativeview_sync::{RoomConfig, RoomId};
 use nativeview_sync_server::{
-    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostAppFactory, UiHostPool,
-    UiHostPoolConfig,
+    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostPool, UiHostPoolConfig,
+    ViewUiHostAppFactory,
 };
 use nativeview_wire::{NvWireServer, NvWireServerConfig, generate_bearer_token};
 use tokio::net::TcpListener;
@@ -194,7 +194,7 @@ async fn run() -> Result<(), String> {
     })
     .map_err(|e| format!("failed to initialize UiHostPool: {e}"))?;
 
-    let app_factory: UiHostAppFactory = Arc::new(make_studio_live_room_surface);
+    let app_factory: ViewUiHostAppFactory = Arc::new(make_studio_live_room_surface);
     let thin_factory = Arc::clone(&app_factory);
     let expected_tok = token.clone();
     let expected_thin = thin_token.clone();
@@ -223,7 +223,7 @@ async fn run() -> Result<(), String> {
             Some(ui_pool.clone()),
             SyncWireServerConfig::default()
                 .with_presence_tick_interval(Duration::from_millis(25))
-                .with_thin_client_selector(Arc::new(move |info| {
+                .with_view_thin_client_selector(Arc::new(move |info| {
                     (info.bearer_token == thin_tok_match)
                         .then(|| (room_id, Arc::clone(&thin_factory)))
                 })),

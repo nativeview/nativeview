@@ -106,7 +106,7 @@ fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() 
     ));
 
     // `open_external_url` scheme validation blocks unsafe schemes BEFORE hitting host FFI.
-    let dh = Some(module.surface().direct_host());
+    let dh = Some(module.direct_host());
     let slots = Some(module.host_services().slots());
     assert!(direct_host::open_external_url(dh, slots, STUDIO_EXTERNAL_DOCS_URL).is_ok());
     assert!(

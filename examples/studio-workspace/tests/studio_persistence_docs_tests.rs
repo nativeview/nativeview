@@ -22,7 +22,7 @@ use nativeview_studio_workspace::{
 #[test]
 fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_list() {
     let mut h = MultiBackendHarness::new(960.0, 640.0);
-    let store = h.surface.store();
+    let store = h.surface.surface().store();
 
     let board_images: Vec<_> = live_node_ids(store)
         .into_iter()
@@ -73,11 +73,13 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
         .expect("Canvas node in Metrics view");
     let canvas_row = h
         .surface
+        .surface()
         .store()
         .try_row::<Canvas>(canvas_id)
         .expect("Canvas table row");
     let dl = h
         .surface
+        .surface()
         .store()
         .resource::<DrawList>(canvas_row.draw_list())
         .expect("Canvas DrawList resource");

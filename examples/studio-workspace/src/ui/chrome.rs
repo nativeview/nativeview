@@ -3,81 +3,85 @@
 //! - Desktop fixed left sidebar (`SizeClass::Medium` / `SizeClass::Expanded`)
 //! - Synchronized `nativeview-router` Back/Forward route bar with `nativeview-clipboard` deep-link URL copy
 //!
-//! Subscriptions stay at the leaves: the pane shells read only the style; the tab list reads
-//! `nav` + `counts`, the Studio toggle `chrome`, and the route bar `route`, so typing, scrolling,
-//! creating content, or toggling the panel never re-renders an unrelated pane.
+//! Fine-grained reactive closures subscribe only at the leaves: the tab list reads `nav` + `counts`,
+//! the Studio toggle reads `chrome`, and the route bar reads `route`, so typing, scrolling,
+//! creating content, or toggling the panel never remounts an unrelated pane.
 
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::use_direct_host;
+use nativeview_app::use_direct_host;
 use nativeview_router::Routable;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState, WhiteSpace};
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
+use nativeview_view::{AriaProps, Node, Prop, Show, Text, View, component, view};
 
 use crate::direct_host;
 use crate::state::{ActiveView, HOST_SURFACES};
 use crate::theme::badge_min_w;
 use crate::ui::store::{NavCounts, use_studio};
 use crate::ui::style::{
-    StudioStyle, StudioStyleExt, badge_dims, fixed_dims, min_w_dims, row_between, row_center,
-    text_style, use_studio_style,
+    StudioStyle, StudioStyleExt, badge_dims, fixed_dims, min_w_dims, pressable_mod, row_between,
+    row_center, text_style, use_studio_style,
 };
 
-struct NavItem {
+struct NavSpec {
     view: ActiveView,
     test_id: &'static str,
     label: &'static str,
-    count: String,
+    count: fn(&NavCounts) -> String,
 }
 
-fn nav_items(c: &NavCounts) -> [NavItem; 8] {
-    let item = |view, test_id, label, count: String| NavItem {
-        view,
-        test_id,
-        label,
-        count,
-    };
-    [
-        item(ActiveView::Board, "nav-board", "Board", c.tasks.to_string()),
-        item(
-            ActiveView::ChannelEngineering,
-            "nav-engineering",
-            "# engineering",
-            c.eng_messages.to_string(),
-        ),
-        item(
-            ActiveView::ChannelDesign,
-            "nav-design",
-            "# design-sync",
-            c.design_messages.to_string(),
-        ),
-        item(ActiveView::Docs, "nav-docs", "Docs", c.docs.to_string()),
-        item(
-            ActiveView::Workbench,
-            "nav-workbench",
-            "Workbench",
-            HOST_SURFACES.len().to_string(),
-        ),
-        item(
-            ActiveView::Stream100k,
-            "nav-stream",
-            "100k Stream",
-            "100k".into(),
-        ),
-        item(
-            ActiveView::Islands,
-            "nav-islands",
-            "Islands",
-            c.island_cards.to_string(),
-        ),
-        item(
-            ActiveView::Metrics,
-            "nav-metrics",
-            "Metrics",
-            c.stress_rows.to_string(),
-        ),
-    ]
-}
+const NAV_SPECS: [NavSpec; 8] = [
+    NavSpec {
+        view: ActiveView::Board,
+        test_id: "nav-board",
+        label: "Board",
+        count: |c| c.tasks.to_string(),
+    },
+    NavSpec {
+        view: ActiveView::ChannelEngineering,
+        test_id: "nav-engineering",
+        label: "# engineering",
+        count: |c| c.eng_messages.to_string(),
+    },
+    NavSpec {
+        view: ActiveView::ChannelDesign,
+        test_id: "nav-design",
+        label: "# design-sync",
+        count: |c| c.design_messages.to_string(),
+    },
+    NavSpec {
+        view: ActiveView::Docs,
+        test_id: "nav-docs",
+        label: "Docs",
+        count: |c| c.docs.to_string(),
+    },
+    NavSpec {
+        view: ActiveView::Workbench,
+        test_id: "nav-workbench",
+        label: "Workbench",
+        count: |_| HOST_SURFACES.len().to_string(),
+    },
+    NavSpec {
+        view: ActiveView::Stream100k,
+        test_id: "nav-stream",
+        label: "100k Stream",
+        count: |_| "100k".into(),
+    },
+    NavSpec {
+        view: ActiveView::Islands,
+        test_id: "nav-islands",
+        label: "Islands",
+        count: |c| c.island_cards.to_string(),
+    },
+    NavSpec {
+        view: ActiveView::Metrics,
+        test_id: "nav-metrics",
+        label: "Metrics",
+        count: |c| c.stress_rows.to_string(),
+    },
+];
 
 fn count_badge_style(s: &StudioStyle, label: &str) -> TypedStyle {
     s.compact_control(
@@ -94,256 +98,319 @@ fn NavTab(
     view: ActiveView,
     test_id: &'static str,
     label: &'static str,
-    count: String,
-    active: bool,
+    count_fn: fn(&NavCounts) -> String,
     padding: u32,
-) -> Element {
-    nativeview_dioxus::render_probe::record_render("NavTab");
+) -> impl View {
     let store = use_studio();
-    let s = use_studio_style();
-    let bvar = if active {
-        BadgeVariant::Accent
-    } else {
-        BadgeVariant::Neutral
-    };
-    let badge_style = count_badge_style(&s, &count);
-    rsx! {
-        pressable {
-            test_id: "{test_id}",
-            accessibility_role: "tab",
-            aria_selected: if active { "true" } else { "false" },
-            nv_style: row_between()
+    let is_active = move || store.nav.with(|n| n.active_view == view);
+    let count_str = move || store.counts.with(|c| count_fn(&c.counts));
+
+    Node::new()
+        .test_id(test_id)
+        .with(pressable_mod())
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Tab)
+                .selected(move || {
+                    Some(if is_active() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }),
+        )
+        .style(move || {
+            let s = use_studio_style();
+            let active = is_active();
+            row_between()
                 .height_px(28.0)
                 .padding_x(padding as f32)
                 .bg(s.control_bg(active))
                 .radius(s.m.button_radius as f32)
-                .outline(s.control(active)),
-            onpress: move |_| store.update(|st| st.select_view(view)),
-            text { nv_style: text_style(s.control_fg(active), 11.0), "{label}" }
-            Badge { label: count, variant: bvar, nv_style: Some(badge_style) }
-        }
-    }
+                .outline(s.control(active))
+        })
+        .on_press(move |_| store.update(|st| st.select_view(view)))
+        .child(
+            Text(label).style(move || {
+                let s = use_studio_style();
+                text_style(s.control_fg(is_active()), 11.0)
+            }),
+        )
+        .child(view! {
+            Badge(
+                label: count_str,
+                variant: move || if is_active() { BadgeVariant::Accent } else { BadgeVariant::Neutral },
+                nv_style: move || {
+                    let s = use_studio_style();
+                    let cnt = count_str();
+                    count_badge_style(&s, &cnt)
+                },
+            )
+        })
 }
 
-/// The view tabs with their badge counts: the only chrome part subscribed to `counts`.
+/// The 8 static view tabs with reactive active states and badge counts.
 #[component]
-fn NavTabList(padding: u32) -> Element {
-    nativeview_dioxus::render_probe::record_render("NavTabList");
-    let store = use_studio();
-    let active_view = store.nav.read().active_view;
-    let items = nav_items(&store.counts.read().counts);
-    rsx! {
-        for item in items {
-            NavTab {
-                key: "{item.test_id}",
-                view: item.view,
-                test_id: item.test_id,
-                label: item.label,
-                active: active_view == item.view,
-                count: item.count,
-                padding,
+fn NavTabList(padding: u32) -> impl View {
+    NAV_SPECS
+        .iter()
+        .map(|spec| {
+            view! {
+                NavTab(
+                    view: spec.view,
+                    test_id: spec.test_id,
+                    label: spec.label,
+                    count_fn: spec.count,
+                    padding: padding,
+                )
             }
-        }
-    }
+        })
+        .collect::<Vec<_>>()
 }
 
 /// Mobile portrait top bar plus its collapsible navigation drawer.
 #[component]
-pub(crate) fn MobileChrome() -> Element {
-    nativeview_dioxus::render_probe::record_render("MobileChrome");
+pub(crate) fn MobileChrome() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let s = use_studio_style();
-    let nav = store.nav.read();
-    let (nav_open, studio_open) = (nav.mobile_nav_open, nav.mobile_studio_open);
-    drop(nav);
 
-    let pill = |w: f32, active: Option<bool>| {
+    let pill = move |w: f32, active: Option<bool>| {
+        let s = use_studio_style();
         s.compact_control(min_w_dims(w, 26.0), 8, s.m.pill_radius, active)
             .white_space(WhiteSpace::NoWrap)
     };
-    let mnav_lbl = if nav_open { "Close" } else { "Menu" };
-    let mstudio_lbl = if studio_open {
-        "Studio ON"
-    } else {
-        "Studio OFF"
-    };
 
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "mobile-top-bar",
-            nv_style: row_between()
-                .height_px(42.0)
-                .padding_x(10.0)
-                .bg(s.t.surface.base)
-                .outline(s.panel()),
-            view {
-                nv_style: row_center(8.0),
-                Button {
+            style: move || {
+                let s = use_studio_style();
+                row_between()
+                    .height_px(42.0)
+                    .padding_x(10.0)
+                    .bg(s.t.surface.base)
+                    .outline(s.panel())
+            },
+        ) {
+            Node(style: row_center(8.0)) {
+                Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    test_id: Some("mobile-toggle-nav".into()),
-                    nv_style: Some(pill(52.0, Some(nav_open))),
-                    on_press: move |_| store.update(|st| st.toggle_mobile_nav()),
-                    "{mnav_lbl}"
+                    test_id: "mobile-toggle-nav",
+                    nv_style: move || {
+                        let open = store.nav.with(|n| n.mobile_nav_open);
+                        pill(52.0, Some(open))
+                    },
+                    on_press: move |()| store.update(|st| st.toggle_mobile_nav()),
+                ) {
+                    Text(move || {
+                        if store.nav.with(|n| n.mobile_nav_open) {
+                            "Close"
+                        } else {
+                            "Menu"
+                        }
+                    })
                 }
-                text { nv_style: text_style(s.t.text.link, 13.0), "AETHER" }
+                Text(
+                    "AETHER",
+                    style: move || text_style(use_studio_style().t.text.link, 13.0),
+                )
             }
-            view {
-                nv_style: row_center(6.0),
-                Button {
+            Node(style: row_center(6.0)) {
+                Button(
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    test_id: Some("btn-new-task".into()),
-                    nv_style: Some(pill(58.0, None)),
-                    on_press: move |_| {
+                    test_id: "btn-new-task",
+                    nv_style: move || pill(58.0, None),
+                    on_press: move |()| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
                         direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
                     },
-                    "+ Task"
+                ) {
+                    Text("+ Task")
                 }
-                Button {
+                Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    test_id: Some("btn-toggle-studio".into()),
-                    nv_style: Some(pill(72.0, Some(studio_open))),
-                    on_press: move |_| store.update(|st| st.toggle_studio_panel()),
-                    "{mstudio_lbl}"
+                    test_id: "btn-toggle-studio",
+                    nv_style: move || {
+                        let open = store.nav.with(|n| n.mobile_studio_open);
+                        pill(72.0, Some(open))
+                    },
+                    on_press: move |()| store.update(|st| st.toggle_studio_panel()),
+                ) {
+                    Text(move || {
+                        if store.nav.with(|n| n.mobile_studio_open) {
+                            "Studio ON"
+                        } else {
+                            "Studio OFF"
+                        }
+                    })
                 }
             }
         }
 
-        if nav_open {
-            Card {
-                variant: CardVariant::Outlined,
-                test_id: Some("mobile-nav-drawer".into()),
-                padding: Some(8.0),
-                gap: Some(5.0),
-                nv_style: Some(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .radius(0.0)
-                        .outline(s.card()),
-                ),
-                NavTabList { padding: 10 }
-            }
-        }
+        {Show::new(
+            move || store.nav.with(|n| n.mobile_nav_open),
+            || {
+                view! {
+                    Card(
+                        variant: CardVariant::Outlined,
+                        test_id: "mobile-nav-drawer",
+                        padding: 8.0,
+                        gap: 5.0,
+                        nv_style: move || {
+                            let s = use_studio_style();
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_shrink(0.0)
+                                .radius(0.0)
+                                .outline(s.card())
+                        },
+                    ) {
+                        NavTabList(padding: 10)
+                    }
+                }
+            },
+        )}
     }
 }
 
 /// The sidebar's docked-Studio toggle: the only sidebar part subscribed to `chrome`.
 #[component]
-fn StudioPanelToggle() -> Element {
-    nativeview_dioxus::render_probe::record_render("StudioPanelToggle");
+fn StudioPanelToggle() -> impl View {
     let store = use_studio();
-    let s = use_studio_style();
-    let studio_open = store.chrome.read().panel_open;
-    let studio_badge_text = if studio_open { "ON" } else { "OFF" };
-    let studio_badge_variant = if studio_open {
-        BadgeVariant::Accent
-    } else {
-        BadgeVariant::Neutral
-    };
-    let studio_badge_style = count_badge_style(&s, studio_badge_text);
-    rsx! {
-        pressable {
-            test_id: "btn-toggle-studio",
-            nv_style: row_between()
+    let studio_open = move || store.chrome.with(|c| c.panel_open);
+
+    Node::new()
+        .test_id("btn-toggle-studio")
+        .with(pressable_mod())
+        .style(move || {
+            let s = use_studio_style();
+            let open = studio_open();
+            row_between()
                 .height_px(30.0)
                 .padding_x(9.0)
-                .bg(s.control_bg(studio_open))
+                .bg(s.control_bg(open))
                 .radius(s.m.button_radius as f32)
-                .outline(s.control(studio_open)),
-            onpress: move |_| store.update(|st| st.toggle_studio_panel()),
-            text { nv_style: text_style(s.t.text.primary, 11.0), "NV Studio" }
-            Badge {
-                label: studio_badge_text.to_string(),
-                variant: studio_badge_variant,
-                nv_style: Some(studio_badge_style),
-            }
-        }
-    }
+                .outline(s.control(open))
+        })
+        .on_press(move |_| store.update(|st| st.toggle_studio_panel()))
+        .child(
+            Text("NV Studio").style(move || text_style(use_studio_style().t.text.primary, 11.0)),
+        )
+        .child(view! {
+            Badge(
+                label: move || if studio_open() { "ON" } else { "OFF" },
+                variant: move || if studio_open() { BadgeVariant::Accent } else { BadgeVariant::Neutral },
+                nv_style: move || {
+                    let s = use_studio_style();
+                    let txt = if studio_open() { "ON" } else { "OFF" };
+                    count_badge_style(&s, txt)
+                },
+            )
+        })
 }
 
 /// Desktop fixed left sidebar (style-only shell around the subscribed leaves).
 #[component]
-pub(crate) fn DesktopSidebar() -> Element {
-    nativeview_dioxus::render_probe::record_render("DesktopSidebar");
+pub(crate) fn DesktopSidebar() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let s = use_studio_style();
-    let new_task_style = s
-        .compact_control(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .height_px(30.0)
-                .min_height_px(30.0)
-                .flex_shrink(0.0),
-            6,
-            s.m.button_radius,
-            None,
-        )
-        .outline(s.row());
 
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "desktop-sidebar",
-            nv_style: TypedStyle::new()
-                .width_px(172.0)
-                .height_pct(100.0)
-                .flex_shrink(0.0)
-                .flex_col()
-                .padding(12.0)
-                .gap(8.0)
-                .bg(s.t.surface.base)
-                .outline(s.panel()),
-
-            Card {
+            style: move || {
+                let s = use_studio_style();
+                TypedStyle::new()
+                    .width_px(172.0)
+                    .height_pct(100.0)
+                    .flex_shrink(0.0)
+                    .flex_col()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .bg(s.t.surface.base)
+                    .outline(s.panel())
+            },
+        ) {
+            Card(
                 variant: CardVariant::Subtle,
-                padding: Some(8.0),
-                gap: Some(2.0),
-                nv_style: Some(s.card_surface(8, 2, s.t.surface.sunken, s.m.button_radius)),
-                text { nv_style: text_style(s.t.text.link, 15.0), "AETHER" }
-                text { nv_style: text_style(s.t.text.tertiary, 10.0), "LOCAL-FIRST | NV" }
+                padding: 8.0,
+                gap: 2.0,
+                nv_style: move || {
+                    let s = use_studio_style();
+                    s.card_surface(8, 2, s.t.surface.sunken, s.m.button_radius)
+                },
+            ) {
+                Text(
+                    "AETHER",
+                    style: move || text_style(use_studio_style().t.text.link, 15.0),
+                )
+                Text(
+                    "LOCAL-FIRST | NV",
+                    style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                )
             }
 
-            view {
-                accessibility_role: "tablist",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .flex_col()
-                    .gap(5.0)
-                    .outline(s.row()),
-                NavTabList { padding: 9 }
+            Node(
+                aria: AriaProps::new().role(AriaRole::TabList),
+                style: move || {
+                    let s = use_studio_style();
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_shrink(0.0)
+                        .flex_col()
+                        .gap(5.0)
+                        .outline(s.row())
+                },
+            ) {
+                NavTabList(padding: 9)
             }
 
-            view { nv_style: TypedStyle::new().width_pct(100.0).flex_1() }
+            Node(style: TypedStyle::new().width_pct(100.0).flex_1())
 
-            Separator {}
+            Separator()
 
-            view {
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_shrink(0.0)
-                    .flex_col()
-                    .gap(6.0)
-                    .outline(s.row()),
-                Button {
+            Node(
+                style: move || {
+                    let s = use_studio_style();
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_shrink(0.0)
+                        .flex_col()
+                        .gap(6.0)
+                        .outline(s.row())
+                },
+            ) {
+                Button(
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    test_id: Some("btn-new-task".into()),
-                    nv_style: Some(new_task_style),
-                    on_press: move |_| {
+                    test_id: "btn-new-task",
+                    nv_style: move || {
+                        let s = use_studio_style();
+                        s.compact_control(
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .height_px(30.0)
+                                .min_height_px(30.0)
+                                .flex_shrink(0.0),
+                            6,
+                            s.m.button_radius,
+                            None,
+                        )
+                        .outline(s.row())
+                    },
+                    on_press: move |()| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
                         direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
                     },
-                    "+ New Task"
+                ) {
+                    Text("+ New Task")
                 }
-                StudioPanelToggle {}
+                StudioPanelToggle()
             }
         }
     }
@@ -351,78 +418,89 @@ pub(crate) fn DesktopSidebar() -> Element {
 
 /// `nativeview-router` Back/Forward bar with the current path and a deep-link copy button.
 #[component]
-pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
-    nativeview_dioxus::render_probe::record_render("RouteNavBar");
+pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let s = use_studio_style();
-    let route = store.route.read();
-    let (can_back, can_forward) = (route.can_back, route.can_forward);
-    let route_bar_text = match &route.clipboard_notice {
-        Some(notice) if !compact_header => format!("{} | {notice}", route.route.to_path()),
-        _ => route.route.to_path(),
-    };
-    drop(route);
+    let compact_header = compact_header.into_copy();
 
-    let card = s.card();
-    let step_style = |enabled: bool| {
+    let step_style = move |enabled: bool| {
+        let s = use_studio_style();
+        let card = s.card();
         s.compact_control(fixed_dims(22.0, 20.0), 0, s.t.radius.sm as u32, None)
             .bg(s.t.surface.subtle)
             .border(1.0, card.color)
             .opacity(if enabled { 1.0 } else { 0.35 })
     };
-    let copy_url_lbl = if compact_header { "URL" } else { "Copy URL" };
-    let copy_url_w = if compact_header { 34.0 } else { 58.0 };
-    let copy_url_style = s
-        .compact_control(min_w_dims(copy_url_w, 20.0), 6, s.m.pill_radius, None)
-        .white_space(WhiteSpace::NoWrap)
-        .bg(s.t.surface.subtle)
-        .outline(s.control(true));
 
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "route-nav-bar",
-            nv_style: row_center(4.0)
-                .width_pct(100.0)
-                .flex_shrink(0.0)
-                .padding_xy(6.0, 3.0)
-                .bg(s.t.surface.sunken)
-                .radius(s.m.button_radius as f32)
-                .outline(card),
-            Button {
+            style: move || {
+                let s = use_studio_style();
+                row_center(4.0)
+                    .width_pct(100.0)
+                    .flex_shrink(0.0)
+                    .padding_xy(6.0, 3.0)
+                    .bg(s.t.surface.sunken)
+                    .radius(s.m.button_radius as f32)
+                    .outline(s.card())
+            },
+        ) {
+            Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
-                test_id: Some("nav-back".into()),
-                accessibility_label: Some("Navigate back".into()),
-                nv_style: Some(step_style(can_back)),
-                on_press: move |_| store.update(|st| {
-                    let _ = st.navigate_back();
-                }),
-                "<"
+                test_id: "nav-back",
+                accessibility_label: "Navigate back",
+                nv_style: move || step_style(store.route.with(|r| r.can_back)),
+                on_press: move |()| {
+                    store.update(|st| {
+                        let _ = st.navigate_back();
+                    });
+                },
+            ) {
+                Text("<")
             }
-            Button {
+            Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
-                test_id: Some("nav-forward".into()),
-                accessibility_label: Some("Navigate forward".into()),
-                nv_style: Some(step_style(can_forward)),
-                on_press: move |_| store.update(|st| {
-                    let _ = st.navigate_forward();
-                }),
-                ">"
+                test_id: "nav-forward",
+                accessibility_label: "Navigate forward",
+                nv_style: move || step_style(store.route.with(|r| r.can_forward)),
+                on_press: move |()| {
+                    store.update(|st| {
+                        let _ = st.navigate_forward();
+                    });
+                },
+            ) {
+                Text(">")
             }
-            text {
+            Text(
+                move || {
+                    let compact = compact_header.get();
+                    store.route.with(|route| match &route.clipboard_notice {
+                        Some(notice) if !compact => {
+                            format!("{} | {notice}", route.route.to_path())
+                        }
+                        _ => route.route.to_path(),
+                    })
+                },
                 test_id: "route-current-path",
-                nv_style: text_style(s.t.text.secondary, 10.0).flex_1(),
-                "{route_bar_text}"
-            }
-            Button {
+                style: move || text_style(use_studio_style().t.text.secondary, 10.0).flex_1(),
+            )
+            Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
-                test_id: Some("btn-copy-route-url".into()),
-                accessibility_label: Some("Copy deep-link route URL".into()),
-                nv_style: Some(copy_url_style),
-                on_press: move |_| {
+                test_id: "btn-copy-route-url",
+                accessibility_label: "Copy deep-link route URL",
+                nv_style: move || {
+                    let s = use_studio_style();
+                    let w = if compact_header.get() { 34.0 } else { 58.0 };
+                    s.compact_control(min_w_dims(w, 20.0), 6, s.m.pill_radius, None)
+                        .white_space(WhiteSpace::NoWrap)
+                        .bg(s.t.surface.subtle)
+                        .outline(s.control(true))
+                },
+                on_press: move |()| {
                     let services = store.services();
                     let ok = store.update(|st| {
                         st.copy_current_route_url(Some(&host), &services).is_ok()
@@ -431,7 +509,8 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
                         direct_host::haptic_selection(Some(&host), Some(services.slots()));
                     }
                 },
-                "{copy_url_lbl}"
+            ) {
+                Text(move || if compact_header.get() { "URL" } else { "Copy URL" })
             }
         }
     }

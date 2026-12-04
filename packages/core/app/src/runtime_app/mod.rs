@@ -3,44 +3,31 @@
 //! [`DirectHostHandle`], [`DirectEventBus`], [`ReactiveTraitStore`], `StateSlab` snapshots /
 //! 3-way hot-reload staging, and coalesced [`WakeBridge`] wakeups.
 
+mod trait_impl;
+
 use core::task::Waker;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    DecodeError, EventBatchBuf, FrameId, HostServiceId, NodeId, NvBufferSlice, NvDirectHostEnv,
-    NvHostCallbacks, NvPropsRef, SurfaceId, TimestampUs, ValidatedEvents,
-    METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
+    DecodeError, EventBatchBuf, FrameId, NodeId, NvDirectHostEnv, SurfaceId, TimestampUs,
 };
 use nativeview_engine::{
-    AppFrame, AppWake, BackendApplyStats, BackendError, CapabilityUnsupported, HotPatchMsg,
-    PersistenceError, RuntimeApp, StateFile, StateSaveOutcome, StoreBackend, WakeBridge,
-    WakeCallback,
+    AppFrame, AppWake, BackendApplyStats, BackendError, PersistenceError, RuntimeApp, StateFile,
+    StateSaveOutcome, StoreBackend, WakeBridge, WakeCallback,
 };
 use nativeview_interop::traits::reactive::{
     dispatch_window_inset_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
-use nativeview_interop::traits::{TextScale, TraitStore};
+use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets, TextScale, TraitStore};
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
     WaitForWork,
 };
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::ChangeSet;
 use nativeview_view::{ReactiveSurface, View};
 
 use crate::direct_host::{provide_root_direct_host, DirectEventBus, DirectHostHandle};
 use crate::host_bridge::{HostCommands, HostEventEmitter, HostProps};
-
-/// Provenance-preserving wrapper for an opaque C host context pointer passed to
-/// `NvHostCallbacks::invoke(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME)`.
-#[derive(Clone, Copy)]
-struct SendOpaquePtr(*mut core::ffi::c_void);
-
-// SAFETY: The embedding host guarantees `host_ctx` is valid for thread-safe
-// `METHOD_WINDOW_REQUEST_FRAME` calls until `bind_host(None)` or `Drop`, both of which
-// synchronize with any in-flight callback via `WakeBridge::clear_sink()`.
-unsafe impl Send for SendOpaquePtr {}
-// SAFETY: Same host lifecycle and `WakeBridge::clear_sink()` synchronization guarantee as `Send`.
-unsafe impl Sync for SendOpaquePtr {}
 
 /// Hosts a [`ReactiveSurface`] directly inside any `SurfaceRuntime` (or standalone loop) with
 /// zero `NV02` wire serialization, coalesced [`WakeBridge`] wakeups, reactive [`HostProps`],
@@ -49,18 +36,18 @@ unsafe impl Sync for SendOpaquePtr {}
 pub struct ReactiveRuntimeApp {
     // Declared FIRST so dropping `ReactiveRuntimeApp` silences zombie async task wakers
     // BEFORE `surface` drops.
-    wake: AppWake,
-    surface: ReactiveSurface,
-    has_external_wake_bridge: bool,
-    host_props: HostProps,
-    event_emitter: HostEventEmitter,
-    host_commands: HostCommands,
-    traits: ReactiveTraitStore,
-    direct_host: DirectHostHandle,
-    direct_events: DirectEventBus,
-    emitted_drain: EventBatchBuf,
-    state_scratch: Vec<u8>,
-    last_state_error: Option<SnapshotError>,
+    pub(super) wake: AppWake,
+    pub(super) surface: ReactiveSurface,
+    pub(super) has_external_wake_bridge: bool,
+    pub(super) host_props: HostProps,
+    pub(super) event_emitter: HostEventEmitter,
+    pub(super) host_commands: HostCommands,
+    pub(super) traits: ReactiveTraitStore,
+    pub(super) direct_host: DirectHostHandle,
+    pub(super) direct_events: DirectEventBus,
+    pub(super) emitted_drain: EventBatchBuf,
+    pub(super) state_scratch: Vec<u8>,
+    pub(super) last_state_error: Option<SnapshotError>,
 }
 
 impl ReactiveRuntimeApp {
@@ -139,6 +126,12 @@ impl ReactiveRuntimeApp {
     #[inline]
     pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
         &mut self.surface
+    }
+
+    /// Runs `f` inside this surface's `ReactiveRuntime` with [`ScopeId::ROOT`] active.
+    #[inline]
+    pub fn in_root_scope<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.surface.in_root_scope(f)
     }
 
     #[inline]
@@ -220,6 +213,38 @@ impl ReactiveRuntimeApp {
         self.surface.with_state_slab(nativeview_reactive::StateSlab::hydration_report)
     }
 
+    /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, bound
+    /// `NvDirectHostEnv`, and retained `DirectEventBus` snapshots) from `prev` into this freshly
+    /// built app before mount so state-restore rebuilds preserve host bindings cleanly.
+    pub fn inherit_host_state_from(&mut self, prev: &Self) {
+        let kb = prev.traits.peek::<KeyboardInsets>();
+        let sa = prev.traits.peek::<SafeAreaInsets>();
+        let ts = prev.traits.peek::<TextScale>();
+        let traits = &self.traits;
+        self.surface.run_in_runtime(|| {
+            traits.set::<KeyboardInsets>(kb);
+            traits.set::<SafeAreaInsets>(sa);
+            traits.set::<TextScale>(ts);
+        });
+        self.direct_host.inherit_env_from(&prev.direct_host);
+        self.direct_events.copy_retained_from(&prev.direct_events);
+    }
+
+    /// Scans `batch` for canonical `SERVICE_WINDOW` inset push records (`KeyboardInsets`,
+    /// `SafeAreaInsets`), updating `self.traits()` and returning `(insets_changed, has_other)`.
+    pub fn dispatch_window_inset_events(&self, batch: &[u8]) -> (bool, bool) {
+        if batch.is_empty() {
+            return (false, false);
+        }
+        let traits = &self.traits;
+        self.surface.run_in_runtime(|| {
+            match dispatch_window_inset_events(batch, traits) {
+                Some(d) => (d.any_trait_changed, d.has_other_records),
+                None => (false, true),
+            }
+        })
+    }
+
     /// Convenience alias for [`RuntimeApp::render_frame`].
     #[inline]
     pub fn frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
@@ -231,6 +256,13 @@ impl ReactiveRuntimeApp {
     pub fn reconcile(&mut self, frame_id: FrameId) -> &ChangeSet {
         self.clear_internal_wake_pending();
         self.surface.reconcile_frame(frame_id)
+    }
+
+    /// Reconciles `frame_id` and returns a borrowed `NV02` slice valid until the next frame.
+    #[inline]
+    pub fn render_nv02_slice(&mut self, frame_id: FrameId) -> &[u8] {
+        self.clear_internal_wake_pending();
+        self.surface.render_nv02_slice(frame_id)
     }
 
     /// Polls ready async tasks and `SharedAtomBridge` drain hooks against `waker` without opening
@@ -430,212 +462,5 @@ impl ReactiveRuntimeApp {
     pub(crate) fn push_host_command(&mut self, name: &str, data: &[u8]) {
         let cmds = &self.host_commands;
         self.surface.run_in_runtime(|| cmds.push(name, data));
-    }
-}
-
-impl Drop for ReactiveRuntimeApp {
-    fn drop(&mut self) {
-        self.surface.clear_wake_sink();
-        if !self.has_external_wake_bridge {
-            self.wake.bridge().clear_sink();
-        }
-        let direct_host = self.direct_host.clone();
-        let direct_events = self.direct_events.clone();
-        self.surface.run_in_runtime(|| {
-            in_scope(ScopeId::ROOT, || {
-                direct_host.unbind_for_drop();
-                direct_events.clear_all();
-            });
-        });
-    }
-}
-
-impl RuntimeApp for ReactiveRuntimeApp {
-    fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
-        self.clear_internal_wake_pending();
-        let first_mount = !self.surface.is_mounted();
-        let _ = self.surface.reconcile_frame(frame_id);
-        if !first_mount && self.surface.last_changes().is_empty() {
-            return AppFrame::Clean;
-        }
-        AppFrame::Direct {
-            changes: self.surface.last_changes(),
-        }
-    }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() {
-            return false;
-        }
-        let mut command_dirty = false;
-        for ev in events.iter() {
-            if ev.is_custom() && ev.node().raw() == 0 {
-                let cmds = &self.host_commands;
-                let name = ev.custom_name();
-                let data = ev.custom_data();
-                self.surface.run_in_runtime(|| cmds.push(name, data));
-                command_dirty = true;
-            }
-        }
-        let surface_dirty = self.surface.dispatch_events(events);
-        command_dirty || surface_dirty
-    }
-
-    fn take_close_request(&mut self) -> bool {
-        self.surface.take_close_request()
-    }
-
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.surface.take_unconsumed_key()
-    }
-
-    fn direct_store(&self) -> Option<&NodeStore> {
-        Some(self.surface.store())
-    }
-
-    fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
-        Some(self.surface.store_mut())
-    }
-
-    fn poll_async_work(&mut self) -> bool {
-        self.clear_internal_wake_pending();
-        self.surface.poll_work(self.wake.waker())
-    }
-
-    fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
-        if !self.has_external_wake_bridge {
-            self.wake.bridge().clear_sink();
-        }
-        self.has_external_wake_bridge = true;
-        let bridge_for_shared = Arc::clone(&wake);
-        self.surface.set_wake_sink(Arc::new(move || {
-            bridge_for_shared.trigger();
-        }));
-        let had_pending = self.wake.install(wake);
-        // Re-arm the surface's host waker onto the newly installed WakeBridge so already-parked
-        // tasks wake the new bridge instead of the silenced old waker.
-        let surface_woken = self
-            .surface
-            .runtime()
-            .surface_waker()
-            .arm_waker(self.wake.waker());
-        had_pending
-            || surface_woken
-            || self.surface.shared_bridge().has_dirty()
-            || self.surface.runtime().has_dirty_work()
-    }
-
-    fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
-        #[cfg(feature = "hot-reload")]
-        {
-            Ok(self.surface.enqueue_hot_patch(patch))
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = patch;
-            Err(CapabilityUnsupported)
-        }
-    }
-
-    fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
-        let host_props = &self.host_props;
-        let changed = self
-            .surface
-            .run_in_runtime(|| host_props.replace_from_props(props));
-        Ok(changed)
-    }
-
-    fn drain_emitted_events(&mut self) -> Result<ValidatedEvents<'_>, CapabilityUnsupported> {
-        self.event_emitter.drain_into(&mut self.emitted_drain);
-        Ok(self.emitted_drain.as_validated())
-    }
-
-    fn supports_state(&self) -> bool {
-        true
-    }
-
-    fn snapshot_state(&mut self) -> Result<&[u8], CapabilityUnsupported> {
-        Ok(self.snapshot_all_state())
-    }
-
-    fn restore_state(&mut self, state: &[u8]) -> Result<(), CapabilityUnsupported> {
-        let _ = self.restore_state_checked(state);
-        Ok(())
-    }
-
-    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
-        if self.has_external_wake_bridge {
-            return;
-        }
-        match callbacks.and_then(|cb| cb.invoke.map(|invoke| (cb.host_ctx, invoke))) {
-            Some((host_ctx, invoke)) => {
-                let host_ctx = SendOpaquePtr(host_ctx);
-                self.wake.bridge().set_sink(Arc::new(move || {
-                    let host_ctx = host_ctx;
-                    let mut out_len = 0usize;
-                    // SAFETY: `bind_host(None)` and `Drop` call `clear_sink()`, which acquires
-                    // the `WakeBridge` write lock and blocks until any in-flight call returns.
-                    unsafe {
-                        let _ = invoke(
-                            host_ctx.0,
-                            SERVICE_WINDOW,
-                            METHOD_WINDOW_REQUEST_FRAME,
-                            0,
-                            NvBufferSlice::EMPTY,
-                            core::ptr::null_mut(),
-                            0,
-                            &mut out_len,
-                        );
-                    }
-                }));
-            }
-            None => {
-                self.wake.bridge().clear_sink();
-            }
-        }
-    }
-
-    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        if batch.is_empty() {
-            return false;
-        }
-        let traits = &self.traits;
-        self.surface
-            .run_in_runtime(|| {
-                dispatch_window_inset_events(batch, traits).is_some_and(|d| d.any_trait_changed)
-            })
-    }
-
-    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
-        let _ = self.bind_direct_host_sync(env);
-    }
-
-    fn dispatch_direct_completion(
-        &mut self,
-        local_req_id: u64,
-        status: i32,
-        payload: &[u8],
-    ) -> bool {
-        let direct_host = self.direct_host.clone();
-        self.surface.run_in_runtime(|| {
-            in_scope(ScopeId::ROOT, || {
-                direct_host.complete_in_root_scope(local_req_id, status, payload)
-            })
-        })
-    }
-
-    fn dispatch_direct_event(
-        &mut self,
-        service_id: HostServiceId,
-        event_id: u32,
-        flags: u32,
-        payload: &[u8],
-    ) -> bool {
-        let direct_events = self.direct_events.clone();
-        self.surface.run_in_runtime(|| {
-            in_scope(ScopeId::ROOT, || {
-                direct_events.dispatch(service_id, event_id, flags, payload)
-            })
-        })
     }
 }

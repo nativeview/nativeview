@@ -41,7 +41,7 @@ pub mod virtual_list;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::SurfaceId;
-use nativeview_dioxus::DioxusSurface;
+use nativeview_app::ReactiveRuntimeApp;
 
 pub use assets::{avatar_for_author, build_metrics_sparkline};
 pub use collab::{
@@ -90,28 +90,28 @@ pub use virtual_list::{
     VirtualSlice, stream_row_heights, uniform_row_height,
 };
 
-/// Creates a standalone `DioxusSurface` initialized with default `WorkspaceState`.
-pub fn create_surface(surface_id: SurfaceId) -> DioxusSurface {
-    DioxusSurface::new(surface_id, StudioWorkspaceApp)
+/// Creates a standalone [`ReactiveRuntimeApp`] initialized with default `WorkspaceState`.
+pub fn create_surface(surface_id: SurfaceId) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, || StudioWorkspaceApp::builder().build())
 }
 
-/// Creates a standalone `DioxusSurface` initialized for a specific viewport size (e.g. `393x852`
+/// Creates a standalone [`ReactiveRuntimeApp`] initialized for a specific viewport size (e.g. `393x852`
 /// mobile portrait or `960x640` desktop) so responsive layout activates on Frame 1.
 pub fn create_surface_for_viewport(
     surface_id: SurfaceId,
     width: f32,
     height: f32,
-) -> DioxusSurface {
+) -> ReactiveRuntimeApp {
     let mut initial = WorkspaceState::default();
     initial.set_viewport_size(width, height);
     create_surface_with_store(surface_id, Arc::new(Mutex::new(initial)))
 }
 
-/// Creates a `DioxusSurface` bound to a caller-supplied shared `WorkspaceState` store.
+/// Creates a [`ReactiveRuntimeApp`] bound to a caller-supplied shared `WorkspaceState` store.
 pub fn create_surface_with_store(
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
-) -> DioxusSurface {
+) -> ReactiveRuntimeApp {
     create_surface_with_services(surface_id, store, Arc::new(StudioHostServices::new()))
 }
 
@@ -121,19 +121,19 @@ pub(crate) fn build_surface(
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
     host_services: Arc<StudioHostServices>,
-) -> DioxusSurface {
-    DioxusSurface::new(surface_id, StudioWorkspaceApp)
+) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, || StudioWorkspaceApp::builder().build())
         .with_context(store)
         .with_context(host_services)
 }
 
-/// Creates a `DioxusSurface` bound to both a caller-supplied `WorkspaceState` store and
+/// Creates a [`ReactiveRuntimeApp`] bound to both a caller-supplied `WorkspaceState` store and
 /// [`StudioHostServices`] (`nativeview-clipboard` + `nativeview-system-env` provider).
 pub fn create_surface_with_services(
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
     host_services: Arc<StudioHostServices>,
-) -> DioxusSurface {
+) -> ReactiveRuntimeApp {
     build_surface(surface_id, store, host_services)
 }
 

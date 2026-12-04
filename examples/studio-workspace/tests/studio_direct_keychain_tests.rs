@@ -51,7 +51,7 @@ fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() 
         host.secure.peek(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT),
         Some(secret.as_bytes().to_vec())
     );
-    let (has_tok, tok_len) = module.surface_mut().in_root_scope(|| {
+    let (has_tok, tok_len) = module.runtime_app().in_root_scope(|| {
         let ctrl = try_use_studio_sync().expect("StudioSyncController mounted");
         (ctrl.has_auth_token(), ctrl.auth_token_len())
     });
@@ -85,7 +85,7 @@ fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() 
         None
     );
     let has_tok_after_clear = module
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
     assert!(!has_tok_after_clear);
     let tree_cleared = rep.backend().render_ascii_tree(rep.store());
@@ -108,7 +108,7 @@ fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() 
     press_test_id(&mut mod2, &mut rep2, "keychain-load-btn", &mut f2);
     assert_eq!(host2.secure.get_calls.load(Ordering::Acquire), 1);
     let loaded_ok = mod2
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
     assert!(loaded_ok);
     let tree_loaded = rep2.backend().render_ascii_tree(rep2.store());
@@ -123,12 +123,12 @@ fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() 
     render_module_frame(&mut mod2, &mut rep2, f2);
     assert!(rep2.backend().render_ascii_tree(rep2.store()).contains("Keychain: Unavailable"));
     let cleared_on_unbind = mod2
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token());
     assert!(cleared_on_unbind);
     assert!(matches!(
         direct_host::secure_store_set(
-            Some(mod2.surface().direct_host()),
+            Some(mod2.direct_host()),
             Some(mod2.host_services().slots()),
             b"blocked",
         ),
@@ -170,7 +170,7 @@ fn p1_3_keychain_delete_error_and_load_invalid_utf8_or_empty_bytes() {
     );
     assert!(
         module
-            .surface_mut()
+            .runtime_app()
             .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token())
     );
 
@@ -184,7 +184,7 @@ fn p1_3_keychain_delete_error_and_load_invalid_utf8_or_empty_bytes() {
     );
     assert!(
         module
-            .surface_mut()
+            .runtime_app()
             .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
     );
 
@@ -211,7 +211,7 @@ fn p1_3_keychain_delete_error_and_load_invalid_utf8_or_empty_bytes() {
     );
     assert!(
         mod_utf8
-            .surface_mut()
+            .runtime_app()
             .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
     );
 
@@ -238,7 +238,7 @@ fn p1_3_keychain_delete_error_and_load_invalid_utf8_or_empty_bytes() {
     );
     assert!(
         mod_empty
-            .surface_mut()
+            .runtime_app()
             .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
     );
 

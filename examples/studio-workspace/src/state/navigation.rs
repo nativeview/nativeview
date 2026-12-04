@@ -1,7 +1,7 @@
 //! Synchronized `nativeview-router` navigation, unified Environment `TraitStore` queries, and
 //! `nativeview-clipboard` / `nativeview-system-env` actions for [`WorkspaceState`].
 
-use nativeview_dioxus::DirectHostHandle;
+use nativeview_app::DirectHostHandle;
 use nativeview_host_services::ServiceError;
 use nativeview_interop::traits::{
     ColorScheme, Locale, SizeClass, TraitEnvironment, TraitStore, ViewportChangeMask,

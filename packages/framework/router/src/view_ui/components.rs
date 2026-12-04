@@ -327,7 +327,7 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     child: Option<AnyView>,
 }
 
-/// Alias for [`Tabs`] matching [`crate::dioxus_ui::TabRouterProvider`].
+/// Alias for [`Tabs`] matching `dioxus_ui::TabRouterProvider`.
 pub type TabRouterProvider<T, R> = Tabs<T, R>;
 
 impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {

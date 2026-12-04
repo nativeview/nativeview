@@ -2,13 +2,17 @@
 //! (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`), and click execution across views, tasks,
 //! accent themes, layout engines, and time-travel snapshots.
 
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::use_direct_host;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_app::use_direct_host;
+use nativeview_reactive::{Memo, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, ModFlags,
     NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, Separator, ShortcutSpec,
     use_platform_key_style, use_shortcut,
 };
+use nativeview_view::{ChildrenFn, For, Show, View, component, view};
 use serde::{Deserialize, Serialize};
 
 use crate::direct_host::{self, STUDIO_EXTERNAL_DOCS_URL};
@@ -16,7 +20,8 @@ use crate::state::{AccentTheme, ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
 use crate::ui::style::{
-    StudioStyleExt, badge_dims, fixed_dims, row_between, row_center, text_style, use_studio_style,
+    StudioStyleExt, badge_dims, fixed_dims, pressable_mod, row_between, row_center, text_style,
+    use_studio_style,
 };
 
 /// Maximum number of filtered palette results rendered concurrently so the overlay remains compact.
@@ -344,7 +349,7 @@ pub fn execute_palette_action(
 }
 
 #[component]
-fn PaletteShortcuts() -> Element {
+fn PaletteShortcuts() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
     let platform = use_platform_key_style();
@@ -388,82 +393,93 @@ fn PaletteShortcuts() -> Element {
             direct_host::haptic_selection(Some(&h_up), Some(services.slots()));
         },
     );
-    rsx! {}
 }
 
 /// The `Cmd+K` overlay; subscribes to the `palette` domain only.
 #[component]
-pub(crate) fn CommandPalette() -> Element {
-    nativeview_dioxus::render_probe::record_render("CommandPalette");
+pub(crate) fn CommandPalette() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let s = use_studio_style();
-    let t = s.t;
-    let palette = store.palette.read();
-    let (open, query, selected) = (
-        palette.state.open,
-        palette.state.query.clone(),
-        palette.state.selected,
-    );
-    drop(palette);
-    let mut visible = store.with(filter_palette_items);
-    let total = visible.len();
-    visible.truncate(MAX_VISIBLE_PALETTE_ITEMS);
-    let selected = selected.min(visible.len().saturating_sub(1));
 
-    let focusable_ids: Vec<String> = ["palette-input".to_owned(), "palette-close".to_owned()]
-        .into_iter()
-        .chain((0..visible.len()).map(|idx| format!("palette-item-{idx}")))
-        .collect();
-    let dialog_style = TypedStyle::new()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .max_width_pct(100.0)
-        .padding(8.0)
-        .gap(6.0)
-        .radius(s.m.card_radius as f32);
+    let filtered: Memo<(usize, Vec<CommandPaletteItem>)> = Memo::new(move || {
+        // Subscribe to palette domain revisions (query / open / selection changes).
+        let _ = store.palette.with(|p| (p.state.open, p.state.query.len()));
+        let mut visible = store.with(filter_palette_items);
+        let total = visible.len();
+        visible.truncate(MAX_VISIBLE_PALETTE_ITEMS);
+        (total, visible)
+    });
 
-    rsx! {
-        Dialog {
-            open,
-            test_id: Some("command-palette".into()),
-            accessibility_label: Some("Command Palette".into()),
-            focusable_ids,
-            close_on_escape: true,
-            close_on_backdrop: true,
-            nv_style: Some(dialog_style),
-            on_close: move |_| store.update(|st| st.close_palette()),
+    let selected_idx = move || {
+        let count = filtered.with(|(_, items)| items.len());
+        let raw = store.palette.with(|p| p.state.selected);
+        raw.min(count.saturating_sub(1))
+    };
 
-            PaletteShortcuts {}
+    Dialog::builder()
+        .open(move || store.palette.with(|p| p.state.open))
+        .test_id("command-palette")
+        .accessibility_label("Command Palette")
+        .focusable_ids(move || {
+            let count = filtered.with(|(_, items)| items.len());
+            ["palette-input".to_owned(), "palette-close".to_owned()]
+                .into_iter()
+                .chain((0..count).map(|idx| format!("palette-item-{idx}")))
+                .collect()
+        })
+        .close_on_escape(true)
+        .close_on_backdrop(true)
+        .nv_style(move || {
+            let s = use_studio_style();
+            TypedStyle::new()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .max_width_pct(100.0)
+                .padding(8.0)
+                .gap(6.0)
+                .radius(s.m.card_radius as f32)
+        })
+        .on_close(move |()| store.update(|st| st.close_palette()))
+        .children(ChildrenFn::new(move || {
+            let host_sub = host.clone();
+            let host_list = host.clone();
+            view! {
+                PaletteShortcuts()
 
-            view {
-                nv_style: row_between(),
-                view {
-                    nv_style: row_center(6.0),
-                    text { nv_style: text_style(t.text.link, 11.0), "CMD+K PALETTE" }
-                    text { nv_style: text_style(t.text.tertiary, 10.0), "{total} matches" }
+                Node(style: row_between()) {
+                    Node(style: row_center(6.0)) {
+                        Text(
+                            "CMD+K PALETTE",
+                            style: move || text_style(use_studio_style().t.text.link, 11.0),
+                        )
+                        Text(
+                            move || format!("{} matches", filtered.with(|(total, _)| *total)),
+                            style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
+                        )
+                    }
+                    Button(
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        test_id: "palette-close",
+                        accessibility_label: "Close command palette",
+                        nv_style: move || {
+                            let s = use_studio_style();
+                            s.compact_control(fixed_dims(42.0, 20.0), 2, s.m.pill_radius, Some(false))
+                        },
+                        on_press: move |()| store.update(|st| st.close_palette()),
+                    ) {
+                        "Esc"
+                    }
                 }
-                Button {
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    test_id: Some("palette-close".into()),
-                    accessibility_label: Some("Close command palette".into()),
-                    nv_style: Some(s.compact_control(fixed_dims(42.0, 20.0), 2, s.m.pill_radius, Some(false))),
-                    on_press: move |_| store.update(|st| st.close_palette()),
-                    "Esc"
-                }
-            }
 
-            Input {
-                test_id: Some("palette-input".into()),
-                placeholder: Some("Jump to view, task, accent, layout, snapshot...".into()),
-                value: query,
-                accessibility_label: Some("Command palette filter".into()),
-                accessibility_role: Some("searchbox".into()),
-                on_change: move |q: String| store.update(|st| st.set_palette_query(q)),
-                on_submit: {
-                    let host_sub = host.clone();
-                    move |_| {
+                Input(
+                    test_id: "palette-input",
+                    placeholder: "Jump to view, task, accent, layout, snapshot...",
+                    value: move || store.palette.with(|p| p.state.query.clone()),
+                    accessibility_label: "Command palette filter",
+                    accessibility_role: AriaRole::SearchBox,
+                    on_change: move |q: String| store.update(|st| st.set_palette_query(q)),
+                    on_submit: move |_: String| {
                         let (ran, effect) =
                             store.update(|st| st.execute_palette_selected_with_effect());
                         let services = store.services();
@@ -477,85 +493,148 @@ pub(crate) fn CommandPalette() -> Element {
                         } else if ran {
                             direct_host::haptic_selection(Some(&host_sub), Some(services.slots()));
                         }
-                    }
-                },
-            }
+                    },
+                )
 
-            Separator {}
+                Separator();
 
-            if visible.is_empty() {
-                view {
-                    test_id: "palette-empty",
-                    nv_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .height_px(26.0)
-                        .justify_content(FlexJustify::Center)
-                        .align_items(FlexAlign::Center)
-                        .bg(t.surface.sunken)
-                        .radius(s.m.pill_radius as f32),
-                    text { nv_style: text_style(t.text.tertiary, 10.0), "No matching commands" }
-                }
-            } else {
-                view {
-                    nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col().gap(4.0),
-                    for (idx, item) in visible.into_iter().enumerate() {
-                        {
-                            let is_sel = idx == selected;
-                            let bg = if is_sel { t.status.accent.subtle } else { t.surface.raised };
-                            rsx! {
-                                pressable {
-                                    key: "pal-{idx}",
-                                    test_id: "palette-item-{idx}",
-                                    nv_style: row_between()
+                {Show::new(
+                    move || filtered.with(|(_, items)| items.is_empty()),
+                    || {
+                        view! {
+                            Node(
+                                test_id: "palette-empty",
+                                style: move || {
+                                    let s = use_studio_style();
+                                    TypedStyle::new()
+                                        .width_pct(100.0)
                                         .height_px(26.0)
-                                        .padding_x(8.0)
-                                        .bg(bg)
+                                        .justify_content(FlexJustify::Center)
+                                        .align_items(FlexAlign::Center)
+                                        .bg(s.t.surface.sunken)
                                         .radius(s.m.pill_radius as f32)
-                                        .outline(s.control(is_sel)),
-                                    onpress: {
-                                        let host_item = host.clone();
-                                        move |_| {
-                                            let (ran, effect) = store
-                                                .update(|st| st.execute_palette_at_with_effect(idx));
-                                            let services = store.services();
-                                            if let Some(effect) = effect {
-                                                direct_host::run_palette_host_effect(
-                                                    effect,
-                                                    &store,
-                                                    Some(&host_item),
-                                                    &services,
-                                                );
-                                            } else if ran {
-                                                direct_host::haptic_selection(
-                                                    Some(&host_item),
-                                                    Some(services.slots()),
-                                                );
-                                            }
-                                        }
+                                },
+                            ) {
+                                Text(
+                                    "No matching commands",
+                                    style: move || {
+                                        text_style(use_studio_style().t.text.tertiary, 10.0)
                                     },
-                                    view {
-                                        nv_style: row_center(6.0).flex_1(),
-                                        Badge {
-                                            label: item.category.to_string(),
-                                            variant: BadgeVariant::Neutral,
-                                            nv_style: Some(s.compact_control(
-                                                badge_dims(badge_min_w(item.category) as f32, 16.0),
-                                                3,
-                                                t.radius.sm as u32,
-                                                None,
-                                            )),
-                                        }
-                                        text { nv_style: text_style(s.control_fg(is_sel), 10.0), "{item.label}" }
-                                    }
-                                    if is_sel {
-                                        text { nv_style: text_style(t.text.link, 9.0), "Enter" }
-                                    }
-                                }
+                                )
                             }
                         }
+                    },
+                )
+                .fallback(move || {
+                    let host_for = host_list.clone();
+                    view! {
+                        Node(
+                            style: TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_shrink(0.0)
+                                .flex_col()
+                                .gap(4.0),
+                        ) {
+                            {For::new(
+                                move || {
+                                    filtered.with(|(_, items)| {
+                                        items.iter().cloned().enumerate().collect::<Vec<_>>()
+                                    })
+                                },
+                                |(idx, _)| *idx,
+                                move |row| {
+                                    let idx = untrack(|| row.with(|(i, _)| *i));
+                                    let host_item = host_for.clone();
+                                    view! {
+                                        Node(
+                                            test_id: format!("palette-item-{idx}"),
+                                            with: pressable_mod(),
+                                            style: move || {
+                                                let s = use_studio_style();
+                                                let is_sel = idx == selected_idx();
+                                                let bg = if is_sel {
+                                                    s.t.status.accent.subtle
+                                                } else {
+                                                    s.t.surface.raised
+                                                };
+                                                row_between()
+                                                    .height_px(26.0)
+                                                    .padding_x(8.0)
+                                                    .bg(bg)
+                                                    .radius(s.m.pill_radius as f32)
+                                                    .outline(s.control(is_sel))
+                                            },
+                                            on_press: move |_| {
+                                                let (ran, effect) = store.update(|st| {
+                                                    st.execute_palette_at_with_effect(idx)
+                                                });
+                                                let services = store.services();
+                                                if let Some(effect) = effect {
+                                                    direct_host::run_palette_host_effect(
+                                                        effect,
+                                                        &store,
+                                                        Some(&host_item),
+                                                        &services,
+                                                    );
+                                                } else if ran {
+                                                    direct_host::haptic_selection(
+                                                        Some(&host_item),
+                                                        Some(services.slots()),
+                                                    );
+                                                }
+                                            },
+                                        ) {
+                                            Node(style: row_center(6.0).flex_1()) {
+                                                Badge(
+                                                    label: move || row.with(|(_, it)| it.category),
+                                                    variant: BadgeVariant::Neutral,
+                                                    nv_style: move || {
+                                                        let s = use_studio_style();
+                                                        let cat = row.with(|(_, it)| it.category);
+                                                        s.compact_control(
+                                                            badge_dims(
+                                                                badge_min_w(cat) as f32,
+                                                                16.0,
+                                                            ),
+                                                            3,
+                                                            s.t.radius.sm as u32,
+                                                            None,
+                                                        )
+                                                    },
+                                                )
+                                                Text(
+                                                    move || row.with(|(_, it)| it.label.clone()),
+                                                    style: move || {
+                                                        let s = use_studio_style();
+                                                        let is_sel = idx == selected_idx();
+                                                        text_style(s.control_fg(is_sel), 10.0)
+                                                    },
+                                                )
+                                            }
+                                            {Show::new(
+                                                move || idx == selected_idx(),
+                                                || {
+                                                    view! {
+                                                        Text(
+                                                            "Enter",
+                                                            style: move || {
+                                                                text_style(
+                                                                    use_studio_style().t.text.link,
+                                                                    9.0,
+                                                                )
+                                                            },
+                                                        )
+                                                    }
+                                                },
+                                            )}
+                                        }
+                                    }
+                                },
+                            )}
+                        }
                     }
-                }
+                })}
             }
-        }
-    }
+        }))
+        .build()
 }

@@ -33,8 +33,8 @@ fn harness_theme(edit: impl FnOnce(&mut StudioConfig)) -> Theme {
 }
 
 fn has_border(h: &MultiBackendHarness, min_width: f32, color: ColorRgba) -> bool {
-    live_node_ids(h.surface.store()).into_iter().any(|id| {
-        h.surface.store().try_row::<Visual>(id).is_some_and(|v| {
+    live_node_ids(h.surface.surface().store()).into_iter().any(|id| {
+        h.surface.surface().store().try_row::<Visual>(id).is_some_and(|v| {
             v.border_width() >= min_width && ColorRgba::from(v.border_color()) == color
         })
     })
@@ -119,7 +119,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
 
     let cyan = harness_theme(|_| {});
     let violet = harness_theme(|c| c.accent = AccentTheme::Violet);
-    let ssr_boot = h.web.render_ssr(h.surface.store());
+    let ssr_boot = h.web.render_ssr(h.surface.surface().store());
     for (role, color) in [
         ("canvas", cyan.surface.canvas),
         ("cyan accent", cyan.status.accent.solid),
@@ -133,7 +133,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
 
     h.press("accent-violet");
     assert!(h.ascii().contains("Accent -> Violet"));
-    let ssr_violet = h.web.render_ssr(h.surface.store());
+    let ssr_violet = h.web.render_ssr(h.surface.surface().store());
     let violet_solid = violet.status.accent.solid.hex().to_string();
     let cyan_ink = cyan.status.accent.text.hex().to_string();
     assert!(
@@ -156,7 +156,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
     );
     h.press("radius-pill");
     assert!(h.ascii().contains("Radius -> Pill (18)"));
-    let ssr_pill = h.web.render_ssr(h.surface.store());
+    let ssr_pill = h.web.render_ssr(h.surface.surface().store());
     assert!(
         ssr_pill.style_css.contains(&pill_radius),
         "expected {pill_radius} in SSR stylesheet, got:\n{}",
@@ -169,7 +169,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
         "expected 'Radius -> Sharp (0)' in tree:\n{}",
         h.ascii()
     );
-    let ssr_sharp = h.web.render_ssr(h.surface.store());
+    let ssr_sharp = h.web.render_ssr(h.surface.surface().store());
     assert!(
         !ssr_sharp.style_css.contains(&pill_radius),
         "expected sharp radius to clear {pill_radius} from SSR stylesheet, got:\n{}",
@@ -213,7 +213,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
     h.press("tt-first");
     assert!(h.ascii().contains("Snapshot 1 / 8"));
     assert!(h.ascii().contains("Workspace Boot"));
-    let ssr_first = h.web.render_ssr(h.surface.store());
+    let ssr_first = h.web.render_ssr(h.surface.surface().store());
     let cyan_solid = cyan.status.accent.solid.hex().to_string();
     assert!(
         ssr_first.style_css.contains(&cyan_solid),

@@ -23,11 +23,12 @@ use nativeview_studio_workspace::{
     register_web_systems,
 };
 use nativeview_sync::{PeerId, RoomConfig, RoomStatus};
-use nativeview_sync_dioxus::RoomHandle;
 use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
-    SyncWireServerConfig, UiHostAppFactory, UiHostPool, UiHostPoolConfig, WireSyncTransport,
+    SyncWireServerConfig, UiHostPool, UiHostPoolConfig, ViewUiHostAppFactory,
+    ViewWireSyncTransport as WireSyncTransport,
 };
+use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{
     NvWireClientConfig, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
     ReconnectConfig,
@@ -211,8 +212,8 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
         .try_with_compaction_redirect("/rooms/live")
         .expect("redirect");
 
-    let app_factory: UiHostAppFactory = Arc::new(make_studio_live_room_surface);
-    let live_service = SyncLiveHttpService::new(
+    let app_factory: ViewUiHostAppFactory = Arc::new(make_studio_live_room_surface);
+    let live_service = SyncLiveHttpService::new_view(
         server,
         registry.clone(),
         ui_pool.clone(),

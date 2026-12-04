@@ -4,14 +4,13 @@
 
 use core::cell::RefCell;
 
-use dioxus_core::try_consume_context;
-use dioxus_signals::{CopyValue, ReadableExt, WritableExt};
 use nativeview_abi::xxh64;
+use nativeview_reactive::{ScopeId, StoredValue, try_use_context};
 use nativeview_sync::{
     DEFAULT_PRESENCE_TTL_MS, PeerId, PresenceTable, RoomId, RoomStatus, SyncCounterKey, SyncDoc,
     SyncKey, SyncListKey,
 };
-use nativeview_sync_dioxus::RoomHandle;
+use nativeview_sync_view::RoomHandle;
 use nativeview_ui::{Theme, Tone};
 
 /// Default multiplayer room name shared across browser WASM, native QUIC, and 0-JS HTTP/2 DSD.
@@ -284,7 +283,7 @@ fn generate_browser_peer_id() -> u64 {
     }
     let clock = nativeview_sync_web::BrowserSyncClock::new();
     let seed =
-        nativeview_sync_dioxus::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
+        nativeview_sync_view::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
     (xxh64(&seed.to_le_bytes(), 0x57AD_1001) & 0x7FFF_FFFF_FFFF_FFFF).max(2)
 }
 
@@ -298,7 +297,7 @@ struct SyncControllerInner {
     /// `WorkspaceState`, `WorkspaceSnapshot`, `StateFile`, `Frame0File`, `NodeStore`, or logs.
     auth_token: Option<String>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    web_client: Option<nativeview_sync_web::BrowserSyncClient>,
+    web_client: Option<nativeview_sync_web::ViewBrowserSyncClient>,
 }
 
 impl Drop for SyncControllerInner {
@@ -330,10 +329,10 @@ fn scrub_opt_string(slot: &mut Option<String>) {
 }
 
 /// `Copy` context controller bridging Studio UI actions (`Go Offline` / `Reconnect` / `Sync Digest`)
-/// to either a live `nativeview-sync-web` [`nativeview_sync_web::BrowserSyncClient`] or the local fallback room.
+/// to either a live `nativeview-sync-web` [`nativeview_sync_web::ViewBrowserSyncClient`] or the local fallback room.
 #[derive(Clone, Copy)]
 pub struct StudioSyncController {
-    inner: CopyValue<SyncControllerInner>,
+    inner: StoredValue<SyncControllerInner>,
 }
 
 impl PartialEq for StudioSyncController {
@@ -351,16 +350,19 @@ impl StudioSyncController {
             PENDING_ROOM.with(|slot| slot.borrow_mut().take())
         {
             return Self {
-                inner: CopyValue::new(SyncControllerInner {
-                    room,
-                    room_name: DEFAULT_STUDIO_ROOM_NAME.to_owned(),
-                    mode_label,
-                    connect_error: None,
-                    local_meta,
-                    auth_token: None,
-                    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                    web_client: None,
-                }),
+                inner: StoredValue::new_in_scope(
+                    ScopeId::ROOT,
+                    SyncControllerInner {
+                        room,
+                        room_name: DEFAULT_STUDIO_ROOM_NAME.to_owned(),
+                        mode_label,
+                        connect_error: None,
+                        local_meta,
+                        auth_token: None,
+                        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+                        web_client: None,
+                    },
+                ),
             };
         }
 
@@ -395,28 +397,34 @@ impl StudioSyncController {
             } else {
                 "Live WSS"
             };
-            return match nativeview_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
+            return match nativeview_sync_web::ViewBrowserSyncClient::connect(web_cfg, room.clone()) {
                 Ok(web_client) => Self {
-                    inner: CopyValue::new(SyncControllerInner {
-                        room,
-                        room_name: cfg.room_name,
-                        mode_label,
-                        connect_error: None,
-                        local_meta,
-                        auth_token: initial_token,
-                        web_client: Some(web_client),
-                    }),
+                    inner: StoredValue::new_in_scope(
+                        ScopeId::ROOT,
+                        SyncControllerInner {
+                            room,
+                            room_name: cfg.room_name,
+                            mode_label,
+                            connect_error: None,
+                            local_meta,
+                            auth_token: initial_token,
+                            web_client: Some(web_client),
+                        },
+                    ),
                 },
                 Err(err) => Self {
-                    inner: CopyValue::new(SyncControllerInner {
-                        room,
-                        room_name: cfg.room_name,
-                        mode_label: "Sync Error",
-                        connect_error: Some(err.to_string()),
-                        local_meta,
-                        auth_token: initial_token,
-                        web_client: None,
-                    }),
+                    inner: StoredValue::new_in_scope(
+                        ScopeId::ROOT,
+                        SyncControllerInner {
+                            room,
+                            room_name: cfg.room_name,
+                            mode_label: "Sync Error",
+                            connect_error: Some(err.to_string()),
+                            local_meta,
+                            auth_token: initial_token,
+                            web_client: None,
+                        },
+                    ),
                 },
             };
         }
@@ -428,171 +436,178 @@ impl StudioSyncController {
             PresenceTable::new(64, DEFAULT_PRESENCE_TTL_MS),
         );
         Self {
-            inner: CopyValue::new(SyncControllerInner {
-                room,
-                room_name: cfg.room_name,
-                mode_label: "Local Room",
-                connect_error: None,
-                local_meta,
-                auth_token: initial_token,
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                web_client: None,
-            }),
+            inner: StoredValue::new_in_scope(
+                ScopeId::ROOT,
+                SyncControllerInner {
+                    room,
+                    room_name: cfg.room_name,
+                    mode_label: "Local Room",
+                    connect_error: None,
+                    local_meta,
+                    auth_token: initial_token,
+                    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+                    web_client: None,
+                },
+            ),
         }
     }
 
     pub fn room(&self) -> RoomHandle {
-        self.inner.read().room.clone()
+        self.inner.with(|g| g.room.clone())
     }
 
     pub fn room_name(&self) -> String {
-        self.inner.read().room_name.clone()
+        self.inner.with(|g| g.room_name.clone())
     }
 
     pub fn local_meta(&self) -> StudioPeerMeta {
-        self.inner.read().local_meta.clone()
+        self.inner.with(|g| g.local_meta.clone())
     }
 
     pub fn connect_error(&self) -> Option<String> {
-        self.inner.read().connect_error.clone()
+        self.inner.with(|g| g.connect_error.clone())
     }
 
     pub fn mode_label(&self) -> &'static str {
-        let guard = self.inner.read();
-        if guard.connect_error.is_some() {
-            return "Sync Error";
-        }
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if let Some(client) = guard.web_client.as_ref() {
-            return match client.active_transport() {
-                Some(nativeview_sync_web::ActiveTransportKind::WebTransport) => "Live WT",
-                Some(nativeview_sync_web::ActiveTransportKind::WebSocket) => "Live WSS",
-                None if client.is_offline() => "Offline",
-                None => guard.mode_label,
-            };
-        }
-        guard.mode_label
+        self.inner.with(|guard| {
+            if guard.connect_error.is_some() {
+                return "Sync Error";
+            }
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            if let Some(client) = guard.web_client.as_ref() {
+                return match client.active_transport() {
+                    Some(nativeview_sync_web::ActiveTransportKind::WebTransport) => "Live WT",
+                    Some(nativeview_sync_web::ActiveTransportKind::WebSocket) => "Live WSS",
+                    None if client.is_offline() => "Offline",
+                    None => guard.mode_label,
+                };
+            }
+            guard.mode_label
+        })
     }
 
     pub fn is_live_network(&self) -> bool {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            self.inner.read().web_client.is_some()
+            self.inner.with(|g| g.web_client.is_some())
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
-            self.inner.read().room.with_client(|_| ()).is_some()
+            self.inner.with(|g| g.room.with_client(|_| ()).is_some())
         }
     }
 
     /// Resolves the single authoritative connection action for both UI rendering and click handling.
     pub fn connection_action(&self, room_status: RoomStatus) -> SyncConnectionAction {
-        let guard = self.inner.read();
-        if guard.connect_error.is_some() {
-            return SyncConnectionAction::Unavailable;
-        }
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if let Some(client) = guard.web_client.as_ref() {
-            match client.phase() {
-                nativeview_sync_web::DriverPhase::Ready { .. } => {}
-                nativeview_sync_web::DriverPhase::Connecting { .. }
-                | nativeview_sync_web::DriverPhase::Handshaking { .. } => {
-                    return SyncConnectionAction::Connecting;
-                }
-                nativeview_sync_web::DriverPhase::Disconnected
-                | nativeview_sync_web::DriverPhase::Reconnecting { .. } => {
-                    return SyncConnectionAction::Reconnect;
-                }
-                nativeview_sync_web::DriverPhase::Closed => return SyncConnectionAction::Unavailable,
+        self.inner.with(|guard| {
+            if guard.connect_error.is_some() {
+                return SyncConnectionAction::Unavailable;
             }
-        }
-        match room_status {
-            RoomStatus::Connected | RoomStatus::Syncing => SyncConnectionAction::GoOffline,
-            RoomStatus::Offline => SyncConnectionAction::Reconnect,
-            RoomStatus::Connecting => SyncConnectionAction::Connecting,
-        }
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            if let Some(client) = guard.web_client.as_ref() {
+                match client.phase() {
+                    nativeview_sync_web::DriverPhase::Ready { .. } => {}
+                    nativeview_sync_web::DriverPhase::Connecting { .. }
+                    | nativeview_sync_web::DriverPhase::Handshaking { .. } => {
+                        return SyncConnectionAction::Connecting;
+                    }
+                    nativeview_sync_web::DriverPhase::Disconnected
+                    | nativeview_sync_web::DriverPhase::Reconnecting { .. } => {
+                        return SyncConnectionAction::Reconnect;
+                    }
+                    nativeview_sync_web::DriverPhase::Closed => {
+                        return SyncConnectionAction::Unavailable;
+                    }
+                }
+            }
+            match room_status {
+                RoomStatus::Connected | RoomStatus::Syncing => SyncConnectionAction::GoOffline,
+                RoomStatus::Offline => SyncConnectionAction::Reconnect,
+                RoomStatus::Connecting => SyncConnectionAction::Connecting,
+            }
+        })
     }
 
     /// Executes the resolved [`SyncConnectionAction`] without ever conflicting with UI state.
     pub fn perform_connection_action(&self, room_status: RoomStatus) {
         let action = self.connection_action(room_status);
-        let guard = self.inner.read();
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if let Some(client) = guard.web_client.as_ref() {
+        self.inner.with(|guard| {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            if let Some(client) = guard.web_client.as_ref() {
+                match action {
+                    SyncConnectionAction::GoOffline => {
+                        let _ = client.go_offline();
+                    }
+                    SyncConnectionAction::Reconnect => {
+                        let _ = client.reconnect();
+                    }
+                    SyncConnectionAction::Connecting | SyncConnectionAction::Unavailable => {}
+                }
+                return;
+            }
             match action {
                 SyncConnectionAction::GoOffline => {
-                    let _ = client.go_offline();
+                    guard.room.set_in_process_status(RoomStatus::Offline);
                 }
                 SyncConnectionAction::Reconnect => {
-                    let _ = client.reconnect();
+                    guard.room.set_in_process_status(RoomStatus::Connected);
                 }
                 SyncConnectionAction::Connecting | SyncConnectionAction::Unavailable => {}
             }
-            return;
-        }
-        match action {
-            SyncConnectionAction::GoOffline => {
-                guard.room.set_in_process_status(RoomStatus::Offline);
-            }
-            SyncConnectionAction::Reconnect => {
-                guard.room.set_in_process_status(RoomStatus::Connected);
-            }
-            SyncConnectionAction::Connecting | SyncConnectionAction::Unavailable => {}
-        }
+        });
     }
 
     /// Triggers an immediate `SyncDigest` anti-entropy catch-up exchange on the active room.
     pub fn sync_digest_now(&self) {
-        let guard = self.inner.read();
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if let Some(client) = guard.web_client.as_ref() {
-            client.request_digest();
-            return;
-        }
-        let _ = guard.room.with_client_mut(|c| c.enqueue_digest());
+        self.inner.with(|guard| {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            if let Some(client) = guard.web_client.as_ref() {
+                client.request_digest();
+                return;
+            }
+            let _ = guard.room.with_client_mut(|c| c.enqueue_digest());
+        });
     }
 
     /// Updates or clears the volatile in-memory sync bearer token (supplied from OS Keychain),
     /// scrubbing any previous token bytes before drop. Never persisted to workspace snapshots.
     pub fn set_auth_token(&self, token: Option<String>) {
-        let mut inner = self.inner;
-        if let Ok(mut guard) = inner.try_write() {
+        let _ = self.inner.try_write(|guard| {
             scrub_opt_string(&mut guard.auth_token);
             guard.auth_token = token.filter(|t| !t.is_empty());
-        }
+        });
     }
 
     /// Returns `true` when an in-memory sync bearer token is currently loaded.
     pub fn has_auth_token(&self) -> bool {
         self.inner
-            .try_read()
-            .is_ok_and(|g| g.auth_token.is_some())
+            .try_with(|g| g.auth_token.is_some())
+            .unwrap_or(false)
     }
 
     /// Returns the volatile in-memory sync bearer token byte length without exposing the secret.
     pub fn auth_token_len(&self) -> Option<usize> {
         self.inner
-            .try_read()
+            .try_with(|g| g.auth_token.as_ref().map(String::len))
             .ok()
-            .and_then(|g| g.auth_token.as_ref().map(String::len))
+            .flatten()
     }
 
     /// Explicitly closes any active browser sync transport and scrubs in-memory auth tokens.
     pub fn close(&self) {
-        let mut inner = self.inner;
-        if let Ok(mut guard) = inner.try_write() {
+        let _ = self.inner.try_write(|guard| {
             scrub_opt_string(&mut guard.auth_token);
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             if let Some(client) = guard.web_client.as_ref() {
                 client.close();
             }
-        }
+        });
     }
 }
 
-/// Returns the mounted [`StudioSyncController`] from Dioxus context if present.
+/// Returns the mounted [`StudioSyncController`] from reactive context if present.
 pub fn try_use_studio_sync() -> Option<StudioSyncController> {
-    try_consume_context::<StudioSyncController>()
+    try_use_context::<StudioSyncController>()
 }
 
 #[cfg(test)]

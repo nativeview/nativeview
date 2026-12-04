@@ -187,6 +187,13 @@ impl DirectHostHandle {
         self.local_async.complete(local_req_id, status, payload)
     }
 
+    /// Copies the currently bound [`NvDirectHostEnv`] from `prev` into this fresh handle before
+    /// mount (used when rebuilding a surface across state restore while keeping the live host).
+    pub(crate) fn inherit_env_from(&self, prev: &Self) {
+        self.env.set(prev.env.get());
+        self.binding_rev.set(prev.binding_rev.get());
+    }
+
     /// Clears `env`, cancels any bound host slab slots, and drops pending continuations prior to
     /// surface teardown (never notifies `rev_trigger` on a dying surface).
     pub(crate) fn unbind_for_drop(&self) {
