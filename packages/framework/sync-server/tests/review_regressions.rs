@@ -44,7 +44,8 @@ use nve_sync_server::{
     SyncWireServerConfig, UiHostAppFactory, UiHostControl, UiHostPool, UiHostPoolConfig,
     UiProjection, WireSyncTransport, DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY,
 };
-use nve_tables::tables::{DebugId, StreamBoundary, StreamSlotRole, TextContent, Visual};
+use nve_tables::tables::{DebugId, TextContent, Visual};
+use nve_web_html::{StreamBoundary, StreamSlotRole};
 use nve_wire::{
     generate_bearer_token, NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame,
     NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportKind, NveWireUri,
@@ -1510,7 +1511,11 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
         &registry,
         &pool,
         simple_factory(),
-        WebBackend::new,
+        || {
+            let mut b = WebBackend::new();
+            nve_web_html_web::register_web_html_systems(b.table_registry_mut());
+            b
+        },
         dsd_cfg,
         2,
     )

@@ -30,7 +30,6 @@ struct PressResult {
   uint32_t node_id = 0u;  // the pressed node (0: nothing pressable there)
   bool dispatched = false;
   bool changed = false;   // the press re-rendered the scene
-  std::string href;       // a link nobody intercepts that may open natively (`host::openable_link`)
 };
 
 /// Outcome of surface-level keyboard handling (`handle_key`).
@@ -39,7 +38,6 @@ struct KeyResult {
   bool dispatched = false;
   bool changed = false;
   uint32_t focused_node = 0u;  // active focused node after handling (e.g. Tab traversal)
-  std::string href;            // openable link activated via Enter / Space
 };
 
 /// One `libnve_runtime` surface (`HostSession`) mirrored into the portable `NveWinVisualTree`:
@@ -108,7 +106,10 @@ class NveWinHost {
   bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
   }
+  bool register_component(WinComponentBundle bundle) { return tree_.register_component(std::move(bundle)); }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
+  [[nodiscard]] bool has_live_paint() const noexcept { return tree_.has_live_paint(); }
+  bool tick_live_paint();
 
   /// Ticks the runtime and mirrors the scene; returns the views created or updated.
   size_t pump();
@@ -143,10 +144,11 @@ class NveWinHost {
   void pointer_leave();
   /// `NVE_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
-  bool dispatch_text_change(uint32_t node_id, std::string_view text);
-  bool dispatch_submit(uint32_t node_id, std::string_view text);
-  bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u);
   bool dispatch_focus(uint32_t node_id, bool focused);
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
   /// Moves logical focus to `node_id` (0 clears focus), emitting `Blur`/`Focus` transitions.
@@ -155,7 +157,7 @@ class NveWinHost {
   uint32_t step_tab_focus(bool reverse);
   /// Surface-level key dispatch with Tab/Shift+Tab focus traversal and Enter/Space activation.
   KeyResult handle_key(bool pressed, std::string_view key, std::string_view code = {}, uint32_t flags = 0u,
-                       uint32_t key_code = 0u, bool from_text_input = false);
+                       uint32_t key_code = 0u);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
   /// Nearest non-disabled drop target at surface `(x, y)` accepting the advertised OS payload.
@@ -175,6 +177,7 @@ class NveWinHost {
 
   // --- Introspection ------------------------------------------------------------------------
   [[nodiscard]] const NveWinVisualTree& visual_tree() const noexcept { return tree_; }
+  [[nodiscard]] NveWinVisualTree& visual_tree() noexcept { return tree_; }
   /// Surface area to repaint since the last call (`NveWinVisualTree::take_damage`).
   [[nodiscard]] Rect take_damage() noexcept { return tree_.take_damage(); }
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
@@ -194,7 +197,6 @@ class NveWinHost {
  private:
   NveWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session);
   bool dispatch(const NveEvent& ev);
-  bool dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   /// The app source changed (a new `scene_epoch`): the next sync is a full
   /// pass keeping views whose node still matches.
   void source_changed();

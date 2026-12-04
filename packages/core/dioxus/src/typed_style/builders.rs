@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nve_abi::{FlexAlign, FlexDirection, FlexJustify};
+use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nve_store::{Length, RowPatch};
 use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::layout_ext::GridTrack;
@@ -11,15 +11,15 @@ use nve_tables::container::ContainerQuery;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
-    BoxShadow, FontStyle, ImageFit, ImageSampling, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior,
+    BoxShadow, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::StylePatchExt;
 
-use super::adaptive::AdaptiveColor;
+use super::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use super::merge::{
-    OV_BOTH, OV_X, OV_Y, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_Z_INDEX,
+    OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
+    S_OPACITY, S_TEXT_COLOR, S_Z_INDEX,
 };
 use super::TypedStyle;
 
@@ -153,32 +153,37 @@ impl TypedStyle {
     // --- Visual style ---
 
     #[inline]
-    pub fn bg(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        self.set_bg_adaptive(color.into());
+    pub fn bg(mut self, color: ColorRgba) -> Self {
+        self.style.background = color;
+        self.style_mask |= S_BG;
+        self.clear_extension_color_channels(STYLE_COLOR_BG);
         self
     }
 
     #[inline]
-    pub fn background(self, color: impl Into<AdaptiveColor>) -> Self {
+    pub fn background(self, color: ColorRgba) -> Self {
         self.bg(color)
     }
 
     #[inline]
-    pub fn color(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        self.set_fg_adaptive(color.into());
+    pub fn color(mut self, color: ColorRgba) -> Self {
+        self.style.text_color = color;
+        self.style_mask |= S_TEXT_COLOR;
+        self.clear_extension_color_channels(STYLE_COLOR_TEXT);
         self
     }
 
     #[inline]
-    pub fn text_color(self, color: impl Into<AdaptiveColor>) -> Self {
+    pub fn text_color(self, color: ColorRgba) -> Self {
         self.color(color)
     }
 
     #[inline]
-    pub fn border(mut self, width: f32, color: impl Into<AdaptiveColor>) -> Self {
+    pub fn border(mut self, width: f32, color: ColorRgba) -> Self {
         self.style.border_width = Self::sanitize(width).max(0.0);
-        self.style_mask |= S_BORDER_WIDTH;
-        self.set_border_adaptive(color.into());
+        self.style.border_color = color;
+        self.style_mask |= S_BORDER_WIDTH | S_BORDER_COLOR;
+        self.clear_extension_color_channels(STYLE_COLOR_BORDER);
         self
     }
 
@@ -190,8 +195,10 @@ impl TypedStyle {
     }
 
     #[inline]
-    pub fn border_color(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        self.set_border_adaptive(color.into());
+    pub fn border_color(mut self, color: ColorRgba) -> Self {
+        self.style.border_color = color;
+        self.style_mask |= S_BORDER_COLOR;
+        self.clear_extension_color_channels(STYLE_COLOR_BORDER);
         self
     }
 
@@ -235,7 +242,7 @@ impl TypedStyle {
         self
     }
 
-    // --- Typography / Shadow / Overflow / Image fit ---
+    // --- Typography / Shadow / Overflow ---
 
     #[inline]
     pub fn font_family(mut self, family: impl Into<Cow<'static, str>>) -> Self {
@@ -367,18 +374,6 @@ impl TypedStyle {
     #[inline]
     pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
         self.overflow_anchor = Some(mode);
-        self
-    }
-
-    #[inline]
-    pub fn object_fit(mut self, mode: ImageFit) -> Self {
-        self.object_fit = Some(mode);
-        self
-    }
-
-    #[inline]
-    pub fn image_sampling(mut self, mode: ImageSampling) -> Self {
-        self.image_sampling = Some(mode);
         self
     }
 

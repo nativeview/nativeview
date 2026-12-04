@@ -42,19 +42,7 @@ class CanvasPaintComponent final : public nve::apple::PaintComponent {
   }
 
   void prune_inactive(const nve::host::SceneReader &scene) noexcept override {
-    const auto slot = canvas_.table().slot();
-    if (!slot) {
-      nodes_.clear();
-      return;
-    }
-    const uint8_t expected = static_cast<uint8_t>(*slot);
-    std::erase_if(nodes_, [&](const auto &entry) {
-      const uint32_t nid = entry.first;
-      const uint32_t idx = nve::host::node_index(nid);
-      if (!scene.is_live(idx) || scene.node_id(idx) != nid || !canvas_.has(idx)) return true;
-      const NveNodeRow *row = scene.row(idx);
-      return row == nullptr || row->primary_slot != expected;
-    });
+    nve::host::prune_inactive_primary_nodes(scene, canvas_.table(), nodes_);
   }
 
   void prepare_batch(const nve::host::SceneReader &scene,

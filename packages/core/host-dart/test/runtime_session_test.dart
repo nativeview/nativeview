@@ -141,8 +141,6 @@ const _resourceKinds = {
   'nve.responsive': 'nve.res.responsive_rules',
   'nve.interaction': 'nve.res.state_rules',
   'nve.accessibility': 'nve.res.aria_relations',
-  'nve.image': 'nve.res.image_src',
-  'nve.shortcuts': 'nve.res.shortcut_bindings',
 };
 
 /// Slice 2B-0 embedding-host hooks against the kitchen sink.
@@ -405,7 +403,7 @@ void main() {
   _expectStatus(c, NveRuntimeStatus.notFound, () => session.scrollBy(rootNodeId, 0, 10), 'root is no scroll container');
   _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.scrollBy(rootNodeId, double.nan, 0), 'non-finite scroll');
   c.eq(session.hitTest(10, 10), null, 'empty scene hit-test misses');
-  c.throwsA<Object>(() => session.dispatchEvents([const RuntimeEvent.textChange(1, '\uD800')]), 'lone surrogate rejected');
+  c.throwsA<Object>(() => session.dispatchEvents([RuntimeEvent.tableText(Key64.of('nve.test.sample'), 0, '\uD800', nodeId: 1)]), 'lone surrogate rejected');
   c.eq(session.dispatchEvents(const []), false, 'empty batch');
   _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.pairConnect('not a uri'), 'malformed pair uri');
   c.eq(session.isPairConnected, false, 'not paired');

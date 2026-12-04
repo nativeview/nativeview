@@ -7,16 +7,6 @@ namespace nve::apple {
 
 using nve::host::NodeData;
 
-static ImageResizeMode resize_mode_for_fit(uint32_t fit) noexcept {
-  switch (fit) {
-    case NVE_IMAGE_FIT_CONTAIN: return ImageResizeMode::Contain;
-    case NVE_IMAGE_FIT_FILL: return ImageResizeMode::Stretch;
-    case NVE_IMAGE_FIT_NONE: return ImageResizeMode::Center;
-    case NVE_IMAGE_FIT_SCALE_DOWN: return ImageResizeMode::ScaleDown;
-    default: return ImageResizeMode::Cover;
-  }
-}
-
 static A11yRole role_for_aria(uint8_t aria) noexcept {
   switch (aria) {
     case NVE_ARIA_ROLE_BUTTON: return A11yRole::Button;
@@ -43,12 +33,9 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
 
 NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
-    case nve::host::NodeKind::TextInput: return NodeKind::TextInput;
-    case nve::host::NodeKind::Image: return NodeKind::Image;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
     case nve::host::NodeKind::View: return NodeKind::Container;
-    case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
   }
   return NodeKind::Container;
 }
@@ -86,26 +73,6 @@ NodeView node_view(const NodeData &n) {
 
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
-    case nve::host::NodeKind::TextInput:
-      v.kind = NodeKind::TextInput;
-      v.text = n.input.value;
-      a.placeholder = n.input.placeholder;
-      a.secure_text_entry = n.input.secure;
-      a.multiline = n.input.multiline;
-      a.read_only = n.input.read_only;
-      a.input_kind = n.input.input_kind;
-      a.input_mode = n.input.input_mode;
-      a.autofill = n.input.autofill;
-      a.max_length = n.input.max_length;
-      break;
-    case nve::host::NodeKind::Image:
-      v.kind = NodeKind::Image;
-      v.image_resource = n.image.src;
-      v.image_fit = resize_mode_for_fit(n.image.fit);
-      if (n.image.tint.has_value()) v.image_tint_rgba = *n.image.tint;
-      a.label = n.image.alt;
-      a.has_explicit_label = !a.label.empty();
-      break;
     case nve::host::NodeKind::Scroll:
       v.kind = NodeKind::Scroll;
       v.scroll_axes = n.scroll.axes;
@@ -128,16 +95,8 @@ NodeView node_view(const NodeData &n) {
       break;
     case nve::host::NodeKind::View:
       break;
-    case nve::host::NodeKind::Link:
-      if (n.paragraph.has_value()) {
-        v.kind = NodeKind::Text;
-        v.text = n.text;
-        v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
-        a.label = v.text;
-      }
-      break;
   }
-  v.interactive = n.has_link || n.kind == nve::host::NodeKind::Link || n.wants(NVE_INTERACTION_EVENT_PRESS);
+  v.interactive = n.wants(NVE_INTERACTION_EVENT_PRESS);
   v.drag_events = n.drag_drop.events;
   v.drag_accept = n.drag_drop.accept;
   v.drop_effect = n.drag_drop.drop_effect;
@@ -187,10 +146,10 @@ uint8_t resolved_user_select(const nve::host::SceneReader &scene,
 
 }  // namespace
 
-NodeChrome read_node_chrome(const nve::host::SceneReader &scene,
-                            const nve::host::SceneTables &tables,
-                            uint32_t index) {
-  const nve::host::NodeData d = nve::host::read_node_chrome(scene, tables, index);
+NodeChrome read_node_chrome(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
+                            uint32_t index, bool resolve_typography) {
+  nve::host::NodeData d = nve::host::read_node_chrome(scene, tables, index);
+  if (resolve_typography) d.text_style = nve::host::resolve_inherited_text_style(scene, tables, index);
   return NodeChrome{d, node_view(d)};
 }
 
@@ -201,28 +160,16 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
   if (row == nullptr) return 0u;
   NodeKind kind = NodeKind::Container;
   switch (tables.kind_of(*row, index)) {
-    case nve::host::NodeKind::TextInput: kind = NodeKind::TextInput; break;
-    case nve::host::NodeKind::Image: kind = NodeKind::Image; break;
     case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
     case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
-    case nve::host::NodeKind::Link:
-      kind = scene.paragraph_of(index) != nullptr ? NodeKind::Text : NodeKind::Container;
-      break;
     case nve::host::NodeKind::View: kind = NodeKind::Container; break;
   }
-  bool secure = false, multiline = false, selectable = false;
-  if (kind == NodeKind::TextInput) {
-    const nve::host::RowRef ir = tables.text_input.at(index, *row);
-    secure = ir.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
-    multiline = ir.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
-  } else if (kind == NodeKind::Text) {
+  bool selectable = false;
+  if (kind == NodeKind::Text) {
     const uint8_t us = resolved_user_select(scene, tables, index);
     selectable = (us == NVE_USER_SELECT_TEXT || us == NVE_USER_SELECT_ALL);
   }
-  return static_cast<uint16_t>(static_cast<uint16_t>(kind) |
-                               (secure ? 0x100u : 0u) |
-                               (multiline ? 0x200u : 0u) |
-                               (selectable ? 0x400u : 0u));
+  return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
 }
 
 }  // namespace nve::apple

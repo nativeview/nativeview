@@ -8,6 +8,7 @@ use nve_abi::{
     EventBatchBuf, EventFlags, FrameId, NveMapEntry, NvePropsRef, NveSizeConstraints, NveValue,
     SurfaceId, TimestampUs, ROOT_NODE_ID,
 };
+use nve_text_input::TextInputEventBufExt;
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
 use nve_interop::PluginRequirement;

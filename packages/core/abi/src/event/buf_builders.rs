@@ -4,8 +4,7 @@ use crate::id::{EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 
 use super::{
     EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NveEvent, ScrollEvent,
-    TextInputEvent, NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
-    NVE_TABLE_TEXT_INPUT,
+    NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
 };
 
 /// Capture-owner normalized `(norm_x, norm_y)` of point `(x, y)` inside the box
@@ -374,67 +373,6 @@ impl EventBatchBuf {
             flags,
             [delta_x.to_bits(), delta_y.to_bits(), 0, 0, 0, 0],
             &[],
-        );
-    }
-
-    #[inline]
-    pub fn push_text_change(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        text: &str,
-    ) {
-        self.push_event_text(
-            NVE_TABLE_TEXT_INPUT,
-            surface,
-            node,
-            timestamp,
-            TextInputEvent::Change,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
-    }
-
-    #[inline]
-    pub fn push_submit(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        text: &str,
-    ) {
-        self.push_event_text(
-            NVE_TABLE_TEXT_INPUT,
-            surface,
-            node,
-            timestamp,
-            TextInputEvent::Submit,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
-    }
-
-    #[inline]
-    pub fn push_composition(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: TextInputEvent,
-        text: &str,
-    ) {
-        self.push_event_text(
-            NVE_TABLE_TEXT_INPUT,
-            surface,
-            node,
-            timestamp,
-            event,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
         );
     }
 

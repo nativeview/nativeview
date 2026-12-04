@@ -16,7 +16,7 @@ struct MacDropTargetInfo {
 
 }  // namespace nve::apple
 
-@interface NveAppKitSurfaceView () <NSTextFieldDelegate> {
+@interface NveAppKitSurfaceView () {
  @package
   BOOL _updatingScrollFrame;
   std::unordered_map<uint32_t, nve::apple::MacDropTargetInfo> _dropTargets;

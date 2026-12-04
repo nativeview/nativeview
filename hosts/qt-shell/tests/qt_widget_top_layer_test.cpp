@@ -4,6 +4,7 @@
 // close / reopen, Escape forwarded as a plain key (the runtime's close request, never a host
 // close), and pointer-down light dismiss (modal swallows, popover lets through, anchor excluded).
 #include "NveQtWidgetInternal.hpp"
+#include "nve_host_modules.generated.h"
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/testing/top_layer_scene.hpp>
@@ -51,6 +52,7 @@ void test_widget_top_layer_contract() {
   ScriptedApp app;
   S::mount(app.w);
   NveQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
+  nve::host_modules::register_component_plugins(widget.host());
   NVE_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
   widget.show();
   spin();
@@ -107,7 +109,9 @@ void test_widget_top_layer_contract() {
   NVE_CHECK(widget.nativeWidgetForNodeId(S::kModal) == modal_w && modal_w->parentWidget() != nullptr);
   NVE_CHECK(modal_w->parentWidget() != &widget && !modal_w->isVisible());
   NVE_CHECK(widget.nativeWidgetForNodeId(S::kField) == field_w);
+#if NVE_MOD_TEXT_INPUT
   NVE_CHECK(static_cast<QLineEdit*>(field_w)->text() == QStringLiteral("draft"));
+#endif
   NVE_CHECK(!widget.hasOpenModalOverlay() && !widget.isBackgroundInert() && !a11y_invisible(trigger_w));
   NVE_CHECK(widget.focusWidget() == trigger_w);
   NVE_CHECK(!widget.scrimColorAt(0u).has_value());
@@ -138,6 +142,7 @@ void test_widget_modal_focus_contract() {
   S::mount(app.w);
   S::mount_nested(app.w);
   NveQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
+  nve::host_modules::register_component_plugins(widget.host());
   NVE_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
   widget.show();
   spin();

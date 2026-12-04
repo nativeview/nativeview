@@ -298,6 +298,7 @@ impl TaffyStoreLayout {
                 top_layer: &self.top_layer,
                 interaction,
                 measurer: &*self.measurer,
+                measure_hooks: &self.measure_hooks,
             };
             let out = view.compute_child_layout(taffy::NodeId::from(b.index() as u64), input);
             if !out.oof_candidates.is_empty()

@@ -13,8 +13,7 @@ use nve_layout::{
 };
 use nve_store::{NodeStore, Rgba};
 use nve_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Overlay,
-    Scroll, TextContent, TextInput, Visual,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, Overlay, Scroll, TextContent, Visual,
 };
 
 use crate::display_list::{
@@ -22,24 +21,19 @@ use crate::display_list::{
     is_node_display_none_effective, resolve_node_text_style,
 };
 use crate::frame_hook::SkiaFrameHooks;
-use crate::image_cache::ImageCache;
 use crate::retained::sync::SkiaStackingStyleSource;
 use crate::retained::ResolvedChunkText;
 use crate::table_system::SkiaTableRegistry;
-use crate::text::CosmicTextEngine;
-use crate::text_input::emit_text_input_ops;
-use crate::{DisplayList, PaintOp, SkiaBackend, TextFocusState};
+use crate::{DisplayList, PaintOp, SkiaBackend};
 
 struct OracleCtx<'a, L: StoreLayoutEngine> {
     store: &'a NodeStore,
     layout_tree: &'a HeadlessBackend<L>,
-    focus: &'a TextFocusState,
+    focused_node: Option<NodeId>,
     frame_hooks: &'a SkiaFrameHooks,
     table_registry: &'a SkiaTableRegistry,
     plugin_epochs: &'a [u64],
     base_plugin_epoch: u64,
-    scale_factor: f32,
-    text_engine: &'a CosmicTextEngine,
     plan: StackingPlan,
     resolved_text: Vec<ResolvedChunkText>,
     ops: &'a mut Vec<PaintOp>,
@@ -93,13 +87,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut ctx = OracleCtx {
             store,
             layout_tree,
-            focus: &self.focus,
+            focused_node: self.focused_node,
             frame_hooks,
             table_registry: &self.table_registry,
             plugin_epochs: &self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
-            scale_factor: viewport.scale_factor,
-            text_engine: &self.text_engine,
             plan,
             resolved_text,
             ops,
@@ -365,10 +357,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         let start = scope.items_start as usize;
         let end = start + scope.items_len.as_usize();
         let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
-        let has_fg_ops = self.store.has::<TextInput>(id)
-            || (rt.font_size > 0.0
-                && rt.text_color.a > 0
-                && self.store.try_row::<TextContent>(id).is_some_and(|tc| !tc.text().is_empty()))
+        let has_fg_ops = (rt.font_size > 0.0
+            && rt.text_color.a > 0
+            && self.store.try_row::<TextContent>(id).is_some_and(|tc| !tc.text().is_empty()))
             || self.table_registry.has_foreground_on(self.store, id);
         let split_step7 = has_fg_ops
             && end > start
@@ -532,23 +523,6 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         color: style.background,
                     });
                 }
-                if let Some(img) = self.store.try_row::<Image>(id) {
-                    let src_res = img.src();
-                    if !src_res.is_none()
-                        && let Some(ImageSrcView::Url(url)) =
-                            self.store.resource::<ImageSrc>(src_res)
-                        && !url.is_empty()
-                    {
-                        self.ops.push(PaintOp::DrawImage {
-                            rect,
-                            radius,
-                            src: url.to_owned(),
-                            fit: img.fit(),
-                            sampling: img.sampling(),
-                            resolved: ImageCache::shared().resolve_cached_handle(url),
-                        });
-                    }
-                }
                 if self.table_registry.has_before_borders_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
@@ -588,41 +562,30 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 .get(id.index())
                 .copied()
                 .unwrap_or_default();
-            if self.store.has::<TextInput>(id) {
-                emit_text_input_ops(
+            let active_plugins = self.table_registry.active_mask(self.store, id);
+            if (active_plugins & self.table_registry.suppresses_text_mask()) == 0 {
+                if let Some(op) = crate::retained::paragraph_arena::build_oracle_paragraph_op(
                     self.store,
+                    self.layout_tree,
+                    self.focused_node,
+                    self.frame_hooks,
                     id,
                     rect,
-                    radius,
-                    rt.text_color,
-                    rt.font_size,
-                    rt.font_weight,
-                    self.scale_factor,
-                    self.focus,
-                    self.text_engine,
-                    self.ops,
-                );
-            } else if let Some(op) = crate::retained::paragraph_arena::build_oracle_paragraph_op(
-                self.store,
-                self.layout_tree,
-                self.focus,
-                self.frame_hooks,
-                id,
-                rect,
-                rt,
-            ) {
-                self.ops.push(op);
-            } else if let Some(tc) = self.store.try_row::<TextContent>(id) {
-                let text = tc.text();
-                if !text.is_empty() && rt.font_size > 0.0 && rt.text_color.a > 0 {
-                    self.ops.push(PaintOp::DrawText {
-                        rect,
-                        text: text.to_owned(),
-                        font_size: rt.font_size,
-                        font_weight: rt.font_weight,
-                        text_align: rt.text_align,
-                        color: rt.text_color,
-                    });
+                    rt,
+                ) {
+                    self.ops.push(op);
+                } else if let Some(tc) = self.store.try_row::<TextContent>(id) {
+                    let text = tc.text();
+                    if !text.is_empty() && rt.font_size > 0.0 && rt.text_color.a > 0 {
+                        self.ops.push(PaintOp::DrawText {
+                            rect,
+                            text: text.to_owned(),
+                            font_size: rt.font_size,
+                            font_weight: rt.font_weight,
+                            text_align: rt.text_align,
+                            color: rt.text_color,
+                        });
+                    }
                 }
             }
             if self.table_registry.has_foreground_on(self.store, id) {

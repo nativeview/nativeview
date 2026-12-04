@@ -1,7 +1,6 @@
 // NVE host runtime: decoders (and encoders, for C++ apps / fixtures) of the core `FlatResource`
 // kinds a native view host renders, word-identical to `nve_tables::tables::resources`:
 //
-//   nve.res.image_src       u32 tag (0 = Url, 1 = EncodedBytes) | u32 byte_len | payload padded to 4 B
 //   nve.res.box_shadows     u32 count (<= 4096); per shadow 6 u32 words:
 //                           f32 offset_x, offset_y, blur, spread, u32 RGBA, u32 inset (0 | 1)
 //   nve.res.aria_relations  4 u32 byte lengths (controls, labelled_by, described_by, active_descendant)
@@ -15,10 +14,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -28,7 +25,6 @@
 
 namespace nve::host {
 
-inline constexpr Key64 kImageSrcKind = Key64::of("nve.res.image_src");
 inline constexpr Key64 kBoxShadowsKind = Key64::of("nve.res.box_shadows");
 inline constexpr Key64 kAriaRelationsKind = Key64::of("nve.res.aria_relations");
 
@@ -69,71 +65,6 @@ inline void pad4(std::vector<uint8_t>& out) {
   while ((out.size() & 3u) != 0u) out.push_back(0u);
 }
 }  // namespace detail
-
-/// Decoded `ImageSrc`: `Kind::Url` (`url`) or `Kind::EncodedBytes` (`encoded`).
-struct ImageSource {
-  enum class Kind : uint8_t { Url = 0u, EncodedBytes = 1u };
-  Kind kind = Kind::Url;
-  std::string_view url;
-  std::span<const uint8_t> encoded;
-  [[nodiscard]] constexpr bool is_url() const noexcept { return kind == Kind::Url; }
-  [[nodiscard]] constexpr bool is_encoded_bytes() const noexcept { return kind == Kind::EncodedBytes; }
-  [[nodiscard]] static constexpr ImageSource from_url(std::string_view u) noexcept {
-    return ImageSource{Kind::Url, u, {}};
-  }
-  [[nodiscard]] static constexpr ImageSource from_encoded(std::span<const uint8_t> bytes) noexcept {
-    return ImageSource{Kind::EncodedBytes, {}, bytes};
-  }
-};
-
-/// Stable decoded-image cache key shared by every host: the URL itself, or
-/// `bytes:<xxh64 hex>:<len>` for inline bytes (never collides with `Url("")`).
-[[nodiscard]] inline std::string image_cache_key(const ImageSource& src) {
-  if (src.is_url()) return std::string(src.url);
-  char key[48];
-  std::snprintf(key, sizeof(key), "bytes:%016llx:%zu", static_cast<unsigned long long>(xxh64(src.encoded)),
-                src.encoded.size());
-  return key;
-}
-
-[[nodiscard]] inline std::optional<ImageSource> decode_image_src(std::span<const uint8_t> bytes) noexcept {
-  constexpr uint32_t kMaxString = 256u * 1024u;
-  constexpr uint32_t kMaxImage = 32u * 1024u * 1024u;
-  if ((bytes.size() & 3u) != 0u) return std::nullopt;
-  detail::ResourceCursor r(bytes);
-  const auto tag = r.u32();
-  if (!tag || *tag > 1u) return std::nullopt;
-  const auto len = r.count(*tag == 0u ? kMaxString : kMaxImage);
-  if (!len) return std::nullopt;
-  const size_t padded = (static_cast<size_t>(*len) + 3u) & ~size_t{3u};
-  const auto raw = r.take(padded);
-  if (!raw || !r.done()) return std::nullopt;
-  for (const uint8_t pad : raw->subspan(*len)) {
-    if (pad != 0u) return std::nullopt;
-  }
-  const std::span<const uint8_t> body = raw->first(*len);
-  if (*tag == 1u) return ImageSource::from_encoded(body);
-  if (!body.empty() && nve_utf8_valid(body.data(), body.size()) == 0) return std::nullopt;
-  return ImageSource::from_url(std::string_view(reinterpret_cast<const char*>(body.data()), body.size()));
-}
-
-[[nodiscard]] inline std::vector<uint8_t> encode_image_url(std::string_view url) {
-  std::vector<uint8_t> out;
-  detail::put_u32(out, 0u);
-  detail::put_u32(out, static_cast<uint32_t>(url.size()));
-  out.insert(out.end(), url.begin(), url.end());
-  detail::pad4(out);
-  return out;
-}
-
-[[nodiscard]] inline std::vector<uint8_t> encode_image_bytes(std::span<const uint8_t> encoded) {
-  std::vector<uint8_t> out;
-  detail::put_u32(out, 1u);
-  detail::put_u32(out, static_cast<uint32_t>(encoded.size()));
-  out.insert(out.end(), encoded.begin(), encoded.end());
-  detail::pad4(out);
-  return out;
-}
 
 struct BoxShadow {
   float offset_x = 0.0f;

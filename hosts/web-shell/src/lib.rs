@@ -55,7 +55,10 @@ pub use nve_example_issues_client::register_web_systems as register_issues_web_s
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
     nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+    nve_linking_web::register_linking_web_tables(backend.table_registry_mut());
+    let _ = nve_shortcuts_web::install_shortcuts_web(backend);
     backend
+        .register_table_system(nve_image_web::ImageWebSystem)
         .register_table_system(nve_canvas_web::CanvasWebSystem::new())
         .register_table_system(nve_motion_web::MotionWebSystem::new())
         .register_table_system(nve_svg_web::SvgWebSystem)
@@ -63,7 +66,8 @@ pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
         .register_table_system(nve_video_web::VideoWebSystem::default())
         .register_table_system(nve_webview_web::WebViewWebSystem::default())
         .register_table_system(nve_camera_web::CameraWebSystem::new())
-        .register_table_system(nve_date_text_web::DateTextWebSystem::new());
+        .register_table_system(nve_date_text_web::DateTextWebSystem::new())
+        .register_table_system(nve_text_input_web::TextInputWebSystem::new());
 }
 
 #[cfg(target_arch = "wasm32")]

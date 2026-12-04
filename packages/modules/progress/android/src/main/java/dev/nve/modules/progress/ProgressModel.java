@@ -61,8 +61,12 @@ public final class ProgressModel {
         return timerEndS;
     }
 
-    public boolean hasTimerInterval() {
+    public static boolean isTimeVarying(boolean indeterminate, long timerStartS, long timerEndS) {
         return !indeterminate && timerEndS > timerStartS;
+    }
+
+    public boolean hasTimerInterval() {
+        return isTimeVarying(indeterminate, timerStartS, timerEndS);
     }
 
     public boolean hasTint() {
@@ -75,20 +79,10 @@ public final class ProgressModel {
     }
 
     /**
-     * Evaluates the progress fraction in {@code [0.0, 1.0]} at {@code nowEpochS}, or {@code null}
-     * when {@code indeterminate} is {@code true}.
-     *
-     * <p>Matches {@code nve_progress::Progress::compute_fraction} exactly:
-     * <ol>
-     *   <li>{@code indeterminate == true} returns {@code null}.
-     *   <li>{@code timerEndS > timerStartS} computes overflow-safe unsigned 64-bit
-     *       {@code (now - start) / (end - start)} clamped to {@code [0.0, 1.0]}.
-     *   <li>Otherwise computes {@code value / total} in {@code double} clamped to {@code [0.0, 1.0]},
-     *       returning {@code 0.0f} early when either operand is non-finite or {@code total <= 0.0f}.
-     *   <li>Applies {@code countsDown} ({@code 1.0f - frac}) and canonicalizes {@code -0.0f} to {@code +0.0f}.
-     * </ol>
+     * Zero-allocation primitive variant of {@link #computeFraction}: returns fraction in
+     * {@code [0.0, 1.0]} at {@code nowEpochS}, or {@link Float#NaN} when {@code indeterminate}.
      */
-    public static Float computeFraction(
+    public static float computeFractionOrNaN(
             float value,
             float total,
             boolean indeterminate,
@@ -97,7 +91,7 @@ public final class ProgressModel {
             long timerEndS,
             long nowEpochS) {
         if (indeterminate) {
-            return null;
+            return Float.NaN;
         }
         final float frac;
         if (timerEndS > timerStartS) {
@@ -119,6 +113,23 @@ public final class ProgressModel {
         }
         final float resolved = countsDown ? (1.0f - frac) : frac;
         return resolved == 0.0f ? 0.0f : resolved;
+    }
+
+    /**
+     * Evaluates the progress fraction in {@code [0.0, 1.0]} at {@code nowEpochS}, or {@code null}
+     * when {@code indeterminate} is {@code true}.
+     */
+    public static Float computeFraction(
+            float value,
+            float total,
+            boolean indeterminate,
+            boolean countsDown,
+            long timerStartS,
+            long timerEndS,
+            long nowEpochS) {
+        final float resolved = computeFractionOrNaN(
+                value, total, indeterminate, countsDown, timerStartS, timerEndS, nowEpochS);
+        return Float.isNaN(resolved) ? null : resolved;
     }
 
     /** Evaluates this row's fraction at {@code effectiveEpochS}, or {@code null} if indeterminate. */

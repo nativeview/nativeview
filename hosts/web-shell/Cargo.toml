@@ -71,7 +71,9 @@ dev = [
     "dep:nve-canvas",
     "dep:nve-canvas-web",
     "dep:nve-date-text-web",
+    "dep:nve-image-web",
     "dep:nve-svg-web",
+    "dep:nve-text-input-web",
     "web-host-services",
 ]
 # Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
@@ -79,14 +81,18 @@ multi-window = ["nve-backend-web-runtime/multi-window"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-shortcuts-web = { workspace = true }
 nve-system-env = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 nve-blur-web = { workspace = true, optional = true }
 nve-canvas = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }
 nve-date-text-web = { workspace = true, optional = true }
+nve-image-web = { workspace = true, optional = true }
 nve-svg-web = { workspace = true, optional = true }
+nve-text-input-web = { workspace = true, optional = true }
 nve-motion-web = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }
@@ -131,6 +137,7 @@ nve-example-issues-api = { workspace = true, optional = true }
 nve-example-issues-client = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nve-image = { workspace = true }
 nve-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
 

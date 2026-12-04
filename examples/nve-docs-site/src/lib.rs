@@ -31,12 +31,15 @@ pub fn register_web_systems_with_island(
     island: nve_island_web::IslandWebSystem,
 ) {
     nve_web_html_web::register_web_html_systems(registry);
+    nve_linking_web::register_linking_web_tables(registry);
     registry
+        .register(nve_image_web::ImageWebSystem)
         .register(nve_canvas_web::CanvasWebSystem::new())
         .register(nve_charts_web::ChartWebSystem)
         .register(nve_progress_web::ProgressWebSystem::new())
         .register(nve_gauge_web::GaugeWebSystem)
-        .register(nve_svg_web::SvgWebSystem);
+        .register(nve_svg_web::SvgWebSystem)
+        .register(nve_text_input_web::TextInputWebSystem::new());
     nve_island_web::register_island_systems(registry, island);
 }
 

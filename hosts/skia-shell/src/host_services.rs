@@ -31,6 +31,7 @@ use nve_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, Na
 use nve_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NativeFilesystem};
 use nve_gauge_skia::GaugeSkiaSystem;
 use nve_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
+use nve_image_skia::ImageSkiaSystem;
 use nve_host_services::{ServiceError, ServiceSlots};
 use nve_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nve_layout::DynLayoutEngine;
@@ -41,6 +42,7 @@ use nve_runtime::direct::nve_runtime_direct_event_sink;
 use nve_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
 use nve_store::NveTable;
 use nve_svg_skia::SvgSkiaSystem;
+use nve_text_input_skia::TextInputSkiaSystem;
 use nve_system_env::{
     box_system_env_backend_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
     ColorScheme, LocaleSnapshot, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend,
@@ -61,11 +63,13 @@ use crate::shell_adapters::{
 /// Registers all optional Skia component table systems and the motion frame hook on `backend`.
 pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     let _ = CameraPreviewTable::slot();
+    backend.register_table_system(ImageSkiaSystem::new());
     backend.register_table_system(CanvasSkiaSystem::new());
     backend.register_table_system(ChartSkiaSystem);
     backend.register_table_system(ProgressSkiaSystem::new());
     backend.register_table_system(GaugeSkiaSystem);
     backend.register_table_system(SvgSkiaSystem);
+    backend.register_table_system(TextInputSkiaSystem::new());
     backend.register_frame_hook(MotionDriver::new());
 }
 

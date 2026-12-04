@@ -132,6 +132,7 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    web.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut web).unwrap();
 
     let ssr = web.render_ssr(surface.store());
@@ -178,6 +179,10 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
     {
         let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
         register_web_html_systems(hydrated.table_registry_mut());
+        hydrated.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
+        hydrated
+            .table_registry_mut()
+            .register(nve_text_input_web::TextInputWebSystem::new());
         hydrated
             .commit(surface.store(), surface.last_changes())
             .unwrap();

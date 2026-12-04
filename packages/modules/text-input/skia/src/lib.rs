@@ -1,0 +1,308 @@
+//! Skia [`SkiaTableSystem`] + [`SkiaEditHandler`] leaf adapter for `nve.text_input`
+//! ([`TextInputSkiaSystem`]).
+//!
+//! Registering [`TextInputSkiaSystem::new`] onto a [`SkiaBackend`](nve_backend_skia::SkiaBackend)
+//! wires both direct-paint rendering (focus ring, selection highlights, placeholder, password
+//! bullet masking, multiline text, IME preedit underline, device-pixel-snapped caret) and
+//! interactive UAX #29 editing, BiDi caret navigation, clipboard copy/cut/paste, pointer
+//! multi-click/drag selection, IME composition, and AccessKit editing.
+
+pub mod edit;
+pub mod geometry;
+mod paint;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use nve_backend_skia::{
+    CosmicTextEngine, DirectPaintCtx, PluginCanvas, SkiaEditHandler, SkiaPaintPhase,
+    SkiaTableSystem,
+};
+use nve_engine::editing::{clamp_grapheme_boundary, TextFocusState};
+use nve_engine::LayoutRect;
+use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
+use nve_tables::tables::{Layout, TextContent, Typography};
+use nve_text_input::TextInput;
+
+use crate::edit::effective_value;
+use crate::geometry::{
+    compute_ime_cursor_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
+    cursor_byte_index_at_local_x, is_multiline_node, is_secure_node, is_text_input_node,
+    raw_text_input_value, resolved_typography, selection_rects_for_range,
+};
+
+#[derive(Debug, Default)]
+pub(crate) struct TextInputSkiaState {
+    pub(crate) focus: TextFocusState,
+    pub(crate) focus_gen: u64,
+    pub(crate) dragging_node: Option<NodeId>,
+    pub(crate) last_click_time: Option<Instant>,
+    pub(crate) last_click_pos: (f32, f32),
+    pub(crate) last_click_node: Option<NodeId>,
+    pub(crate) last_click_count: u8,
+}
+
+impl TextInputSkiaState {
+    pub(crate) fn reset_multi_click(&mut self) {
+        self.last_click_time = None;
+        self.last_click_node = None;
+        self.last_click_count = 0;
+    }
+
+    #[inline]
+    pub(crate) fn bump_focus_gen(&mut self) {
+        self.focus_gen = self.focus_gen.wrapping_add(1).max(1);
+    }
+}
+
+/// Direct-paint [`SkiaTableSystem`] + [`SkiaEditHandler`] plugin for [`TextInput`]
+/// (`nve.text_input`).
+///
+/// Cloning shares the same internal editing state (`Arc<Mutex<...>>`), so callers and tests can
+/// retain a handle to inspect caret/selection/IME state while registering the system onto a
+/// `SkiaBackend`.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputSkiaSystem {
+    state: Arc<Mutex<TextInputSkiaState>>,
+}
+
+impl TextInputSkiaSystem {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn lock_state(&self) -> MutexGuard<'_, TextInputSkiaState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Snapshot of the current [`TextFocusState`] (caret, selection anchor, IME preedit,
+    /// uncontrolled value).
+    pub fn focus_state(&self) -> TextFocusState {
+        self.lock_state().focus.clone()
+    }
+
+    #[inline]
+    pub fn is_text_input(&self, store: &NodeStore, node: NodeId) -> bool {
+        is_text_input_node(store, node)
+    }
+
+    #[inline]
+    pub fn is_secure(&self, store: &NodeStore, node: NodeId) -> bool {
+        store.is_live(node) && is_secure_node(store, node)
+    }
+
+    #[inline]
+    pub fn is_multiline(&self, store: &NodeStore, node: NodeId) -> bool {
+        store.is_live(node) && is_multiline_node(store, node)
+    }
+
+    /// Effective text value of `node` (including uncommitted uncontrolled edits while focused).
+    pub fn value(&self, store: &NodeStore, node: NodeId) -> Option<String> {
+        effective_value(&self.lock_state(), store, node)
+    }
+
+    /// Caret byte index corresponding to viewport logical `logical_x` inside `node`.
+    pub fn cursor_index_at_x(
+        &self,
+        store: &NodeStore,
+        text_engine: &CosmicTextEngine,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        logical_x: f32,
+    ) -> Option<usize> {
+        let st = self.lock_state();
+        let committed = effective_value(&st, store, node)?;
+        let (font_size, font_weight) = resolved_typography(store, node);
+        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+        let is_secure = is_secure_node(store, node);
+        let scroll_x = if st.focus.focused_node == Some(node) {
+            compute_text_input_scroll_x(
+                text_engine,
+                &committed,
+                st.focus.caret_byte_index,
+                font_size,
+                font_weight,
+                is_secure,
+                text_rect.width,
+            )
+        } else {
+            0.0
+        };
+        let local_x = logical_x - text_rect.x + scroll_x;
+        Some(cursor_byte_index_at_local_x(
+            text_engine,
+            &committed,
+            font_size,
+            font_weight,
+            is_secure,
+            local_x,
+        ))
+    }
+
+    /// BiDi-aware selection highlight rectangles for UTF-8 byte range `start..end` inside `node`.
+    pub fn selection_rects_for_range(
+        &self,
+        store: &NodeStore,
+        text_engine: &CosmicTextEngine,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        start: usize,
+        end: usize,
+    ) -> Vec<LayoutRect> {
+        let st = self.lock_state();
+        let Some(committed) = effective_value(&st, store, node) else {
+            return Vec::new();
+        };
+        let (font_size, font_weight) = resolved_typography(store, node);
+        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+        let is_secure = is_secure_node(store, node);
+        let scroll_x = compute_text_input_scroll_x(
+            text_engine,
+            &committed,
+            st.focus.caret_byte_index,
+            font_size,
+            font_weight,
+            is_secure,
+            text_rect.width,
+        );
+        selection_rects_for_range(
+            text_engine,
+            &committed,
+            start,
+            end,
+            font_size,
+            font_weight,
+            is_secure,
+            text_rect,
+            scroll_x,
+        )
+    }
+
+    /// Logical viewport rectangle of the live caret or active IME preedit span.
+    pub fn ime_cursor_rect(
+        &self,
+        store: &NodeStore,
+        text_engine: &CosmicTextEngine,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        scale_factor: f32,
+    ) -> Option<LayoutRect> {
+        let st = self.lock_state();
+        if st.focus.focused_node != Some(node) {
+            return None;
+        }
+        let committed = effective_value(&st, store, node)?;
+        let (font_size, font_weight) = resolved_typography(store, node);
+        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+        Some(compute_ime_cursor_rect(
+            text_engine,
+            &committed,
+            st.focus.caret_byte_index,
+            st.focus.ime_preedit.as_deref(),
+            font_size,
+            font_weight,
+            is_secure_node(store, node),
+            text_rect,
+            scale_factor,
+        ))
+    }
+
+    /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).
+    pub fn set_caret_and_selection(&self, store: &NodeStore, caret: usize, anchor: usize) {
+        let mut st = self.lock_state();
+        if let Some(id) = st.focus.focused_node
+            && let Some(val) = effective_value(&st, store, id)
+        {
+            st.focus.caret_byte_index = clamp_grapheme_boundary(&val, caret);
+            st.focus.selection_anchor = clamp_grapheme_boundary(&val, anchor);
+            st.bump_focus_gen();
+        }
+    }
+
+    /// Programmatically updates the active IME preedit string and cursor range.
+    pub fn set_ime_preedit(&self, preedit: Option<String>, cursor: Option<(usize, usize)>) {
+        let mut st = self.lock_state();
+        st.focus.ime_preedit = preedit.filter(|s| !s.is_empty());
+        st.focus.ime_preedit_cursor = cursor;
+        st.bump_focus_gen();
+    }
+
+    /// Programmatically sets or clears the focused node's uncontrolled value and caret.
+    pub fn set_uncontrolled_value(
+        &self,
+        store: &NodeStore,
+        value: Option<String>,
+        caret_byte_index: usize,
+    ) {
+        let mut st = self.lock_state();
+        let clamped = match value.as_deref() {
+            Some(v) => clamp_grapheme_boundary(v, caret_byte_index),
+            None => st.focus.focused_node.map_or(0, |id| {
+                clamp_grapheme_boundary(raw_text_input_value(store, id), caret_byte_index)
+            }),
+        };
+        st.focus.uncontrolled_value = value;
+        st.focus.caret_byte_index = clamped;
+        st.focus.selection_anchor = clamped;
+        st.bump_focus_gen();
+    }
+}
+
+impl SkiaTableSystem for TextInputSkiaSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        TextInput::slot()
+    }
+
+    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+        // Painted directly via `draw_direct`.
+        false
+    }
+
+    #[inline]
+    fn paint_phase(&self) -> SkiaPaintPhase {
+        SkiaPaintPhase::Foreground
+    }
+
+    #[inline]
+    fn paints_directly(&self) -> bool {
+        true
+    }
+
+    fn draw_direct(&self, store: &NodeStore, node: NodeId, ctx: &mut DirectPaintCtx<'_>) {
+        let focus_key = {
+            let st = self.lock_state();
+            if st.focus.focused_node == Some(node) {
+                st.focus_gen.max(1)
+            } else {
+                0
+            }
+        };
+        paint::draw_text_input_cached(store, node, focus_key, || self.lock_state().focus.clone(), ctx);
+    }
+
+    #[inline]
+    fn suppresses_text_content(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Layout::slot().bit() | Typography::slot().bit() | TextContent::slot().bit())
+    }
+
+    #[inline]
+    fn edit_handler(&self) -> Option<&dyn SkiaEditHandler> {
+        Some(self)
+    }
+
+    fn reset(&self) {
+        let mut st = self.lock_state();
+        let next_gen = st.focus_gen.wrapping_add(1).max(1);
+        *st = TextInputSkiaState {
+            focus_gen: next_gen,
+            ..TextInputSkiaState::default()
+        };
+    }
+}

@@ -4,7 +4,7 @@ use nve_abi::{ColorRgba, Dimension};
 use nve_dioxus::prelude::*;
 use nve_ui::{
     accent_indicator, use_is_apple_platform, use_shortcut, with_input_states,
-    with_pressable_states, Dialog, ModFlags, PhysicalKeyCode, Separator, ShortcutSpec,
+    with_pressable_states, Dialog, ModFlags, PhysicalKeyCode, Separator, ShortcutSpec, TextInput,
 };
 
 use crate::search_helpers::search_match_segments;
@@ -193,21 +193,21 @@ pub fn SearchModal() -> Element {
                 // Live query input (single source of keyboard navigation truth)
                 view {
                     nve_style: TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(8.0),
-                    textinput {
-                        id: "docs-search-input",
-                        test_id: "docs-search-input",
-                        accessibility_role: "searchbox",
-                        accessibility_label: "Search documentation query",
-                        aria_controls: "docs-search-results",
+                    TextInput {
+                        id: "docs-search-input".to_owned(),
+                        test_id: "docs-search-input".to_owned(),
+                        accessibility_role: "searchbox".to_owned(),
+                        accessibility_label: "Search documentation query".to_owned(),
+                        aria_controls: "docs-search-results".to_owned(),
                         aria_activedescendant: active_descendant,
                         autofocus: is_open,
-                        placeholder: "Search pages, headings, APIs...",
-                        value: "{query}",
+                        placeholder: "Search pages, headings, APIs...".to_owned(),
+                        value: query.clone(),
                         nve_style: input_style,
-                        onchange: move |ev: TextEvent| {
-                            state.write().set_search_query(ev.data().value.clone());
+                        on_change: move |next: String| {
+                            state.write().set_search_query(next);
                         },
-                        onkeydown: move |ev: KeyEvent| {
+                        on_key_down: move |ev: KeyEvent| {
                             let data = ev.data();
                             match data.key.as_str() {
                                 "ArrowDown" => {

@@ -2,10 +2,33 @@
 //! shared by [`crate::pointer`].
 
 use nve_abi::{EventFlags, InteractionEvent, NodeId};
+use nve_backend_skia::CursorKind;
 use nve_store::NodeStore;
 use nve_tables::tables::{Interaction, PointerCaptureMode};
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
+use winit::window::CursorIcon;
+
+/// Translates an NVE [`CursorKind`] into the corresponding native desktop `winit::window::CursorIcon`.
+#[inline]
+pub fn cursor_kind_to_winit(kind: CursorKind) -> CursorIcon {
+    match kind {
+        CursorKind::Auto | CursorKind::Default => CursorIcon::Default,
+        CursorKind::Pointer => CursorIcon::Pointer,
+        CursorKind::Text => CursorIcon::Text,
+        CursorKind::Grab => CursorIcon::Grab,
+        CursorKind::Grabbing => CursorIcon::Grabbing,
+        CursorKind::NotAllowed => CursorIcon::NotAllowed,
+        CursorKind::ColResize => CursorIcon::ColResize,
+        CursorKind::RowResize => CursorIcon::RowResize,
+        CursorKind::Move => CursorIcon::Move,
+        CursorKind::Crosshair => CursorIcon::Crosshair,
+        CursorKind::Progress => CursorIcon::Progress,
+        CursorKind::Wait => CursorIcon::Wait,
+        CursorKind::Copy => CursorIcon::Copy,
+        CursorKind::Alias => CursorIcon::Alias,
+    }
+}
 
 #[inline]
 pub(crate) fn mouse_button_code(button: MouseButton) -> u8 {

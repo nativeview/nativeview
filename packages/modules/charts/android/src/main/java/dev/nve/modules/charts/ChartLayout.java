@@ -329,9 +329,10 @@ public final class ChartLayout {
             lo = isLog ? 1.0 : 0.0;
             hi = isLog ? 10.0 : 1.0;
         }
-        if (spec.hasYMin && Float.isFinite(spec.yMin)) lo = spec.yMin;
-        else if (!isLog && lo > 0.0) lo = 0.0;
-        if (spec.hasYMax && Float.isFinite(spec.yMax)) hi = spec.yMax;
+        final boolean hasForcedMin = spec.hasYMin && Float.isFinite(spec.yMin);
+        final boolean hasForcedMax = spec.hasYMax && Float.isFinite(spec.yMax);
+        if (hasForcedMin) lo = spec.yMin;
+        if (hasForcedMax) hi = spec.yMax;
         if (hi < lo) { final double t = lo; lo = hi; hi = t; }
 
         if (isLog) {
@@ -362,6 +363,7 @@ public final class ChartLayout {
             return new Axis(clampFiniteFloat(niceMin), clampFiniteFloat(niceMax), ChartModel.AxisScale.LOG10, ticks);
         }
 
+        if (!hasForcedMin && lo > 0.0) lo = 0.0;
         if (Math.abs(hi - lo) < 1e-9) {
             if (hi == 0.0) {
                 hi = (spec.yFormat == ChartModel.AxisFormat.PERCENT) ? 100.0 : 1.0;
@@ -373,8 +375,8 @@ public final class ChartLayout {
         }
         final double niceRange = niceNumber(hi - lo, false);
         final double step = Math.max(1e-9, niceNumber(niceRange / (target - 1), true));
-        final double niceMin = clampFiniteDouble(spec.hasYMin ? lo : Math.floor(lo / step) * step);
-        final double niceMax = clampFiniteDouble(spec.hasYMax ? hi : Math.ceil(hi / step) * step);
+        final double niceMin = clampFiniteDouble(hasForcedMin ? lo : Math.floor(lo / step) * step);
+        final double niceMax = clampFiniteDouble(hasForcedMax ? hi : Math.ceil(hi / step) * step);
         final double span = Math.max(1e-9, niceMax - niceMin);
         final long startIdx = (long) Math.ceil(niceMin / step);
         final long endIdx = (long) Math.floor(niceMax / step);
@@ -410,18 +412,24 @@ public final class ChartLayout {
     }
 
     public static List<BarRect> computeBars(ChartModel.Spec spec, Rect plot, Axis axis) {
+        return computeBars(spec, plot, axis, 1f);
+    }
+
+    public static List<BarRect> computeBars(ChartModel.Spec spec, Rect plot, Axis axis, float density) {
         final int cats = categoryCount(spec);
         final int nSeries = spec.series.size();
         if (cats == 0 || nSeries == 0) return Collections.emptyList();
+        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
         final List<BarRect> out = new ArrayList<>(cats * nSeries);
         final boolean stacked = spec.kind == ChartModel.Kind.STACKED_BAR;
         final boolean horiz = isHorizontalBar(spec);
+        final boolean isLog = axis.scale == ChartModel.AxisScale.LOG10 || spec.yScale == ChartModel.AxisScale.LOG10;
         final float zeroFrac = axis.map(0f);
 
         for (int ci = 0; ci < cats; ci++) {
             final float slot = (horiz ? plot.h : plot.w) / cats;
-            final float pad = Math.max(2f, Math.min(horiz ? 10f : 12f, slot * 0.16f));
-            final float avail = Math.max(2f, slot - pad * 2f);
+            final float pad = Math.max(2f * d, Math.min((horiz ? 10f : 12f) * d, slot * 0.16f));
+            final float avail = Math.max(2f * d, slot - pad * 2f);
             final float base = (horiz ? plot.y : plot.x) + ci * slot + pad;
             if (stacked) {
                 float posAcc = 0f, negAcc = 0f;
@@ -429,32 +437,32 @@ public final class ChartLayout {
                     final ChartModel.Series s = spec.series.get(si);
                     if (ci >= s.points.size()) continue;
                     final float y = s.points.get(ci).y;
-                    if (!Float.isFinite(y) || y == 0f) continue;
+                    if (!Float.isFinite(y) || y == 0f || (isLog && y <= 0f)) continue;
                     final float v0 = y >= 0f ? posAcc : (negAcc + y);
                     final float v1 = y >= 0f ? (posAcc + y) : negAcc;
                     if (y >= 0f) posAcc += y; else negAcc += y;
                     if (horiz) {
                         final float x0 = plot.x + axis.map(v0) * plot.w, x1 = plot.x + axis.map(v1) * plot.w;
-                        out.add(new BarRect(si, ci, new Rect(Math.min(x0, x1), base, Math.max(1f, Math.abs(x1 - x0)), avail), s.colorSlot, y));
+                        out.add(new BarRect(si, ci, new Rect(Math.min(x0, x1), base, Math.max(1f * d, Math.abs(x1 - x0)), avail), s.colorSlot, y));
                     } else {
                         final float y0 = plot.bottom() - axis.map(v0) * plot.h, y1 = plot.bottom() - axis.map(v1) * plot.h;
-                        out.add(new BarRect(si, ci, new Rect(base, Math.min(y0, y1), avail, Math.max(1f, Math.abs(y1 - y0))), s.colorSlot, y));
+                        out.add(new BarRect(si, ci, new Rect(base, Math.min(y0, y1), avail, Math.max(1f * d, Math.abs(y1 - y0))), s.colorSlot, y));
                     }
                 }
             } else {
-                final float gap = nSeries > 1 ? 2f : 0f;
-                final float bw = Math.max(2f, (avail - gap * (nSeries - 1)) / nSeries);
+                final float gap = nSeries > 1 ? 2f * d : 0f;
+                final float bw = Math.max(2f * d, (avail - gap * (nSeries - 1)) / nSeries);
                 for (int si = 0; si < nSeries; si++) {
                     final ChartModel.Series s = spec.series.get(si);
                     if (ci >= s.points.size()) continue;
                     final float y = s.points.get(ci).y;
-                    if (!Float.isFinite(y)) continue;
+                    if (!Float.isFinite(y) || (isLog && y <= 0f)) continue;
                     if (horiz) {
                         final float zx = plot.x + zeroFrac * plot.w, vx = plot.x + axis.map(y) * plot.w;
-                        out.add(new BarRect(si, ci, new Rect(Math.min(zx, vx), base + si * (bw + gap), Math.max(y == 0f ? 0f : 1f, Math.abs(vx - zx)), bw), s.colorSlot, y));
+                        out.add(new BarRect(si, ci, new Rect(Math.min(zx, vx), base + si * (bw + gap), Math.max(y == 0f ? 0f : 1f * d, Math.abs(vx - zx)), bw), s.colorSlot, y));
                     } else {
                         final float zy = plot.bottom() - zeroFrac * plot.h, vy = plot.bottom() - axis.map(y) * plot.h;
-                        out.add(new BarRect(si, ci, new Rect(base + si * (bw + gap), Math.min(zy, vy), bw, Math.max(y == 0f ? 0f : 1f, Math.abs(vy - zy))), s.colorSlot, y));
+                        out.add(new BarRect(si, ci, new Rect(base + si * (bw + gap), Math.min(zy, vy), bw, Math.max(y == 0f ? 0f : 1f * d, Math.abs(vy - zy))), s.colorSlot, y));
                     }
                 }
             }
@@ -520,15 +528,20 @@ public final class ChartLayout {
     }
 
     public static List<HeatmapCellRect> computeHeatmap(ChartModel.Spec spec, Rect plot) {
+        return computeHeatmap(spec, plot, 1f);
+    }
+
+    public static List<HeatmapCellRect> computeHeatmap(ChartModel.Spec spec, Rect plot, float density) {
         int rows = spec.yLabels.size(), cols = spec.xLabels.size();
         for (ChartModel.HeatmapCell c : spec.heatmapCells) {
             rows = Math.max(rows, c.row + 1);
             cols = Math.max(cols, c.col + 1);
         }
         if (rows == 0 || cols == 0) return Collections.emptyList();
-        final float gap = 2f;
-        final float cw = Math.max(2f, (plot.w - gap * (cols - 1)) / cols);
-        final float ch = Math.max(2f, (plot.h - gap * (rows - 1)) / rows);
+        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
+        final float gap = 2f * d;
+        final float cw = Math.max(2f * d, (plot.w - gap * (cols - 1)) / cols);
+        final float ch = Math.max(2f * d, (plot.h - gap * (rows - 1)) / rows);
         final List<HeatmapCellRect> out = new ArrayList<>(spec.heatmapCells.size());
         for (ChartModel.HeatmapCell c : spec.heatmapCells) {
             out.add(new HeatmapCellRect(new Rect(plot.x + c.col * (cw + gap), plot.y + c.row * (ch + gap), cw, ch), c));

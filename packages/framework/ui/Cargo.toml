@@ -15,13 +15,18 @@ spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-adaptive-paint = { workspace = true, features = ["dioxus"] }
 nve-charts = { workspace = true }
 nve-codec = { workspace = true }
 nve-date-text = { workspace = true }
 nve-gauge = { workspace = true }
+nve-image = { workspace = true }
 nve-layout = { workspace = true, optional = true }
+nve-linking = { workspace = true }
 nve-progress = { workspace = true }
+nve-shortcuts = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 nve-toggle = { workspace = true }
 nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }
 nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
@@ -39,15 +44,18 @@ nve-timer = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Navigator", "Performance", "Storage", "Window"] }
+web-sys = { workspace = true, features = ["Performance", "Storage", "Window"] }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
+nve-image = { workspace = true }
+nve-linking = { workspace = true }
 nve-tables = { workspace = true }
 nve-rpc = { workspace = true }
 nve-store = { workspace = true }
+nve-text-input-web = { workspace = true }
 nve-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

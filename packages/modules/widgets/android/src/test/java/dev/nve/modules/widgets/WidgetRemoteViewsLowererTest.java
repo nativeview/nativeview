@@ -24,6 +24,7 @@ import android.widget.TextView;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
+import dev.nve.modules.adaptivepaint.generated.NveAdaptivePaintTables;
 import dev.nve.modules.datetext.generated.NveDateTextTables;
 import dev.nve.modules.gauge.generated.NveGaugeTables;
 import dev.nve.modules.progress.generated.NveProgressTables;
@@ -356,12 +357,12 @@ public final class WidgetRemoteViewsLowererTest {
         final int darkCustom = rgba(18, 18, 22, 255);
 
         final WidgetAdaptiveColors.ResolvedColor sys = WidgetAdaptiveColors.resolveSlot(
-                base, NveTables.Values.SystemColor.ACCENT, true, darkCustom, lightFixed);
+                base, NveAdaptivePaintTables.Values.SystemColor.ACCENT, true, darkCustom, lightFixed);
         assertEquals(WidgetAdaptiveColors.Mode.SYSTEM, sys.mode);
         assertNotEquals(sys.lightArgb, sys.darkArgb);
 
         final WidgetAdaptiveColors.ResolvedColor pair = WidgetAdaptiveColors.resolveSlot(
-                base, NveTables.Values.SystemColor.NONE, true, darkCustom, lightFixed);
+                base, NveAdaptivePaintTables.Values.SystemColor.NONE, true, darkCustom, lightFixed);
         assertEquals(WidgetAdaptiveColors.Mode.DYNAMIC_PAIR, pair.mode);
         assertEquals(Color.rgb(250, 250, 250), pair.argbFor(WidgetAdaptiveColors.isNightMode(base)));
         assertEquals(Color.rgb(18, 18, 22), pair.argbFor(WidgetAdaptiveColors.isNightMode(nightCtx)));
@@ -378,7 +379,7 @@ public final class WidgetRemoteViewsLowererTest {
     public void adaptiveColorsAndResponsiveMapWorkOnApi34() {
         final Context ctx = RuntimeEnvironment.getApplication();
         final WidgetAdaptiveColors.ResolvedColor sys =
-                WidgetAdaptiveColors.resolveSystemRole(ctx, NveTables.Values.SystemColor.SURFACE_BASE);
+                WidgetAdaptiveColors.resolveSystemRole(ctx, NveAdaptivePaintTables.Values.SystemColor.SURFACE_BASE);
         assertEquals(WidgetAdaptiveColors.Mode.SYSTEM, sys.mode);
 
         final RemoteViews smallRv = new RemoteViews(ctx.getPackageName(), R.layout.nve_w_root_col);
@@ -508,12 +509,12 @@ public final class WidgetRemoteViewsLowererTest {
         final Context ctx = RuntimeEnvironment.getApplication();
         // Background/border with dark override but unset light defaults to transparent (0), NOT black!
         final WidgetAdaptiveColors.ResolvedColor bg = WidgetAdaptiveColors.resolveSlot(
-                ctx, NveTables.Values.SystemColor.NONE, true, rgba(20, 20, 20, 255), 0, false);
+                ctx, NveAdaptivePaintTables.Values.SystemColor.NONE, true, rgba(20, 20, 20, 255), 0, false);
         assertEquals(0x00000000, bg.lightArgb);
         assertEquals(Color.rgb(20, 20, 20), bg.darkArgb);
         // Transparent fixed border (alpha == 0) with no dark override resolves to NONE.
         final WidgetAdaptiveColors.ResolvedColor transBorder = WidgetAdaptiveColors.resolveSlot(
-                ctx, NveTables.Values.SystemColor.NONE, false, 0, rgba(255, 255, 255, 0), false);
+                ctx, NveAdaptivePaintTables.Values.SystemColor.NONE, false, 0, rgba(255, 255, 255, 0), false);
         assertFalse(transBorder.hasColor());
 
         // ROW_REVERSE reverses flow children and DateText + Gauge lower cleanly with Parcel round-trip.

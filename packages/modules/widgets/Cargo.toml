@@ -7,6 +7,7 @@ description = "Pure-spec, Dioxus-free NVE cross-platform widgets core: WidgetsHo
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-adaptive-paint = { workspace = true }
 nve-codec = { workspace = true }
 nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nve-hash = { workspace = true }
@@ -19,6 +20,7 @@ nve-widgets-macros = { workspace = true }
 
 [dev-dependencies]
 minicbor = { workspace = true }
+nve-image = { workspace = true }
 nve-svg = { workspace = true }
 nve-test-support = { workspace = true }
 nve-toggle = { workspace = true }

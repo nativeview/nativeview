@@ -5,7 +5,7 @@ use nve_store::{ChangeSet, Length, NodeStore};
 use nve_tables::interaction::InteractionState;
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaRole, Display, Interaction, Layout, Overlay,
-    OverlayFlags, OverlayLayer, TextInput,
+    OverlayFlags, OverlayLayer,
 };
 
 #[test]
@@ -15,7 +15,7 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
 
-    // Create 3 rows with focusable buttons + 1 TextInput + 1 closed modal overlay.
+    // Create 3 rows with focusable buttons + 1 text-capturing node + 1 closed modal overlay.
     let (list, rows, btns, input, modal, modal_btn) = {
         let mut tx = store.tx();
         let list = tx.create();
@@ -38,8 +38,9 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
         tx.edit::<Layout>(input)
             .width(Length::points(140.0))
             .height(Length::points(32.0));
-        tx.edit::<TextInput>(input).value("hello");
-        tx.edit::<Interaction>(input).focusable(true);
+        tx.edit::<Interaction>(input)
+            .focusable(true)
+            .captures_text_keys(true);
 
         let modal = tx.create();
         tx.edit::<Overlay>(modal)
@@ -55,7 +56,7 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
     };
     backend.commit(&store, &changes).expect("initial commit");
 
-    // 1. Pointer focus on TextInput ALWAYS shows FOCUS_VISIBLE; pointer focus on Button does NOT.
+    // 1. Pointer focus on a text-key-capturing node ALWAYS shows FOCUS_VISIBLE; pointer focus on Button does NOT.
     backend.set_focused_node_with_modality(&store, Some(input), FocusModality::Pointer);
     assert_eq!(
         backend.interaction_state(input),

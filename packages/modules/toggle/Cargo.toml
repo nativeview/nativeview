@@ -21,3 +21,35 @@ workspace = true
 swift_target = "NveToggleApple"
 java_package = "dev.nve.modules.toggle"
 tables = ["Toggle"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "toggle/apple"
+target = "nve::toggle_apple"
+raw_targets = ["nve_toggle_apple"]
+header = "\"NveAppleTogglePlugin.h\""
+objc = true
+factory = "nve::toggle::apple::make_toggle_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "toggle/gtk"
+target = "nve::toggle_gtk"
+raw_targets = ["nve_toggle_gtk"]
+header = "<nve/toggle/gtk/toggle_paint_component.hpp>"
+factory = "nve::toggle_gtk::make_toggle_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "toggle/qt"
+target = "nve::toggle_qt"
+raw_targets = ["nve_toggle_qt"]
+header = "<nve/toggle/qt/toggle_paint_component.hpp>"
+factory = "nve::toggle_qt::make_toggle_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "toggle/windows"
+target = "nve::toggle_windows"
+raw_targets = ["nve_toggle_windows"]
+header = "<nve/toggle/windows/toggle_paint_component.hpp>"
+factory = "nve::toggle_windows::make_toggle_paint_component"

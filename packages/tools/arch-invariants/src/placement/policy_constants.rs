@@ -63,18 +63,25 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/core/host-cxx/include/nve/host/urls.hpp",
-        name: "MAX_URL_BYTES",
+        path: "packages/modules/svg/windows/include/nve/svg/windows/adaptive_card.hpp",
+        name: "VIDEO_MAX_URI_BYTES",
         count: 1,
         retired_by: None,
-        why: "openable_link URL length cap in core host-cxx; deep-link policy lives in packages/modules/linking",
+        why: "Adaptive Cards 1.5 inline SVG data-URI byte budget (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
     },
     PolicyConstantException {
-        path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
-        name: "MAX_URL_BYTES",
+        path: "packages/modules/widgets/android/src/main/java/dev/nve/modules/widgets/WidgetPrimitiveLowering.java",
+        name: "FLYOUT_ANCHOR_GAP_PX",
         count: 1,
         retired_by: None,
-        why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
+        why: "Android AppWidget quantized spacer bucket midpoint (6 dp between 4 dp and 8 dp XML layouts), unrelated to desktop flyout anchor gap",
+    },
+    PolicyConstantException {
+        path: "packages/modules/widgets/windows/include/nve/widgets/windows/detail/emitter_helpers.hpp",
+        name: "VIDEO_MAX_URI_BYTES",
+        count: 1,
+        retired_by: None,
+        why: "Windows Adaptive Cards 1.5 inline SVG data-URI cap on nve.image (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
     },
 ];
 

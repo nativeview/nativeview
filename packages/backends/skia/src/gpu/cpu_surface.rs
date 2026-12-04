@@ -137,6 +137,22 @@ impl CpuSkiaSurface {
         self.renderer.evict_gpu_caches();
     }
 
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        self.renderer.inspect_direct_cache(slot, f)
+    }
+
+    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        self.renderer.inspect_direct_cache_mut(slot, f)
+    }
+
     pub fn trim_memory(&self, level: super::MemoryPressureLevel) {
         self.renderer.trim_memory(level);
     }

@@ -55,19 +55,6 @@ data class NveTextRun(
     val fontFamily: String = "",
 )
 
-/** `nve.text_input` state. */
-data class NveInput(
-    val value: String,
-    val placeholder: String,
-    val secure: Boolean,
-    val multiline: Boolean,
-    val readOnly: Boolean,
-    val inputKind: Int,
-    val inputMode: Int = NveTables.Values.InputMode.TEXT,
-    val autofill: Int? = null,
-    val maxLength: Int = 0,
-)
-
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
 data class NveOverlay(
     val id: Int,
@@ -95,13 +82,6 @@ data class NveSemantics(
     val disabled: Boolean = false,
 )
 
-/** An image source copied out of the frame (resources die at scene release). */
-sealed interface NveImage {
-    data class Url(val url: String) : NveImage
-
-    class Encoded(val bytes: ByteArray) : NveImage
-}
-
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */
 data class NveNode(
     val id: Int,
@@ -117,10 +97,6 @@ data class NveNode(
     val text: String = "",
     val textStyle: NveTextStyle = NveTextStyle(),
     val runs: List<NveTextRun> = emptyList(),
-    val input: NveInput? = null,
-    val image: NveImage? = null,
-    val imageFit: Int = NveTables.Values.ImageFit.COVER,
-    val imageResource: Int = 0,
     /** Published table slot of a pluggable Compose component (`-1` for core nodes). */
     val componentSlot: Int = -1,
     /** Compose-immutable snapshot captured for a pluggable component (`null` for core nodes). */
@@ -202,21 +178,19 @@ class NveSceneState {
     /** Node [id]'s slot, read by its composable only. */
     internal fun slot(id: Int): State<NveNode>? = slots[id]
 
-    /** Ids of nodes bound to resource [resourceId] (image source or draw list). */
+    /** Ids of nodes bound to resource [resourceId] (pluggable component resources). */
     internal fun usersOf(resourceId: Int): Set<Int> = users[resourceId] ?: emptySet()
 
     internal fun put(n: NveNode) {
         val slot = slots[n.id]
         val old = slot?.value
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
-        rebind(old?.imageResource ?: 0, n.imageResource, n.id)
-        rebind(old?.component?.resourceId ?: 0, n.component?.resourceId ?: 0, n.id)
+        rebindResources(old?.component, n.component, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
-        rebind(old.imageResource, 0, id)
-        rebind(old.component?.resourceId ?: 0, 0, id)
+        rebindResources(old.component, null, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */
@@ -269,10 +243,20 @@ class NveSceneState {
         scrolled = now
     }
 
-    private fun rebind(old: Int, new: Int, id: Int) {
-        if (old == new) return
-        if (old != 0) users[old]?.let { if (it.remove(id) && it.isEmpty()) users.remove(old) }
-        if (new != 0) users.getOrPut(new) { HashSet(2) }.add(id)
+    private fun rebindResources(old: NveComponentSnapshot?, next: NveComponentSnapshot?, id: Int) {
+        val o1 = old?.resourceId ?: 0
+        val o2 = old?.secondaryResourceId ?: 0
+        val n1 = next?.resourceId ?: 0
+        val n2 = next?.secondaryResourceId ?: 0
+        if (o1 == n1 && o2 == n2) return
+        if (o1 != 0 && o1 != n1 && o1 != n2) dropUser(o1, id)
+        if (o2 != 0 && o2 != o1 && o2 != n1 && o2 != n2) dropUser(o2, id)
+        if (n1 != 0 && n1 != o1 && n1 != o2) users.getOrPut(n1) { HashSet(2) }.add(id)
+        if (n2 != 0 && n2 != n1 && n2 != o1 && n2 != o2) users.getOrPut(n2) { HashSet(2) }.add(id)
+    }
+
+    private fun dropUser(resId: Int, id: Int) {
+        users[resId]?.let { if (it.remove(id) && it.isEmpty()) users.remove(resId) }
     }
 }
 

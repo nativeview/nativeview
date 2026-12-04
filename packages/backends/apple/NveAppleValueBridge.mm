@@ -193,19 +193,12 @@ NSString *event_name(const NveEvent &ev, NveEventBatch batch) {
       case NVE_INTERACTION_EVENT_WHEEL: return @"wheel";
       default: break;
     }
-  } else if (ev.table == NVE_TABLE_TEXT_INPUT) {
-    switch (ev.event) {
-      case NVE_TEXT_INPUT_EVENT_CHANGE: return @"textChange";
-      case NVE_TEXT_INPUT_EVENT_SUBMIT: return @"submit";
-      case NVE_TEXT_INPUT_EVENT_COMPOSITION_START: return @"compositionStart";
-      case NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE: return @"compositionUpdate";
-      case NVE_TEXT_INPUT_EVENT_COMPOSITION_END: return @"compositionEnd";
-      default: break;
-    }
   } else if (ev.table == NVE_TABLE_SCROLL) {
     if (ev.event == NVE_SCROLL_EVENT_SCROLL) return @"scroll";
   } else if (ev.table == NVE_TABLE_LAYOUT) {
     if (ev.event == NVE_LAYOUT_EVENT_LAYOUT) return @"layout";
+  } else {
+    return @"tableEvent";
   }
   return @"custom";
 }
@@ -261,13 +254,15 @@ NSDictionary<NSString *, id> *payload_dictionary_from_event(const NveEvent &ev, 
       default:
         break;
     }
-  } else if (ev.table == NVE_TABLE_TEXT_INPUT) {
-    p[@"text"] = nsstring_from_utf8_or_empty(nve::host::event_text(ev, batch));
   } else if (ev.table == NVE_TABLE_SCROLL || ev.table == NVE_TABLE_LAYOUT) {
     p[@"x"] = @(nve::host::event_payload_f32(ev, 0u));
     p[@"y"] = @(nve::host::event_payload_f32(ev, 1u));
     p[@"width"] = @(nve::host::event_payload_f32(ev, 2u));
     p[@"height"] = @(nve::host::event_payload_f32(ev, 3u));
+  } else if ((ev.flags & NVE_EVENT_FLAG_UTF8_BYTES) != 0u) {
+    p[@"table"] = @(ev.table);
+    p[@"event"] = @(ev.event);
+    p[@"text"] = nsstring_from_utf8_or_empty(nve::host::event_text(ev, batch));
   }
   return p;
 }

@@ -6,7 +6,7 @@ Cross-platform 2D/GPU Skia `StoreBackend` (`packages/backends/skia`, **Backend l
 
 - `SkiaBackend`, `DisplayList`, `PaintOp`, `TextFocusState`
 - `font::{BitmapFontMetrics, BitmapFontTextMeasurer}`, `text`, `text_bidi`, `text_grapheme`
-- `gpu::{GaneshPresenter, NativeSwapchain, metal::MetalSwapchain, vulkan::VulkanSwapchain, d3d12::D3D12Swapchain}`, `raster`, `image_cache`
+- `gpu::{GaneshPresenter, NativeSwapchain, metal::MetalSwapchain, vulkan::VulkanSwapchain, d3d12::D3D12Swapchain}`, `pixel_buffer`
 
 ```rust
 use nve_abi::SurfaceId;

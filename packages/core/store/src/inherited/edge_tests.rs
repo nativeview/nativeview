@@ -420,7 +420,7 @@ fn nve2_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica
     let build_dyn_frame = |frame_no: u32,
                            wire_slot: u8,
                            name: &str,
-                           flags: u8,
+                           flags: u16,
                            word_fx: [u8; 2],
                            node: Option<NodeId>,
                            patch_w0: Option<u32>|

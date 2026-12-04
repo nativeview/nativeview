@@ -2,8 +2,9 @@
 // Shift+Tab focus traversal with positive `tab_index` + modal scoping, Enter / Space activation
 // respecting `disabled` / `TextInput`, IME composition events, `set_on_scene_sync`, and ABI v6
 // Frame-0 file + bytes cold boot.
-#include "NveWinTextOffsets.hpp"
 #include "windows_test_helpers.hpp"
+
+#include <nve/text_input/text_offsets.hpp>
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/drag_events.hpp>
@@ -57,7 +58,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
 
   w.create(kLink);
   sized(w, kLink, 100.0f, 24.0f);
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set_bool(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_events(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
 
   w.create(kInput);
   sized(w, kInput, 140.0f, 30.0f);
@@ -90,11 +93,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
   NVE_CHECK(host.handle_key(true, "Tab", "Tab", NVE_EVENT_FLAG_MOD_SHIFT, 9u).focused_node == kInput);
   NVE_CHECK(host.handle_key(true, "Tab", "Tab", NVE_EVENT_FLAG_MOD_SHIFT, 9u).focused_node == kLink);
 
-  // Enter on focused link opens href; Space does NOT open link; on button dispatches Press.
-  const KeyResult link_space = host.handle_key(true, " ", "Space", 0u, 32u);
-  NVE_CHECK(link_space.href.empty());
+  // Enter on focused pressable link dispatches Press.
   const KeyResult link_act = host.handle_key(true, "Enter", "Enter", 0u, 13u);
-  NVE_CHECK(link_act.handled && link_act.href == "https://nve.dev/docs");
+  NVE_CHECK(link_act.handled && link_act.dispatched);
 
   // `dispatch_focus(kInput, true)` while `kBtnA` is focused must emit Blur to `kBtnA` first.
   NVE_CHECK(host.set_focused_node(kBtnA) || host.focused_node() == kBtnA);
@@ -122,9 +123,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
 
   // TextInput IME composition sequence.
   app.events.clear();
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, "");
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "にほ");
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "日本");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, "");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "にほ");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "日本");
   const auto* cs = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_START);
   const auto* cu = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE);
   const auto* ce = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
@@ -251,6 +252,7 @@ void test_frame0_file_and_bytes_boot() {
 }
 
 void test_multiline_crlf_utf16_offsets_and_numeric_formatting() {
+  using namespace nve::text_input;
   // Multiline LF <-> CRLF UTF-16 offset round-trip across lines 1, 2, and 3 (including a 4-byte emoji).
   const std::string text = "a\xF0\x9F\x98\x80\nbc\ndef";  // LF u16: a(0) emoji(1..2) \n(3) b(4) c(5) \n(6) d(7) e(8) f(9)
   // CRLF u16: a(0) emoji(1..2) \r(3) \n(4) b(5) c(6) \r(7) \n(8) d(9) e(10) f(11)

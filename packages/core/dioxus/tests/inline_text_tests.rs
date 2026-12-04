@@ -7,7 +7,7 @@ use nve_dioxus::prelude::*;
 use nve_store::NodeId;
 use nve_tables::TestIdExt;
 use nve_tables::tables::{
-    FontStyle, Link, TextContent, TextDecoration, Typography, VerticalAlign,
+    Accessibility, AriaRole, FontStyle, TextContent, TextDecoration, Typography, VerticalAlign,
 };
 
 #[test]
@@ -38,7 +38,7 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
                     sup { "2" }
                     sub { "0" }
                     br {}
-                    a { href: "/docs", "docs" }
+                    pressable { accessibility_role: "link", "docs" }
                 }
             }
         }
@@ -106,8 +106,8 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
         {
             saw_br = true;
         }
-        if let Some(link) = surface.store().try_row::<Link>(cid)
-            && link.href() == "/docs"
+        if let Some(a11y) = surface.store().try_row::<Accessibility>(cid)
+            && a11y.role() == Some(AriaRole::Link)
         {
             saw_link = true;
         }
@@ -121,7 +121,7 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
     assert!(saw_sup, "sup must set VerticalAlign::Super");
     assert!(saw_sub, "sub must set VerticalAlign::Sub");
     assert!(saw_br, "br must emit newline TextContent");
-    assert!(saw_link, "inline a must keep Link href=/docs");
+    assert!(saw_link, "inline link pressable must keep AriaRole::Link");
 
     // Verify reactive signal update mutates the interpolated inline leaf cleanly.
     let mut buf = EventBatchBuf::new();

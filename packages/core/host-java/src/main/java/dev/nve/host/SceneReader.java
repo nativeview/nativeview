@@ -80,6 +80,8 @@ public final class SceneReader {
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
     private int tableCount;
+    /** 64-bit fingerprint of the published {@code (slot, table.key())} set for O(1) registry checks. */
+    private long tableLayoutHash;
     /** Table index by slot, {@code -1} when the slot is not published this frame. */
     private final int[] bySlot = new int[MAX_TABLES];
     private byte[] textScratch = new byte[256];
@@ -156,6 +158,7 @@ public final class SceneReader {
             pool = java.util.Arrays.copyOf(pool, Math.min(MAX_TABLES, Math.max(tables, pool.length * 2)));
         }
         java.util.Arrays.fill(bySlot, -1);
+        long layoutHash = (long) tables * Xxh64.PRIME5;
         for (int t = 0; t < tables; t++) {
             final int th = H_TABLES + t * TABLE_HEADER_STRIDE;
             final int ts = S_TABLES + t * TABLE_SLAB_STRIDE;
@@ -182,6 +185,7 @@ public final class SceneReader {
                         "dense table " + t + " holds " + r.rowCount() + " rows for capacity " + cap);
             }
             bySlot[slot] = t;
+            layoutHash ^= mixTableEntry(slot, key.value());
         }
         for (int t = tables; t < poolUsed; t++) pool[t].detach();
 
@@ -207,6 +211,7 @@ public final class SceneReader {
         scrollBase = base(s[S_SCROLL_OFFSETS]);
         scrollCount = scrollN;
         tableCount = tables;
+        tableLayoutHash = layoutHash;
         attachFacts(s, overlayN, cap);
         overlaySlab.capture();
         return this;
@@ -262,17 +267,14 @@ public final class SceneReader {
         dirtyResources.bind(null, 0);
         for (int t = 0; t < poolUsed; t++) pool[t].detach();
         tableCount = 0;
+        tableLayoutHash = 0L;
         java.util.Arrays.fill(bySlot, -1);
     }
 
-    public long frameId() {
-        return frameId;
-    }
+    public long frameId() { return frameId; }
 
     /** {@code NveSceneView::scene_epoch}: changes on every runtime scene reset. */
-    public int sceneEpoch() {
-        return sceneEpoch;
-    }
+    public int sceneEpoch() { return sceneEpoch; }
 
     /**
      * How this frame follows the last one a consumer applied ({@code prevFrameId == 0}: none):
@@ -286,20 +288,17 @@ public final class SceneReader {
     }
 
     /** Slot capacity of {@code rows} / {@code rects}; index 0 is the reserved null slot. */
-    public int nodeCapacity() {
-        return capacity;
-    }
+    public int nodeCapacity() { return capacity; }
+    public int textSlabLen() { return textLen; }
+    public int childrenSlabLen() { return childrenLen; }
+    public int tableCount() { return tableCount; }
+    /** 64-bit hash over every published table's {@code (slot, key)} pair. */
+    public long tableLayoutHash() { return tableLayoutHash; }
 
-    public int textSlabLen() {
-        return textLen;
-    }
-
-    public int childrenSlabLen() {
-        return childrenLen;
-    }
-
-    public int tableCount() {
-        return tableCount;
+    private static long mixTableEntry(int slot, long key) {
+        long h = Long.rotateLeft(key ^ ((long) (slot + 1) * Xxh64.PRIME1), 31) * Xxh64.PRIME2;
+        h = (h ^ (h >>> 33)) * Xxh64.PRIME3;
+        return h ^ (h >>> 29);
     }
 
     // ---- node ids ------------------------------------------------------------------------------

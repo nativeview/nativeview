@@ -9,14 +9,14 @@ use std::any::Any;
 
 use nve_abi::{EventBatchBuf, NodeId, TimestampUs};
 use nve_store::{ChangeSet, NodeStore};
-use nve_tables::tables::{Accessibility, Interaction, TextInput};
+use nve_backend_skia::A11yEditOp;
+use nve_tables::tables::{Accessibility, Interaction};
 use winit::event::WindowEvent;
 use winit::window::{Window, WindowId};
 
 use super::input::is_focusable;
 use super::multi_window::SurfaceWindow;
 use super::session::{now_us, DesktopSession, ShellSkiaBackend};
-use super::text_edit::{insert_text_at, sanitize_pasted_multiline, sanitize_pasted_single_line};
 use super::window_host::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
@@ -273,33 +273,46 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if is_disabled {
                     return Ok(false);
                 }
-                if let Some(ti) = self.replica.store().try_row::<TextInput>(target) {
-                    if ti.read_only() {
-                        return Ok(false);
-                    }
-                    let multiline = ti.multiline();
+                if self.replica.backend().is_editable_node(self.replica.store(), target) {
                     if self.replica.backend().focused_node() != Some(target) {
                         let _ = self.focus_node(Some(target))?;
                     }
-                    let sanitized = if multiline {
-                        sanitize_pasted_multiline(&raw_val)
-                    } else {
-                        sanitize_pasted_single_line(&raw_val)
+                    let mut events = EventBatchBuf::with_capacity(1, raw_val.len());
+                    let ts = TimestampUs(now_us());
+                    let sid = self.surface_id;
+                    let outcome = {
+                        let (store, backend) = self.replica.store_and_backend_mut();
+                        backend.handle_a11y_edit(
+                            store,
+                            sid,
+                            ts,
+                            target,
+                            A11yEditOp::SetValue(&raw_val),
+                            &mut events,
+                        )
                     };
-                    let end = sanitized.len();
-                    return self.emit_text_change(target, sanitized, end, None);
+                    if let Some(outcome) = outcome {
+                        if !outcome.handled {
+                            return Ok(false);
+                        }
+                        if outcome.visual_changed {
+                            self.mark_a11y_dirty(target);
+                        }
+                        if !events.is_empty() {
+                            self.dispatch_and_redraw(&events)?;
+                        } else if outcome.visual_changed {
+                            self.rasterize_current();
+                        }
+                        return Ok(true);
+                    }
                 }
-                let mut events = EventBatchBuf::with_capacity(1, raw_val.len());
-                events.push_text_change(self.surface_id, target, TimestampUs(now_us()), &raw_val);
-                self.dispatch_and_redraw(&events)?;
-                Ok(true)
+                Ok(false)
             }
             A11yAction::SetNumericValue(val) => {
                 if is_disabled || !val.is_finite() {
                     return Ok(false);
                 }
-                // Custom `setnumericvalue` (f64 LE payload, target-only): sliders own zero
-                // `TextInput` rows ([INV:slider-no-text-input]).
+                // Custom `setnumericvalue` (f64 LE payload, target-only) for numeric value controls.
                 const NAME: &str = "setnumericvalue";
                 let bytes = val.to_le_bytes();
                 let mut events = EventBatchBuf::with_capacity(1, NAME.len() + bytes.len());
@@ -315,59 +328,79 @@ impl<A: DesktopApp> DesktopSession<A> {
                 Ok(true)
             }
             A11yAction::ReplaceSelectedText(raw_val) => {
-                if is_disabled {
+                if is_disabled
+                    || !self.replica.backend().is_editable_node(self.replica.store(), target)
+                {
                     return Ok(false);
                 }
-                let Some(ti) = self.replica.store().try_row::<TextInput>(target) else {
-                    return Ok(false);
-                };
-                if ti.read_only() {
-                    return Ok(false);
-                }
-                let multiline = ti.multiline();
                 if self.replica.backend().focused_node() != Some(target) {
                     let _ = self.focus_node(Some(target))?;
                 }
-                let current = self
-                    .replica
-                    .backend()
-                    .text_input_value(self.replica.store(), target)
-                    .unwrap_or_default();
-                let fs = self.replica.backend().focus_state();
-                let caret = fs.caret_byte_index.min(current.len());
-                let selection = fs.selection_range();
-                let sanitized = if multiline {
-                    sanitize_pasted_multiline(&raw_val)
-                } else {
-                    sanitize_pasted_single_line(&raw_val)
+                let mut events = EventBatchBuf::with_capacity(1, raw_val.len());
+                let ts = TimestampUs(now_us());
+                let sid = self.surface_id;
+                let Some(outcome) = ({
+                    let (store, backend) = self.replica.store_and_backend_mut();
+                    backend.handle_a11y_edit(
+                        store,
+                        sid,
+                        ts,
+                        target,
+                        A11yEditOp::ReplaceSelectedText(&raw_val),
+                        &mut events,
+                    )
+                }) else {
+                    return Ok(false);
                 };
-                let (next_val, next_caret) = insert_text_at(&current, caret, selection, &sanitized);
-                self.emit_text_change(target, next_val, next_caret, None)
+                if !outcome.handled {
+                    return Ok(false);
+                }
+                if outcome.visual_changed {
+                    self.mark_a11y_dirty(target);
+                }
+                if !events.is_empty() {
+                    self.dispatch_and_redraw(&events)?;
+                } else if outcome.visual_changed {
+                    self.rasterize_current();
+                }
+                Ok(true)
             }
             A11yAction::SetTextSelection {
                 anchor_char,
                 focus_char,
             } => {
-                if is_disabled || !self.replica.store().has::<TextInput>(target) {
+                if is_disabled
+                    || !self.replica.backend().is_editable_node(self.replica.store(), target)
+                {
                     return Ok(false);
                 }
                 if self.replica.backend().focused_node() != Some(target) {
                     let _ = self.focus_node(Some(target))?;
                 }
-                let current = self
-                    .replica
-                    .backend()
-                    .text_input_value(self.replica.store(), target)
-                    .unwrap_or_default();
-                let anchor_byte = char_index_to_byte_offset(&current, anchor_char);
-                let focus_byte = char_index_to_byte_offset(&current, focus_char);
-                {
+                let mut events = EventBatchBuf::new();
+                let ts = TimestampUs(now_us());
+                let sid = self.surface_id;
+                let Some(outcome) = ({
                     let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_caret_and_selection(store, focus_byte, anchor_byte);
+                    backend.handle_a11y_edit(
+                        store,
+                        sid,
+                        ts,
+                        target,
+                        A11yEditOp::SetSelectionChars {
+                            anchor_char,
+                            focus_char,
+                        },
+                        &mut events,
+                    )
+                }) else {
+                    return Ok(false);
+                };
+                if outcome.visual_changed {
+                    self.mark_a11y_dirty(target);
+                    self.rasterize_current();
                 }
-                self.mark_a11y_dirty(target);
-                self.rasterize_current();
-                Ok(true)
+                Ok(outcome.handled)
             }
             A11yAction::ScrollIntoView => {
                 let mut scrolled = Vec::new();

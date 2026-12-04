@@ -70,6 +70,67 @@ final class TableSceneTest {
         c.eq(reg.resolveSlot(s, 4), 1, "tableSet fallback hits when primarySlot is NONE");
         c.eq(s.tableSetLo(4) & (1L << 1), 1L << 1, "SceneReader.tableSetLo exposes table bit");
         c.eq(s.tableSetHi(4), 0L, "SceneReader.tableSetHi is 0 for low slots");
+
+        // 0-registered early exit returns false across scenes without binding any slots.
+        final SlotRegistry<String> emptyReg = new SlotRegistry<>();
+        c.that(!emptyReg.bind(s), "empty SlotRegistry early exit returns false");
+        c.that(!emptyReg.bind(s), "empty SlotRegistry repeated bind returns false");
+        c.eq(emptyReg.activeCount(), 0, "empty SlotRegistry has zero active slots");
+
+        // Same-epoch table swap with identical tableCount changes tableLayoutHash and rebinds.
+        final Key64 swappedKey = Key64.of("nve.test.swapped");
+        final PackedSceneBuilder bSwap1 = new PackedSceneBuilder(4, 2L, 1).node(2, 1, 0f, 0f, 10f, 10f);
+        bSwap1.table(otherKey, 0, 1, false).row(2);
+        bSwap1.table(swappedKey, 1, 1, false).row(2);
+        final SceneReader sSwap1 = new SceneReader().attach(bSwap1.header(), bSwap1.slabs());
+        final SlotRegistry<String> swapReg = new SlotRegistry<>();
+        swapReg.register(compKey, "comp");
+        c.that(swapReg.bind(sSwap1), "initial bind with unregistered table");
+        c.eq(swapReg.activeCount(), 0, "compKey absent in frame 1");
+
+        final PackedSceneBuilder bSwap2 = new PackedSceneBuilder(4, 3L, 1).node(2, 1, 0f, 0f, 10f, 10f);
+        bSwap2.table(otherKey, 0, 1, false).row(2);
+        bSwap2.table(compKey, 1, 1, false).row(2);
+        final SceneReader sSwap2 = new SceneReader().attach(bSwap2.header(), bSwap2.slabs());
+        c.eq(sSwap1.tableCount(), sSwap2.tableCount(), "same tableCount across swap");
+        c.that(sSwap1.tableLayoutHash() != sSwap2.tableLayoutHash(), "tableLayoutHash detects same-count table swap");
+        c.that(swapReg.bind(sSwap2), "same-epoch table swap triggers rebind");
+        c.eq(swapReg.activeCount(), 1, "compKey bound after same-epoch table swap");
+        c.eq(swapReg.activeSlot(0), 1, "compKey active at slot 1");
+        c.that(!swapReg.bind(sSwap2), "steady frame after swap is O(1) no-op");
+
+        // Same-epoch slot permutation of the same two tables also changes tableLayoutHash.
+        final PackedSceneBuilder bSwap3 = new PackedSceneBuilder(4, 4L, 1).node(2, 1, 0f, 0f, 10f, 10f);
+        bSwap3.table(compKey, 0, 1, false).row(2);
+        bSwap3.table(otherKey, 1, 1, false).row(2);
+        final SceneReader sSwap3 = new SceneReader().attach(bSwap3.header(), bSwap3.slabs());
+        c.that(sSwap2.tableLayoutHash() != sSwap3.tableLayoutHash(), "tableLayoutHash detects slot permutation");
+        c.that(swapReg.bind(sSwap3), "slot permutation triggers rebind");
+        c.eq(swapReg.activeSlot(0), 0, "compKey moved to slot 0");
+        c.that(swapReg.atSlot(1) == null, "old slot 1 cleared");
+
+        // Non-monotonic registration-order multi-bit tie-break (same word & cross-word hi/lo).
+        final Key64 keyHiSlot = Key64.of("nve.test.tie_hi_slot");
+        final Key64 keyMidSlot = Key64.of("nve.test.tie_mid_slot");
+        final Key64 keyLoSlot = Key64.of("nve.test.tie_lo_slot");
+        final PackedSceneBuilder bTie = new PackedSceneBuilder(5, 5L, 2)
+                .node(2, 1, 0f, 0f, 10f, 10f)
+                .node(3, 1, 0f, 0f, 10f, 10f);
+        final PackedTable tLo = bTie.table(keyLoSlot, 2, 1, false);
+        final PackedTable tMid = bTie.table(keyMidSlot, 5, 1, false);
+        final PackedTable tHi = bTie.table(keyHiSlot, 70, 1, false);
+        tLo.row(2);
+        tMid.row(2); // node 2 has slots 2 and 5 (same low word, PRIMARY_SLOT_NONE)
+        tLo.row(3);
+        tHi.row(3); // node 3 has slots 2 and 70 (cross-word lo+hi, PRIMARY_SLOT_NONE)
+        final SceneReader sTie = new SceneReader().attach(bTie.header(), bTie.slabs());
+        final SlotRegistry<String> tieReg = new SlotRegistry<>();
+        tieReg.register(keyHiSlot, "hi");   // registered 1st (slot 70)
+        tieReg.register(keyMidSlot, "mid"); // registered 2nd (slot 5)
+        tieReg.register(keyLoSlot, "lo");   // registered 3rd (slot 2)
+        c.that(tieReg.bind(sTie), "bind tie-break registry");
+        c.eq(tieReg.resolveSlot(sTie, 2), 5, "multi-bit same-word tie prefers registration order (slot 5 before slot 2)");
+        c.eq(tieReg.resolveSlot(sTie, 3), 70, "multi-bit cross-word tie prefers registration order (slot 70 before slot 2)");
     }
 
     static void hardening(Check c) {

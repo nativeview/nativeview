@@ -13,12 +13,17 @@ pub mod layout;
 pub mod model;
 pub mod policy;
 pub mod scene_facts;
+pub mod shared_values;
 pub mod spell;
 pub mod tables;
 pub mod top_layer_vectors;
 mod validate;
 
 pub use flat_op::{generate_flat_op_codec_files, generate_flat_op_codec_files_for_module};
+pub use shared_values::{
+    generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
+    generate_shared_value_sets_swift, generate_shared_value_sets_ts,
+};
 
 
 use askama::Template;
@@ -27,8 +32,8 @@ use nve_abi::table::{TableDesc, ValueSetDesc};
 
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
-use model::{AbiModel, HashVector, RuntimeAbiModel, hash_vectors};
-use tables::{TableModel, tables_model, value_sets, value_sets_with_core};
+use model::{AbiModel, HashVector, ModuleAbiModel, RuntimeAbiModel, hash_vectors};
+use tables::{TableModel, merge_shared_value_sets, tables_model, value_sets, value_sets_with_core};
 use jni_frame::JniFrameModel;
 use spell::{c, dart, swift, ts};
 
@@ -50,6 +55,24 @@ const C_WIRE_C11_CXX_HEADER: &str =
 #[derive(Template)]
 #[template(path = "c/nve_wire_c11.h", escape = "none")]
 struct CWireC11;
+
+/// Standalone capability-module C11 / C++20 ABI header generated from `#[derive(NveAbi)]` types.
+#[derive(Template)]
+#[template(path = "c/nve_module_abi.h", escape = "none")]
+struct CModuleAbi<'a> {
+    m: &'a ModuleAbiModel<'a>,
+    guard: String,
+}
+
+/// Standalone capability-module Java ABI constants and enum codes generated from `#[derive(NveAbi)]`.
+#[derive(Template)]
+#[template(path = "java/NveModuleAbi.java", escape = "none")]
+struct JavaModuleAbi<'a> {
+    package: &'a str,
+    class: &'a str,
+    has_u64_const: bool,
+    m: &'a ModuleAbiModel<'a>,
+}
 
 macro_rules! templates {
     ($($name:ident: $path:literal => $field:ident: $ty:ty;)*) => {$(
@@ -147,6 +170,31 @@ fn render_with_cap(
 pub fn generate_c_abi_header() -> Result<String, CodegenError> {
     let m = abi_model()?;
     Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?.content)
+}
+
+/// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NveAbi)]`
+/// [`AbiFileDescriptor`], with cross-data-model `NVE_STATIC_ASSERT` layout locks.
+pub fn generate_module_c_abi_header(
+    desc: &AbiFileDescriptor,
+    stem: &str,
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let m = ModuleAbiModel::new(desc)?;
+    let guard = format!("NVE_{}_ABI_GENERATED_H", spell::screaming(stem));
+    render(&CModuleAbi { m: &m, guard }, relative_path)
+}
+
+/// Renders a standalone capability-module Java ABI constants/enum class from a `#[derive(NveAbi)]`
+/// [`AbiFileDescriptor`].
+pub fn generate_module_java_abi_file(
+    package: &str,
+    class: &str,
+    desc: &AbiFileDescriptor,
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let m = ModuleAbiModel::new(desc)?;
+    let has_u64_const = m.consts().any(|k| k.ty == "u64");
+    render(&JavaModuleAbi { package, class, has_u64_const, m: &m }, relative_path)
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].
@@ -340,28 +388,44 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
     ])
 }
 
+/// Upfront cross-check of all registered cross-module shared value sets against core table value
+/// sets (rejects conflicting redefinitions or C constant collisions before any file is emitted).
+pub fn validate_merged_shared_value_sets(
+    core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
+) -> Result<(), CodegenError> {
+    let core_models = tables_model(core_tables)?;
+    let core_sets = value_sets(&core_models)?;
+    let _ = merge_shared_value_sets(&core_sets, shared_sets)?;
+    Ok(())
+}
+
 pub(crate) fn module_value_sets(
     tables: &[TableModel<'_>],
     core_tables: &[&TableDesc],
-    omit_core: bool,
+    shared_sets: &[&'static ValueSetDesc],
+    omit_shared: bool,
 ) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     let core_models = tables_model(core_tables)?;
     let core_sets = value_sets(&core_models)?;
-    value_sets_with_core(tables, &core_sets, omit_core)
+    let merged = merge_shared_value_sets(&core_sets, shared_sets)?;
+    value_sets_with_core(tables, &merged, omit_shared)
 }
 
 /// The C11 / C++20 mirror of a capability module's tables (`module` = `canvas` ->
 /// `NVE_CANVAS_TABLES_GENERATED_H`, includes `<nve/host/table_word.h>` from `nve::host_cxx`).
-/// The caller links the module and passes its descriptors plus `core_tables` (for cross-check
-/// against core `WordEnum` value sets), so this crate stays module-free.
+/// The caller links the module and passes its descriptors plus `core_tables` and `shared_sets`
+/// (for cross-check against core and cross-module `WordEnum` value sets), so this crate stays
+/// module-free.
 pub fn generate_module_table_header(
     module: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, false)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, false)?;
     render(&CTables::new(&t, &sets, Some(module)), relative_path)
 }
 
@@ -371,10 +435,11 @@ pub fn generate_swift_module_table_file(
     namespace: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &SwiftTables {
             namespace,
@@ -394,10 +459,11 @@ pub fn generate_java_module_table_file(
     class: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &JavaTables {
             package,
@@ -416,10 +482,11 @@ pub fn generate_dart_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &DartTables {
             core: false,
@@ -437,10 +504,11 @@ pub fn generate_ts_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &TsTables {
             core: false,

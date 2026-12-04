@@ -28,8 +28,8 @@ use nve_sync::{
     PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nve_sync_dioxus::prelude::*;
+use nve_sync_dioxus::StreamBoundary;
 use nve_tables::TestIdExt;
-use nve_tables::tables::StreamBoundary;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]

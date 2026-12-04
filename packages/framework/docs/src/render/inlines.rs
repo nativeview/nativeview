@@ -4,7 +4,7 @@ use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_mdx::Inline;
-use nve_ui::with_subtle_nav_states;
+use nve_ui::{with_subtle_nav_states, Image, ImageFit};
 
 use nve_web_html::SemanticElement;
 
@@ -228,17 +228,27 @@ fn InlineNodeView(
             );
 
             let is_hard_nav = internal_target.is_none();
+            #[cfg(not(target_arch = "wasm32"))]
+            let external_href = is_hard_nav.then(|| href.clone());
+            let link_table = TableAttr::chain(
+                nve_ui::link_href_attr(href),
+                crate::render::html_hard_nav_attr(is_hard_nav),
+            );
             rsx! {
                 pressable {
                     test_id: tid,
                     accessibility_role: "link",
                     accessibility_label: title.unwrap_or_else(|| display.clone()),
-                    "href": "{href}",
-                    nve_table: crate::render::html_hard_nav_attr(is_hard_nav),
+                    nve_table: link_table,
                     nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
+                        } else {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(ref ext_url) = external_href {
+                                nve_ui::open_external_url(ext_url);
+                            }
                         }
                     },
                     if has_children {
@@ -279,15 +289,25 @@ fn InlineNodeView(
                 false,
             );
             let is_hard_nav = internal_target.is_none();
+            #[cfg(not(target_arch = "wasm32"))]
+            let external_href = is_hard_nav.then(|| href.clone());
+            let link_table = TableAttr::chain(
+                nve_ui::link_href_attr(href),
+                crate::render::html_hard_nav_attr(is_hard_nav),
+            );
             rsx! {
                 pressable {
                     accessibility_role: "link",
-                    "href": "{href}",
-                    nve_table: crate::render::html_hard_nav_attr(is_hard_nav),
+                    nve_table: link_table,
                     nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
+                        } else {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(ref ext_url) = external_href {
+                                nve_ui::open_external_url(ext_url);
+                            }
                         }
                     },
                     text {
@@ -307,15 +327,17 @@ fn InlineNodeView(
                 title.unwrap_or_else(|| "Embedded image".to_string())
             };
             rsx! {
-                image {
-                    src: "{url}",
-                    alt: "{alt}",
-                    accessibility_label: "{label}",
-                    resize_mode: "contain",
-                    nve_style: TypedStyle::new()
-                        .max_width_pct(100.0)
-                        .radius(8.0)
-                        .border(1.0, theme.border.default),
+                Image {
+                    src: url,
+                    alt: Some(alt),
+                    fit: ImageFit::Contain,
+                    accessibility_label: Some(label),
+                    nve_style: Some(
+                        TypedStyle::new()
+                            .max_width_pct(100.0)
+                            .radius(8.0)
+                            .border(1.0, theme.border.default),
+                    ),
                 }
             }
         }

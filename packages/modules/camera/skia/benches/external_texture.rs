@@ -2,7 +2,8 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_backend_skia::{SkiaTableRegistry, SkiaTableSystem};
+use nve_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTableSystem};
+use nve_engine::LayoutRect;
 use nve_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
 use nve_camera_skia::{
     camera_session_texture_id, register_camera_skia, CameraFrameHub, CameraSkiaSystem,
@@ -62,9 +63,13 @@ fn bench_camera_external_texture(c: &mut Criterion) {
     let tex_id = camera_session_texture_id(3);
     let sys = CameraSkiaSystem::with_hub(Arc::clone(&hub));
 
+    let rect = LayoutRect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 };
     let mut group = c.benchmark_group("camera_skia_external_texture");
     group.bench_function("external_texture_binding", |b| {
-        b.iter(|| black_box(sys.external_texture(black_box(&store), black_box(node))))
+        b.iter(|| {
+            let mut q = ExternalTextureQuery::new(registry.external_frames());
+            black_box(sys.external_texture(black_box(&store), black_box(node), rect, &mut q))
+        })
     });
     group.bench_function("acquire_latest_warm", |b| {
         b.iter(|| {

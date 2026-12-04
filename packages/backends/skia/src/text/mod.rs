@@ -4,10 +4,8 @@
 //! (`100..=900` / named weights) and `text-align` (`left | center | right`).
 
 pub(crate) mod cache;
-pub(crate) mod input;
+pub mod edit_host;
 pub mod paragraph;
-#[cfg(test)]
-mod bidi_tests;
 #[cfg(test)]
 mod tests;
 

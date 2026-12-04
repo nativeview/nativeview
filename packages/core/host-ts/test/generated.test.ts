@@ -9,7 +9,6 @@ import {
   AccessibilityTable,
   GridItemTable,
   GridLineKind,
-  ImageTable,
   InteractionTable,
   Key64,
   LayoutTable,
@@ -28,7 +27,6 @@ import {
   RAW_EVENT_BYTES_LAYOUT,
   ScrollTable,
   TableReader,
-  TextInputTable,
   TypographyTable,
 } from '../src/index.ts';
 
@@ -110,16 +108,12 @@ test('generated field specs read generated default rows (optional, GridLine, Eve
   assert.equal(InteractionTable.eventsWord, 0);
   assert.equal(interaction.optI32(0, InteractionTable.fields.tabIndex), null);
   assert.equal(ScrollTable.eventsWord, 0);
-  assert.equal(TextInputTable.eventsWord, 0);
 
   const a11y = defaultReader(AccessibilityTable);
   assert.equal(a11y.optEnum(0, AccessibilityTable.fields.role), null);
   assert.equal(a11y.optU32(0, AccessibilityTable.fields.level), null);
   assert.equal(a11y.optF32(0, AccessibilityTable.fields.valueNow), null);
 
-  const image = defaultReader(ImageTable);
-  assert.equal(image.optColor(0, ImageTable.fields.tint), null);
-  assert.equal(image.optU32(0, ImageTable.fields.intrinsicWidth), null);
 });
 
 test('a generated two-word Str spec reads its span', () => {

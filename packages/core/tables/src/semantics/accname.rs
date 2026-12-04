@@ -9,9 +9,7 @@ use crate::semantics::{
     precedes_in_document,
 };
 use super::role::resolve_node_role;
-use crate::tables::{
-    Accessibility, AriaRelations, DebugId, Image, TextContent, TextInput, is_password_input,
-};
+use crate::tables::{Accessibility, AriaRelations, DebugId, TextContent};
 
 const LABELLED_BY_VISITED_INLINE: usize = 16;
 
@@ -215,7 +213,6 @@ fn collect_name<O: SemanticStyleOracle>(
     if append_own_label(store, id, out, pending_space) {
         return;
     }
-    let start_len = out.len();
     if in_labelledby || resolve_node_role(store, id).supports_name_from_content() {
         if let Some(tc) = store.try_row::<TextContent>(id) {
             append_normalized(out, pending_space, tc.text(), !store.is_inline(id));
@@ -241,9 +238,7 @@ fn collect_name<O: SemanticStyleOracle>(
                     append_labelled_by(store, oracle, labelled_by, scratch, out, pending_space);
                     continue;
                 }
-                if append_own_label(store, cur, out, pending_space)
-                    || append_embedded_value(store, cur, out, pending_space)
-                {
+                if append_own_label(store, cur, out, pending_space) {
                     continue;
                 }
                 if let Some(tc) = store.try_row::<TextContent>(cur) {
@@ -260,16 +255,9 @@ fn collect_name<O: SemanticStyleOracle>(
             scratch.content_dfs = stack;
         }
     }
-    // HTML-AAM §4.1.1 fallback: `TextInput::placeholder`.
-    if out.len() == start_len
-        && let Some(ti) = store.try_row::<TextInput>(id)
-        && has_non_ascii_whitespace(ti.placeholder())
-    {
-        append_normalized(out, pending_space, ti.placeholder(), true);
-    }
 }
 
-/// Steps 2C/2D: explicit `aria-label`, then host-native `Image::alt`. Returns `true` if used.
+/// Step 2C: explicit `aria-label`. Returns `true` if used.
 #[inline]
 fn append_own_label(
     store: &NodeStore,
@@ -280,36 +268,13 @@ fn append_own_label(
     let label = store
         .try_row::<Accessibility>(id)
         .map(|a| a.label())
-        .filter(|l| has_non_ascii_whitespace(l))
-        .or_else(|| {
-            store
-                .try_row::<Image>(id)
-                .map(|img| img.alt())
-                .filter(|alt| has_non_ascii_whitespace(alt))
-        });
+        .filter(|l| has_non_ascii_whitespace(l));
     if let Some(label) = label {
         append_normalized(out, pending_space, label, true);
     }
     label.is_some()
 }
 
-/// Step 2E: an embedded non-secret text field contributes its current value. Returns `true` for
-/// every text field (its subtree never adds content).
-#[inline]
-fn append_embedded_value(
-    store: &NodeStore,
-    id: NodeId,
-    out: &mut String,
-    pending_space: &mut bool,
-) -> bool {
-    let Some(ti) = store.try_row::<TextInput>(id) else {
-        return false;
-    };
-    if !is_password_input(ti) {
-        append_normalized(out, pending_space, ti.value(), true);
-    }
-    true
-}
 
 /// Computes the W3C AccName 1.2 accessible name for `id` into `out` using a caller-reused
 /// [`SemanticScratch`] (assuming `scratch.begin_query_pass()` was already called for this pass).

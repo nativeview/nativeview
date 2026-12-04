@@ -218,7 +218,9 @@ impl TypedStyle {
             if sm & S_TEXT_COLOR != 0 { self.style.text_color = s.text_color; }
             if sm & S_FONT_SIZE != 0 { self.style.font_size = s.font_size; }
             self.style_mask |= sm;
-            self.merge_adaptive_channels(other, sm);
+            self.merge_extension(other, sm);
+        } else if other.extension.is_some() {
+            self.merge_extension(other, 0);
         }
 
         if let Some(v) = other.flex_wrap { self.flex_wrap = Some(v); }
@@ -250,8 +252,6 @@ impl TypedStyle {
         if let Some(v) = other.overscroll_behavior_x { self.overscroll_behavior_x = Some(v); }
         if let Some(v) = other.overscroll_behavior_y { self.overscroll_behavior_y = Some(v); }
         if let Some(v) = other.overflow_anchor { self.overflow_anchor = Some(v); }
-        if let Some(v) = other.object_fit { self.object_fit = Some(v); }
-        if let Some(v) = other.image_sampling { self.image_sampling = Some(v); }
         if let Some(ref other_ext) = other.layout_ext {
             let em = other.layout_ext_mask.bits();
             if em != 0 {

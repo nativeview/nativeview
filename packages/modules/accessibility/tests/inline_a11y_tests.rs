@@ -1,6 +1,6 @@
 //! AccessKit multi-run inline attributed paragraph tests:
 //! - `Role::Paragraph` for paragraphs with semantic inline children (`Role::Link` with exact
-//!   `inline_node_bounds` & `url`) vs `Role::Label` for formatting-only paragraphs (zero noise
+//!   `inline_node_bounds` & `Action::Click`) vs `Role::Label` for formatting-only paragraphs (zero noise
 //!   `GenericContainer`s).
 //! - Incremental inline `{n}` update inside a 500-node tree with 100 paragraphs builds strictly
 //!   **1** AccessKit node with **0** `diff_full_tree` fallbacks, while a line-wrap box resize
@@ -8,11 +8,11 @@
 
 use std::collections::HashMap;
 
-use accesskit::Role;
+use accesskit::{Action, Role};
 use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, Link, TextContent, Typography};
+use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
 
 #[derive(Default)]
 struct MockInlineGeo {
@@ -60,7 +60,7 @@ fn paragraph_with_inline_link_emits_role_paragraph_and_flattens_formatting_wrapp
         tx.edit::<TextContent>(p1).text("");
         tx.edit::<TextContent>(pre).text("Read ");
         tx.edit::<Typography>(b_wrap).font_weight(700);
-        tx.edit::<Link>(link).href("/docs");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
         tx.edit::<TextContent>(link_txt).text("the docs");
 
         tx.set_children(p2, &[p2_a, p2_b]);
@@ -135,7 +135,7 @@ fn paragraph_with_inline_link_emits_role_paragraph_and_flattens_formatting_wrapp
     let link_ak = by_id.get(&ak_link).expect("inline link emitted");
     assert_eq!(link_ak.role(), Role::Link);
     assert_eq!(link_ak.label(), Some("the docs"));
-    assert_eq!(link_ak.url(), Some("/docs"));
+    assert!(link_ak.supports_action(Action::Click));
     let bounds = link_ak.bounds().expect("inline link bounds");
     assert_eq!((bounds.x0, bounds.y0, bounds.x1, bounds.y1), (60.0, 10.0, 132.0, 30.0));
 
@@ -281,7 +281,7 @@ fn targeted_inline_update_refreshes_sibling_link_bounds_and_omits_aria_hidden_te
         tx.edit::<TextContent>(pre).text("Hi ");
         tx.edit::<Accessibility>(hid).hidden(true);
         tx.edit::<TextContent>(hid).text("SECRET ");
-        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
         tx.edit::<TextContent>(a).text("Docs");
         tx.commit_into(&mut changes);
         (p, pre, hid, a)
@@ -371,7 +371,7 @@ fn toggling_aria_hidden_on_non_semantic_inline_wrapper_around_link_never_emits_d
         tx.set_children(s, &[l]);
         tx.edit::<TextContent>(p).text("See ");
         tx.edit::<TextContent>(l).text("Docs");
-        tx.edit::<Link>(l).href("https://example.com");
+        tx.edit::<Accessibility>(l).role(Some(AriaRole::Link));
         tx.commit_into(&mut changes);
         (p, s, l)
     };

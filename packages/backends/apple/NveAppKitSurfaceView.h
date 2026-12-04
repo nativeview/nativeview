@@ -5,7 +5,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Reusable AppKit surface view realizing an `NveSceneView` as native `NSView` / `NSTextField` /
+/// Reusable AppKit surface view realizing an `NveSceneView` as native `NSView` / `NveLabelTextField` /
 /// `NSScrollView` / CoreGraphics views with external OS drag-and-drop (`<NSDraggingDestination>`).
 ///
 /// Module-free backend layer: contains zero OS Direct-FFI or `app_scene` module dependencies.

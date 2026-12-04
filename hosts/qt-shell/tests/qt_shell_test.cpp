@@ -4,11 +4,13 @@
 // resize, `cdylib` loading errors, state- and focus-preserving hot reload, app-state files, app
 // switches, and queued wakes that never outlive the host.
 #include "NveQtWidgetInternal.hpp"
+#include "nve_host_modules.generated.h"
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/demo_counter_app.hpp>
 
 #include <QKeyEvent>
+#include <QLineEdit>
 
 #include <nve/host/testing/scratch_dir.hpp>
 
@@ -353,6 +355,7 @@ void test_custom_measurer_and_surface_id() {
 void test_modules_hot_reload_and_state() {
   NveQtWidget widget;
   QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
   nve::host::ModuleError err = nve::host::ModuleError::None;
   std::string msg;
   NVE_CHECK(!host.load_dylib("", &err, &msg) && err == nve::host::ModuleError::Open);
@@ -421,7 +424,11 @@ void test_modules_hot_reload_and_state() {
   app.w.set_children(1u, kids);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(widget.viewCount() == 2u && text_of(widget, 2u) == "scripted");
+#if NVE_MOD_TEXT_INPUT
   NVE_CHECK(dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(3u)) != nullptr);  // title -> input: recreated
+#else
+  NVE_CHECK(dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(3u)) == nullptr);
+#endif
   NVE_CHECK(widget.nativeWidgetForNodeId(CounterApp::kCount) == nullptr);
   NVE_CHECK(widget.nativeWidgetForNodeId(2u)->parentWidget() == widget.contentRootWidget());
   spin();  // deferred deletes of the dropped widgets
@@ -615,6 +622,7 @@ void test_shadow_alignment_and_fast_paths() {
 }
 
 void nve_test_qt_direct_modules();
+void nve_test_qt_components();
 
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
@@ -632,6 +640,7 @@ int main(int argc, char** argv) {
   nve_test_qt_a11y_and_media();
   nve_test_qt_canvas_and_pair();
   nve_test_qt_svg();
+  nve_test_qt_components();
   nve_test_qt_window_manager();
   nve_test_qt_direct_modules();
   nve_test_qt_desktop_menu();

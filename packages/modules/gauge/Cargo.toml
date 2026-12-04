@@ -21,3 +21,35 @@ workspace = true
 swift_target = "NveGaugeApple"
 java_package = "dev.nve.modules.gauge"
 tables = ["Gauge"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "gauge/apple"
+target = "nve::gauge_apple"
+raw_targets = ["nve_gauge_apple"]
+header = "\"NveAppleGaugePlugin.h\""
+objc = true
+factory = "nve::gauge::apple::make_gauge_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "gauge/gtk"
+target = "nve::gauge_gtk"
+raw_targets = ["nve_gauge_gtk"]
+header = "<nve/gauge/gtk/gauge_paint_component.hpp>"
+factory = "nve::gauge_gtk::make_gauge_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "gauge/qt"
+target = "nve::gauge_qt"
+raw_targets = ["nve_gauge_qt"]
+header = "<nve/gauge/qt/gauge_paint_component.hpp>"
+factory = "nve::gauge_qt::make_gauge_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "gauge/windows"
+target = "nve::gauge_windows"
+raw_targets = ["nve_gauge_windows"]
+header = "<nve/gauge/windows/gauge_paint_component.hpp>"
+factory = "nve::gauge_windows::make_gauge_paint_component"

@@ -6,17 +6,19 @@
 use std::sync::Arc;
 
 use nve_backend_skia::{
-    ExternalMirrorMode, ExternalTextureBinding, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 use nve_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
 };
+use nve_engine::LayoutRect;
+use nve_media_fit::{compute_placement, ImageFit, ImageSampling};
 use nve_resources::external_frame::{
     ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
     ExternalTextureId, FrameWakeFn, LatestFrameSlot,
 };
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::ImageFit;
 
 /// High-bit namespace tag isolating camera session [`ExternalTextureId`]s from other capabilities.
 pub const CAMERA_TEXTURE_ID_TAG: u64 = 0x4341_4D00_0000_0000;
@@ -153,6 +155,13 @@ const _: () = {
     assert!(CameraOrientationLock::PortraitUpsideDown as usize == 4);
 };
 
+const _: () = {
+    assert!(ImageSampling::Auto as u8 == TextureFilter::Auto as u8);
+    assert!(ImageSampling::Nearest as u8 == TextureFilter::Nearest as u8);
+    assert!(ImageSampling::Linear as u8 == TextureFilter::Linear as u8);
+    assert!(ImageSampling::High as u8 == TextureFilter::Mipmap as u8);
+};
+
 impl SkiaTableSystem for CameraSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
@@ -170,18 +179,31 @@ impl SkiaTableSystem for CameraSkiaSystem {
     }
 
     #[inline]
-    fn external_texture(&self, store: &NodeStore, node: NodeId) -> Option<ExternalTextureBinding> {
+    fn external_texture(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rect: LayoutRect,
+        query: &mut ExternalTextureQuery<'_>,
+    ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<CameraPreviewTable>(node)?;
         let texture_id = camera_session_texture_id(row.session_id());
         if !texture_id.is_valid() {
             return None;
         }
+        let quarter_turns = ORIENTATION_LOCK_TO_TURNS[row.orientation_lock() as usize];
+        let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, quarter_turns)?;
+        let fit = RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize];
+        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w, eff_h, fit)?;
         Some(ExternalTextureBinding {
             texture_id,
-            fit: RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize],
-            sampling: row.sampling(),
+            rects: TextureRects {
+                src: [p.src_x, p.src_y, p.src_w, p.src_h],
+                dst: [p.dst_x, p.dst_y, p.dst_w, p.dst_h],
+            },
+            filter: TextureFilter::from_u8(row.sampling() as u8),
             mirror: MIRROR_MODE_TO_EXTERNAL[row.mirror() as usize],
-            quarter_turns: ORIENTATION_LOCK_TO_TURNS[row.orientation_lock() as usize],
+            quarter_turns,
         })
     }
 
@@ -239,37 +261,31 @@ mod tests {
         tx.commit_into(&mut changes);
 
         let sys = CameraSkiaSystem::new();
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
+        let q = || ExternalTextureQuery::fixed_size(200, 100);
         assert!(sys.is_external_texture_system());
-        assert_eq!(sys.external_texture(&store, unbound), None);
-        assert_eq!(
-            sys.external_texture(&store, bound),
-            Some(ExternalTextureBinding {
-                texture_id: camera_session_texture_id(7),
-                fit: ImageFit::Contain,
-                sampling: ImageSampling::Nearest,
-                mirror: ExternalMirrorMode::Always,
-                quarter_turns: Some(3),
-            })
-        );
-        assert_eq!(
-            sys.external_texture(&store, portrait),
-            Some(ExternalTextureBinding {
-                texture_id: camera_session_texture_id(8),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::High,
-                mirror: ExternalMirrorMode::Never,
-                quarter_turns: Some(0),
-            })
-        );
-        assert_eq!(
-            sys.external_texture(&store, auto_orient),
-            Some(ExternalTextureBinding {
-                texture_id: camera_session_texture_id(9),
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::Auto,
-                mirror: ExternalMirrorMode::Auto,
-                quarter_turns: None,
-            })
-        );
+        assert_eq!(sys.external_texture(&store, unbound, rect, &mut q()), None);
+
+        // `bound`: 200x100 rotated 270° (3 turns) -> oriented 100x200, Contain in 100x100 -> 50x100 centered at x=25.
+        let b_bound = sys.external_texture(&store, bound, rect, &mut q()).unwrap();
+        assert_eq!(b_bound.texture_id, camera_session_texture_id(7));
+        assert_eq!(b_bound.filter, TextureFilter::Nearest);
+        assert_eq!(b_bound.mirror, ExternalMirrorMode::Always);
+        assert_eq!(b_bound.quarter_turns, Some(3));
+        assert_eq!(b_bound.rects.dst, [25.0, 0.0, 50.0, 100.0]);
+
+        let b_portrait = sys.external_texture(&store, portrait, rect, &mut q()).unwrap();
+        assert_eq!(b_portrait.texture_id, camera_session_texture_id(8));
+        assert_eq!(b_portrait.filter, TextureFilter::Mipmap);
+        assert_eq!(b_portrait.mirror, ExternalMirrorMode::Never);
+        assert_eq!(b_portrait.quarter_turns, Some(0));
+        assert_eq!(b_portrait.rects.src, [50.0, 0.0, 100.0, 100.0]);
+
+        let b_auto = sys.external_texture(&store, auto_orient, rect, &mut q()).unwrap();
+        assert_eq!(b_auto.texture_id, camera_session_texture_id(9));
+        assert_eq!(b_auto.filter, TextureFilter::Auto);
+        assert_eq!(b_auto.mirror, ExternalMirrorMode::Auto);
+        assert_eq!(b_auto.quarter_turns, None);
+        assert_eq!(b_auto.rects.dst, [0.0, 0.0, 100.0, 100.0]);
     }
 }

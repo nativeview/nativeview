@@ -8,7 +8,6 @@
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_store::NodeStore;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr, Matrix};
@@ -20,8 +19,8 @@ use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient;
 use crate::gpu::skia_primitives::{
-    apply_clip, draw_fill_rrect, draw_image_cached, draw_inset_shadow_cached,
-    draw_shadow_cached, draw_border_rrect, draw_text_cached, FramePaints,
+    apply_clip, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
+    draw_border_rrect, draw_text_cached, FramePaints,
 };
 use crate::text::CosmicTextEngine;
 
@@ -126,7 +125,6 @@ struct SkiaReplaySink<'a> {
     scale: f32,
     context_tag: u32,
     scopes: ScopeStack,
-    store: Option<&'a NodeStore>,
     plugins: Option<crate::gpu::SkiaPluginContext<'a>>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&'a mut DirectContext>,
@@ -347,44 +345,6 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     );
                 }
             }
-            LocalPaintOp::DrawImage {
-                local_rect,
-                radius,
-                str_off,
-                str_len,
-                fit,
-                sampling,
-                handle_idx,
-                resource_id,
-            } => {
-                let src = scene.arenas.str_slice(str_off, str_len);
-                let prev_handle = scene.arenas.image_handle(handle_idx);
-                let store_ref = self.store.or_else(|| self.plugins.as_ref().map(|p| p.0));
-                let next_handle = draw_image_cached(
-                    self.canvas,
-                    self.caches,
-                    &self.paints.image,
-                    translate_rect(local_rect, wx, wy),
-                    radius,
-                    src,
-                    prev_handle,
-                    fit,
-                    sampling,
-                    self.scale,
-                    resource_id,
-                    store_ref,
-                    self.context_tag,
-                    #[cfg(any(
-                        feature = "skia-metal",
-                        feature = "skia-vulkan",
-                        feature = "skia-d3d"
-                    ))]
-                    self.direct_context.as_deref_mut(),
-                );
-                if next_handle != prev_handle {
-                    scene.arenas.set_image_handle(handle_idx, next_handle);
-                }
-            }
             LocalPaintOp::Plugin {
                 node_id,
                 local_rect,
@@ -394,7 +354,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 phase,
             } => {
                 if let Some(plugins) = self.plugins {
-                    crate::gpu::external_texture::draw_plugin_op(
+                    let (font_size, font_weight) = scene.chunk_for_node(node_id).map_or_else(
+                        || nve_tables::tables::resolve_inherited_font(plugins.0, node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT),
+                        |m| (nve_tables::tables::resolve_inherited_font_or_override(plugins.0, node_id, m.resolved_text.font_size, 14.0), m.resolved_text.font_weight),
+                    );
+                    crate::gpu::plugin::direct::draw_plugin_op(
                         self.canvas,
                         self.font_mgr,
                         self.text_engine,
@@ -405,7 +369,10 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         phase,
                         translate_rect(local_rect, wx, wy),
                         radius,
+                        self.scale,
                         inherited_text_color,
+                        font_size,
+                        font_weight,
                         self.context_tag,
                         plugins,
                         #[cfg(any(
@@ -435,13 +402,10 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     text_engine: &CosmicTextEngine,
     caches: &mut SkiaRendererCaches,
     scale_factor: f32,
-    store: Option<&NodeStore>,
     plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
-    // One epoch per painted frame: newly visible images preempt scrolled-past decode jobs.
-    crate::ImageCache::shared().advance_frame_epoch();
     let scale = crate::gpu::sanitize_scale_factor(scale_factor);
     let saved = canvas.save();
     if (scale - 1.0).abs() > f32::EPSILON {
@@ -453,7 +417,8 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
     let context_tag = 0u32;
     if let Some((_, registry)) = plugins {
-        caches.plugins.forget_removed_nodes(registry.removed_nodes());
+        registry.begin_frame();
+        caches.forget_removed_nodes(registry.removed_nodes());
     }
     caches.external_textures.begin_frame();
 
@@ -466,7 +431,6 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         scale,
         context_tag,
         scopes: ScopeStack::new(),
-        store,
         plugins,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,

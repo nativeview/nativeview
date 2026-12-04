@@ -49,7 +49,10 @@ macro_rules! impl_module_web_app {
         canonical = |$sid_c:ident, $vp_c:ident, $bytes:ident| $canon:expr
     ) => {
         impl WebSessionApp for $ty {
-            fn register_web_systems(&self, backend: &mut WebBackend) { $reg(backend.table_registry_mut()); }
+            fn register_web_systems(&self, backend: &mut WebBackend) {
+                $reg(backend.table_registry_mut());
+                let _ = nve_shortcuts_web::install_shortcuts_web(backend);
+            }
             fn app_slug(&self) -> Option<&'static str> { Some($slug) }
             fn schema_version(&self) -> u32 { $ver }
             fn apply_initial_viewport(&mut self, $sid_vp: SurfaceId, $vp: Viewport) { let $s_vp = self; $vp_body }

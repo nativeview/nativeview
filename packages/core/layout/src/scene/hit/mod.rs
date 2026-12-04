@@ -9,7 +9,7 @@ use nve_store::{NodeId, NodeStore};
 use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Link, Overflow, Position, Scroll, Transform as TransformTable,
+    Interaction, Layout as NveLayout, Overflow, Position, Scroll, Transform as TransformTable,
     generates_box,
 };
 use nve_tables::transform::Transform2D;
@@ -149,13 +149,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         (!tf.is_identity()).then_some(tf)
     }
 
-    /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table or is a `Link`.
+    /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table.
     #[inline]
     pub fn is_event_target(store: &NodeStore, id: NodeId) -> bool {
         store
             .try_row::<Interaction>(id)
             .is_some_and(|i| !i.listeners().is_empty())
-            || store.has::<Link>(id)
     }
 
     /// Directly hit-tests local coordinates `(local_x, local_y)` inside paragraph root `para_id`'s

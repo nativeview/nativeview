@@ -1,5 +1,5 @@
 //! Edge-case parity & regression tests for [`super::CompositorScene`] (part 2):
-//! - `Image` + `ImageCache` invalidation + `SkiaTableRegistry` plugin parity
+//! - `SkiaTableRegistry` plugin parity
 //! - Reparenting across different inherited typography & visibility + dynamic HiDPI scale changes
 //! - In-place resource redefinition (gradient, box-shadow) + `SkiaFrameHook` composite & paint ticks
 //! - Recycled `NodeId` generation ABA safety.
@@ -11,9 +11,9 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot}
 use nve_tables::paint::{BackgroundFill, GradientStop};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, DebugId, FlexDirection, Image, ImageFit, ImageSrc,
-    Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Position,
-    TextContent, Typography, Visibility, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, DebugId, FlexDirection, Layout, Overflow, Overlay,
+    OverlayFlags, OverlayLayer, OverlayPlacement, Position, TextContent, Typography, Visibility,
+    Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -21,7 +21,6 @@ use super::edge_tests::build_redefine_resource_frame;
 use super::tests::{assert_scene_matches_fresh_display_list, physical_dims};
 use crate::retained::SceneDirtyKind;
 use crate::frame_hook::{SkiaFrameHook, TargetsOf};
-use crate::image_cache::{encode_rgb_png, ImageCache};
 use crate::table_system::fill_test_rect;
 use crate::{PluginCanvas, SkiaBackend, SkiaTableSystem};
 
@@ -153,8 +152,7 @@ impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
 }
 
 #[test]
-fn image_cache_invalidation_and_table_plugin_parity() {
-    let _img_guard = crate::image_cache::lock_shared_image_cache();
+fn table_plugin_parity() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
@@ -168,56 +166,33 @@ fn image_cache_invalidation_and_table_plugin_parity() {
         },
     );
 
-    let png_a = encode_rgb_png(4, 4, &[240, 40, 40].repeat(16)).expect("png a");
-    let png_b = encode_rgb_png(4, 4, &[40, 220, 80].repeat(16)).expect("png b");
-    let uri_a = format!("data:image/png;base64,{}", encode_base64(&png_a));
-    let uri_b = format!("data:image/png;base64,{}", encode_base64(&png_b));
-
-    let (img_node, plug_node) = {
+    let plug_node = {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
             .width(Length::points(120.0))
             .height(Length::points(80.0))
             .flex_direction(FlexDirection::Row);
-        let img = tx.create();
-        tx.edit::<Layout>(img)
-            .width(Length::points(50.0))
-            .height(Length::points(50.0));
-        tx.edit::<Image>(img)
-            .src(Some(ImageSrc::Url(uri_a.clone())))
-            .fit(ImageFit::Fill);
-
         let plug = tx.create();
         tx.edit::<Layout>(plug)
             .width(Length::points(50.0))
             .height(Length::points(50.0));
         tx.edit::<EdgePluginTable>(plug)
             .color(ColorRgba::rgb(120, 80, 240).to_u32());
-
-        tx.set_children(NodeId::ROOT, &[img, plug]);
+        tx.set_children(NodeId::ROOT, &[plug]);
         tx.commit_into(&mut changes);
-        (img, plug)
+        plug
     };
     backend.commit(&store, &changes).expect("init");
-    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "img + plugin init");
+    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "plugin init");
 
-    // Decode sibling image into shared cache & clear cache -> live scene must stay identical to oracle.
-    let _ = ImageCache::shared().get_or_decode(&uri_b);
-    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "after sibling decode");
-    ImageCache::shared().clear();
-    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "after ImageCache clear");
-
-    // Mutate plugin table & swap image src.
     {
         let mut tx = store.tx();
         tx.edit::<EdgePluginTable>(plug_node)
             .color(ColorRgba::rgb(250, 180, 20).to_u32());
-        tx.edit::<Image>(img_node)
-            .src(Some(ImageSrc::Url(uri_b)));
         tx.commit_into(&mut changes);
     }
-    backend.commit(&store, &changes).expect("update img+plugin");
-    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "updated img+plugin");
+    backend.commit(&store, &changes).expect("update plugin");
+    assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 80, "updated plugin");
 }
 
 #[test]
@@ -563,26 +538,3 @@ fn top_layer_overlay_and_modal_scrim_match_fresh_display_list_oracle() {
     assert_scene_matches_fresh_display_list(&mut backend, &store, 240, 160, "overlay re-closed");
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}

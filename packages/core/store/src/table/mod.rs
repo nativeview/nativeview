@@ -97,7 +97,7 @@ pub(crate) struct OwnedTableDesc {
     pub(crate) name: Box<str>,
     pub(crate) schema_hash: u64,
     pub(crate) storage: Storage,
-    pub(crate) flags: u8,
+    pub(crate) flags: u16,
     pub(crate) realization_priority: u8,
     pub(crate) defaults: Box<[Word]>,
     pub(crate) word_effects: Box<[u8]>,
@@ -109,7 +109,7 @@ pub(crate) struct OwnedTableDesc {
 pub(crate) struct TableDescSpec<'a> {
     pub(crate) schema_hash: u64,
     pub(crate) storage: Storage,
-    pub(crate) flags: u8,
+    pub(crate) flags: u16,
     pub(crate) realization_priority: u8,
     pub(crate) defaults: &'a [Word],
     pub(crate) word_effects: &'a [u8],
@@ -180,7 +180,7 @@ impl TableMeta {
     }
 
     #[inline(always)]
-    pub(crate) fn flags(&self) -> u8 {
+    pub(crate) fn flags(&self) -> u16 {
         match self {
             Self::Static(d) => d.flags,
             Self::Dynamic(d) => d.flags,
@@ -385,7 +385,7 @@ pub fn register_static(desc: &'static TableDesc, cell: &AtomicU8) -> TableSlot {
 /// Validates a descriptor's word/string/resource/default invariants before registration.
 pub(crate) fn validate_desc_invariants(
     words: usize,
-    flags: u8,
+    flags: u16,
     str_words: u32,
     resource_words: u32,
     defaults: &[Word],

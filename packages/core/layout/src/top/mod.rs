@@ -18,7 +18,7 @@
 
 use nve_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::semantics::walk_top_layer_chain;
-use nve_tables::tables::{Layout, Overlay, OverlayFlags, TextInput, TopLayerState};
+use nve_tables::tables::{Layout, Overlay, OverlayFlags, TopLayerState};
 
 use crate::DisplayEnv;
 
@@ -248,9 +248,8 @@ impl TopLayerIndex {
             return true;
         }
         let display_bit = 1u32 << Layout::DISPLAY.word();
-        let kind_bit = 1u32 << TextInput::INPUT_KIND.word();
         self.ensure_bits(store.capacity());
-        for (slot, bit) in [(Layout::slot(), display_bit), (TextInput::slot(), kind_bit)] {
+        for (slot, bit) in [(Layout::slot(), display_bit)] {
             if let Some(td) = changes.table(slot) {
                 for (&id, &m) in td.nodes.iter().zip(&td.masks) {
                     if m & bit != 0 {

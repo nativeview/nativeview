@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 
 #include "runtime_session.hpp"
 #include "table_reader.hpp"
@@ -158,5 +159,18 @@ class BoundTable {
   std::optional<TableReader> reader_;
   std::span<const NveNodeRow> node_rows_;  // borrowed from the bound scene
 };
+
+/// Prunes cached `nodes` entries whose node is dead, detached from `table`, or no longer primary.
+template <class Map>
+inline void prune_inactive_primary_nodes(const SceneReader& scene, const BoundTable& table, Map& nodes) noexcept {
+  const auto slot = table.slot();
+  if (!slot) { nodes.clear(); return; }
+  const uint8_t expected = static_cast<uint8_t>(*slot);
+  std::erase_if(nodes, [&](const auto& e) {
+    const uint32_t idx = node_index(e.first);
+    const NveNodeRow* r = scene.is_live(idx) && scene.node_id(idx) == e.first && table.has(idx) ? scene.row(idx) : nullptr;
+    return r == nullptr || r->primary_slot != expected;
+  });
+}
 
 }  // namespace nve::host

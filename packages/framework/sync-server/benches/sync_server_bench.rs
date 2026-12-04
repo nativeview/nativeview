@@ -15,7 +15,8 @@ use nve_sync_server::{
     HtmlDsdConfig, HtmlDsdProjection, NveWireProjection, RoomRegistry, SyncPresenceTickScratch,
     UiProjection,
 };
-use nve_tables::tables::{StreamBoundary, StreamSlotRole, TextContent};
+use nve_tables::tables::TextContent;
+use nve_web_html::{StreamBoundary, StreamSlotRole};
 
 fn build_500_node_board() -> (NodeStore, NodeId, ChangeSet) {
     let mut store = NodeStore::new();

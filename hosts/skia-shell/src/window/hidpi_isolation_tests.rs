@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use accesskit::NodeId as A11yNodeId;
 use nve_abi::{
     ColorRgba, ContrastLevel, FrameId, InteractionEvent, NodeId, SurfaceId, SurfaceToken,
-    TextInputEvent, ValidatedEvents,
+    ValidatedEvents,
 };
 use nve_accessibility::AccessKitTreeBridge;
 use nve_engine::{Viewport, WakeBridge};
@@ -25,8 +25,9 @@ use nve_system_env::{
     EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nve_tables::tables::{
-    register_core_tables, Accessibility, AriaRole, FlexDirection, Interaction, Layout, TextInput,
+    register_core_tables, Accessibility, AriaRole, FlexDirection, Interaction, Layout,
 };
+use nve_text_input::{TextInput, TextInputEvent};
 use winit::window::Theme as WinitTheme;
 
 use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
@@ -87,6 +88,8 @@ impl HiDpiFixture {
                 .value("hello")
                 .listen(TextInputEvent::Change);
             tx.edit::<Interaction>(input)
+                .focusable(true)
+                .captures_text_keys(true)
                 .listen(InteractionEvent::Focus)
                 .listen(InteractionEvent::Blur);
 

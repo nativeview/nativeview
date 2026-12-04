@@ -9,7 +9,9 @@
 use nve_dioxus::prelude::*;
 use nve_dioxus::use_direct_host;
 use nve_haptics::ImpactStyle;
-use nve_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator};
+use nve_ui::{
+    Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit, Input, Separator,
+};
 
 use crate::assets::avatar_for_author;
 use crate::direct_host;
@@ -182,18 +184,20 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
                 nve_style: row_between().outline(s.row()),
                 view {
                     nve_style: row_center(6.0),
-                    image {
-                        test_id: "msg-avatar-{mid}",
-                        src: "{avatar_src}",
-                        alt: "{msg.author}",
-                        resize_mode: "cover",
-                        accessibility_label: "Author avatar {msg.author}",
-                        nve_style: TypedStyle::new()
-                            .width_px(18.0)
-                            .height_px(18.0)
-                            .flex_shrink(0.0)
-                            .radius(9.0)
-                            .border(1.0, s.t.border.default),
+                    Image {
+                        test_id: Some(format!("msg-avatar-{mid}")),
+                        src: avatar_src,
+                        alt: Some(msg.author.clone()),
+                        fit: ImageFit::Cover,
+                        accessibility_label: Some(format!("Author avatar {}", msg.author)),
+                        nve_style: Some(
+                            TypedStyle::new()
+                                .width_px(18.0)
+                                .height_px(18.0)
+                                .flex_shrink(0.0)
+                                .radius(9.0)
+                                .border(1.0, s.t.border.default),
+                        ),
                     }
                     view {
                         nve_style: TypedStyle::new()

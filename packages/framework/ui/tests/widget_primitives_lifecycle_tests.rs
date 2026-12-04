@@ -16,13 +16,14 @@ use nve_dioxus::prelude::*;
 use nve_gauge::{Gauge as GaugeTable, GaugeRow};
 use nve_progress::{Progress as ProgressTable, ProgressRow};
 use nve_store::{Length, Transaction};
-use nve_tables::tables::{AdaptivePaint, Interaction, Layout, Link, Visual};
+use nve_linking::Link;
+use nve_tables::tables::{Interaction, Layout, Visual};
 #[cfg(feature = "overlays")]
 use nve_ui::Tooltip;
 use nve_ui::{
-    encode_form_draft, Button, Form, FormController, FormDraftStorage, Gauge, Input,
-    MemoryFormDraftStorage, Progress, Spacer, SurfaceStyleExt, Switch, Theme, ThemeProvider,
-    TypedSurfaceStyle, TypedTextStyle,
+    encode_form_draft, AdaptiveColor, AdaptivePaint, Button, Form, FormController,
+    FormDraftStorage, Gauge, Input, MemoryFormDraftStorage, Progress, Spacer, SurfaceStyleExt,
+    Switch, SystemColor, Theme, ThemeProvider, TypedSurfaceStyle, TypedTextStyle,
 };
 #[cfg(feature = "web-html")]
 use nve_web_html::{ButtonType, HtmlFormControl, HtmlInvoker, HtmlSemantics, PopoverAction};

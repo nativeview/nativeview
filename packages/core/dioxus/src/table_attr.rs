@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, IntoAttributeValue};
-use nve_store::{NodeId, NveTable, Transaction};
+use nve_store::{NodeId, NveTable, TableSet, TableSlot, Transaction};
 
 /// Attribute wire name recognized by [`crate::NveMutationWriter`] for extensible [`TableAttr`]s.
 pub const NVE_TABLE_ATTR: &str = "nve_table";
@@ -28,6 +28,22 @@ pub trait TableWriter: Any {
     /// Whether `other` (same concrete writer type) would write identical state, letting Dioxus
     /// skip rewrites across renders. Closure writers cannot know and answer `false`.
     fn writes_same(&self, _other: &dyn TableWriter) -> bool {
+        false
+    }
+
+    /// Primary [`TableSlot`] written by this writer, if single-table. Used by
+    /// [`TableAttr::apply_diff`] to re-apply retained sibling writers (such as
+    /// [`crate::TableListenerAttr`]) if another removed leaf detached that table.
+    fn target_table(&self) -> Option<TableSlot> {
+        None
+    }
+
+    /// Whether leaves of this concrete writer type compose additively (e.g.
+    /// [`crate::TableListenerAttr`], whose `write_to` bitwise-ORs into `T::LISTENERS` and whose
+    /// `clear_from` clears only its own bits). When `true`, [`TableAttr::apply_diff`] clears
+    /// changed/removed `prev` leaves of this `TypeId` before re-applying `next` leaves so sibling
+    /// bits stay intact across add/narrow/widen/remove updates.
+    fn is_additive(&self) -> bool {
         false
     }
 }
@@ -196,10 +212,37 @@ impl TableAttr {
         }
     }
 
+    /// Re-applies any leaf targeting a table in `detached` (called after a sibling attribute's
+    /// `clear_from` detached a shared table so retained writers such as `TableListenerAttr<T>` do
+    /// not lose their subscriptions).
+    #[inline]
+    pub(crate) fn reapply_for_detached(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        detached: TableSet,
+    ) {
+        if detached.raw() == 0 {
+            return;
+        }
+        for leaf in self.leaves() {
+            if leaf
+                .writer
+                .target_table()
+                .is_some_and(|slot| detached.contains(slot))
+            {
+                leaf.writer.write_to(tx, node);
+            }
+        }
+    }
+
     /// Diffs `prev` against `next` leaf-by-leaf by concrete writer `TypeId`:
     /// - Calls `clear_from` on every `prev` leaf whose `kind_id` is absent in `next` (no stale
-    ///   table leaks; zero spurious detach churn on retained leaves).
-    /// - Skips `write_to` on unique `next` leaves equal to their matching `prev` leaf.
+    ///   table leaks; zero spurious detach churn on retained leaves) and on changed additive leaf
+    ///   groups (`TableListenerAttr<T>`) before re-applying their `next` leaves.
+    /// - Tracks any tables detached by `clear_from` and re-applies retained leaves targeting those
+    ///   tables so sibling removal never wipes retained `TableListenerAttr<T>` subscriptions.
+    /// - Skips `write_to` on unchanged non-detached leaves.
     ///
     /// Returns `true` when `next` differed from `prev` and was applied.
     pub(crate) fn apply_diff(
@@ -217,16 +260,35 @@ impl TableAttr {
         }
         let prev_leaves = prev.leaves();
         let next_leaves = next.leaves();
+        let tables_before = tx.store().node_tables(node);
 
         for old in prev_leaves.iter().rev() {
-            if !next_leaves.iter().any(|n| n.kind_id == old.kind_id) {
+            let absent_in_next = !next_leaves.iter().any(|n| n.kind_id == old.kind_id);
+            if absent_in_next
+                || (old.writer.is_additive()
+                    && !leaves_of_kind_equal(prev_leaves, next_leaves, old.kind_id))
+            {
                 old.writer.clear_from(tx, node);
             }
         }
 
+        let detached_tables = TableSet(tables_before.raw() & !tx.store().node_tables(node).raw());
+
         for new in next_leaves {
+            let table_detached = detached_tables.raw() != 0
+                && new
+                    .writer
+                    .target_table()
+                    .is_some_and(|slot| detached_tables.contains(slot));
+            if new.writer.is_additive() {
+                if table_detached || !leaves_of_kind_equal(prev_leaves, next_leaves, new.kind_id) {
+                    new.writer.write_to(tx, node);
+                }
+                continue;
+            }
             let unique_in_next = next_leaves.iter().filter(|n| n.kind_id == new.kind_id).count() == 1;
-            let unique_equal_in_prev = unique_in_next
+            let unique_equal_in_prev = !table_detached
+                && unique_in_next
                 && prev_leaves.iter().filter(|o| o.kind_id == new.kind_id).count() == 1
                 && prev_leaves
                     .iter()
@@ -237,6 +299,23 @@ impl TableAttr {
             }
         }
         true
+    }
+}
+
+#[inline]
+fn leaves_of_kind_equal(
+    prev: &[TableLeaf],
+    next: &[TableLeaf],
+    kind_id: core::any::TypeId,
+) -> bool {
+    let mut p = prev.iter().filter(|l| l.kind_id == kind_id);
+    let mut n = next.iter().filter(|l| l.kind_id == kind_id);
+    loop {
+        match (p.next(), n.next()) {
+            (Some(a), Some(b)) if a == b => continue,
+            (None, None) => return true,
+            _ => return false,
+        }
     }
 }
 
@@ -335,6 +414,11 @@ impl<T: NveTable, V: PartialEq + 'static> TableWriter for ValueTableWriter<T, V>
         (other as &dyn Any)
             .downcast_ref::<Self>()
             .is_some_and(|o| o.value == self.value && std::ptr::fn_addr_eq(o.write, self.write))
+    }
+
+    #[inline]
+    fn target_table(&self) -> Option<TableSlot> {
+        Some(T::slot())
     }
 }
 

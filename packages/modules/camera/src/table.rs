@@ -7,8 +7,8 @@
 //! `orientation_lock`) plus the minimal presentation event mask (`Ready` / `Error`).
 
 use nve_abi::EventEnum;
+pub use nve_media_fit::ImageSampling;
 use nve_store::{NveTable, WordEnum};
-pub use nve_tables::tables::ImageSampling;
 
 /// Minimal presentation events emitted back from camera preview hosts.
 #[repr(u8)]

@@ -6,7 +6,7 @@ import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** {@link EventRingWriter} / {@link EventRingReader} ({@code NVEV} v2) and {@link ImageSource} tests. */
+/** {@link EventRingWriter} / {@link EventRingReader} ({@code NVEV} v2) tests. */
 final class EventRingTest {
     private EventRingTest() {}
 
@@ -16,7 +16,7 @@ final class EventRingTest {
         overflowAndValidation(c);
         readerRejects(c);
         steadyState(c);
-        imageSources(c);
+        tableEventRoundTrip(c);
         androidKeys(c);
     }
 
@@ -30,8 +30,8 @@ final class EventRingTest {
         return w.focus(node(1), 10L)
                 .press(node(2), 11L, 1.5f, -2.0f)
                 .scroll(node(3), 12L, 0.0f, 30.0f, 300.0f, 900.0f)
-                .textChange(node(4), 13L, "h\u00e9\ud83d\ude80")
-                .composition(NveAbi.TEXT_INPUT_EVENT_COMPOSITION_UPDATE, node(4), 14L, "\u3042")
+                .tableEventText(EventRingVectors.TABLE, 0, node(4), 13L, 0, 0, 0, 0, 0, 0, 0, "h\u00e9\ud83d\ude80")
+                .tableEventText(EventRingVectors.TABLE, 3, node(4), 14L, 0, 0, 0, 0, 0, 0, 0, "\u3042")
                 .layout(node(5), 15L, 1.0f, 2.0f, 3.0f, 4.0f)
                 .custom(node(6), 16L, "submit", new byte[] {9, 8, 7})
                 .keyDown(node(7), 17L, "\u00e9", "KeyE", mods | NveAbi.EVENT_FLAG_COMPOSING, 69)
@@ -112,14 +112,14 @@ final class EventRingTest {
         w.press(1, 10L, 1f, 2f);
         final int count = w.count();
         final int arena = w.arenaLength();
-        w.textChange(2, 11L, "abc").focus(3, 12L);
+        w.tableEventText(EventRingVectors.TABLE, 0, 2, 11L, 0, 0, 0, 0, 0, 0, 0, "abc").focus(3, 12L);
         w.truncate(count, arena);
         c.that(w.count() == 1 && w.arenaLength() == 0 && w.length() == EventRingWriter.HEADER_SIZE + EventRingWriter.EVENT_SIZE,
                 "truncate rolls back");
         c.throwsA(IllegalArgumentException.class, () -> w.truncate(2, arena), "truncate past count");
         c.throwsA(IllegalArgumentException.class, () -> w.truncate(0, 1), "truncate past arena");
         final EventRingWriter bigger = w.copyTo(ByteBuffer.allocateDirect(1024));
-        bigger.submit(4, 13L, "go");
+        bigger.tableEventText(EventRingVectors.TABLE, 1, 4, 13L, 0, 0, 0, 0, 0, 0, 0, "go");
         final EventRingReader r = new EventRingReader().attach(bigger.buffer(), bigger.length());
         c.that(r.count() == 2 && r.event(0) == NveAbi.INTERACTION_EVENT_PRESS && "go".equals(r.text(1)), "copyTo preserves batch");
     }
@@ -129,7 +129,7 @@ final class EventRingTest {
         final EventRingWriter w = new EventRingWriter(ByteBuffer.allocate(EventRingWriter.HEADER_SIZE + 2 * EventRingWriter.EVENT_SIZE + 4), 1);
         w.press(1, 0L, 0f, 0f);
         final int len = w.length();
-        c.throwsA(BufferOverflowException.class, () -> w.textChange(2, 0L, "too long for ring"), "arena overflow");
+        c.throwsA(BufferOverflowException.class, () -> w.tableEventText(EventRingVectors.TABLE, 0, 2, 0L, 0, 0, 0, 0, 0, 0, 0, "too long for ring"), "arena overflow");
         c.throwsA(BinCodecException.class, () -> w.custom(2, 0L, "\ud800", null), "lone surrogate");
         c.that(w.count() == 1 && w.arenaLength() == 0 && w.length() == len, "failed writes leave batch intact");
         // Inline key boundary: 16 bytes inline vs 17 bytes split.
@@ -159,7 +159,8 @@ final class EventRingTest {
                 () -> r.attach(java.util.Arrays.copyOf(valid, valid.length - 1)), "truncated arena");
 
         // Single-event mutations for ingress validation parity with Rust validate_one_event.
-        final EventRingWriter single = new EventRingWriter(ByteBuffer.allocate(256), 1).textChange(1, 0L, "ab");
+        final EventRingWriter single = new EventRingWriter(ByteBuffer.allocate(256), 1)
+                .tableEventText(EventRingVectors.TABLE, 0, 1, 0L, 0, 0, 0, 0, 0, 0, 0, "ab");
         final byte[] base = new byte[single.length()];
         final ByteBuffer dup = single.buffer().duplicate();
         ((java.nio.Buffer) dup).flip();
@@ -226,7 +227,7 @@ final class EventRingTest {
             for (int i = 0; i < 100; i++) {
                 w.reset()
                         .press(1, i, 1f, 2f)
-                        .textChange(1, i, "\u00e9t\u00e9 ok")
+                        .tableEventText(EventRingVectors.TABLE, 0, 1, i, 0, 0, 0, 0, 0, 0, 0, "\u00e9t\u00e9 ok")
                         .keyDown(1, i, "\u00e9", "KeyE", 0, 69)
                         .custom(1, i, "submit", null);
                 r.attach(w.buffer(), w.length());
@@ -235,6 +236,50 @@ final class EventRingTest {
         frames.run();  // warm scratch and JIT
         final long bytes = Alloc.bytes(frames);
         c.eq(bytes, 0, "steady-state NVEV v2 writes + validation allocate nothing");
+    }
+
+    static void tableEventRoundTrip(Check c) {
+        final Key64 table = Key64.of("nve.test.media");
+        final EventRingWriter w = new EventRingWriter(ByteBuffer.allocateDirect(512), 2);
+        w.tableEvent(table, 3, node(42), 1234L,
+                NveAbi.EVENT_FLAG_MOD_SHIFT | NveAbi.EVENT_FLAG_UTF8_BYTES | NveAbi.EVENT_FLAG_CUSTOM_NAMED,
+                11, 22, 33, 44, 55, 66, new byte[] {1, (byte) 0xFF, (byte) 0xFE});
+        w.tableEventText(table, 4, node(43), 1235L,
+                NveAbi.EVENT_FLAG_NO_BUBBLE | NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_CUSTOM_NAMED,
+                101, 202, 303, 404, 505, 606, "status: caf\u00e9 \ud83d\ude80");
+        w.tableEventText(table, 6, node(45), 1237L,
+                NveAbi.EVENT_FLAG_MOD_ALT,
+                1, 2, 3, 4, 5, 6, "");
+
+        final EventRingReader r = new EventRingReader().attach(w.buffer(), w.length());
+        c.eq(r.count(), 3, "tableEvent round-trip count");
+        c.that(r.table(0).equals(table) && r.event(0) == 3 && r.flags(0) == NveAbi.EVENT_FLAG_MOD_SHIFT,
+                "tableEvent header and stripped flags");
+        c.that(r.payloadU32(0, 0) == 11 && r.payloadU32(0, 1) == 22 && r.payloadU32(0, 2) == 33
+                && r.payloadU32(0, 3) == 44 && r.payloadU32(0, 4) == 55 && r.payloadU32(0, 5) == 66,
+                "tableEvent 6 payload words");
+        c.that(java.util.Arrays.equals(r.bytes(0), new byte[] {1, (byte) 0xFF, (byte) 0xFE}),
+                "tableEvent raw bytes");
+
+        final int expectedTextFlags =
+                NveAbi.EVENT_FLAG_NO_BUBBLE | NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_UTF8_BYTES;
+        c.that(r.table(1).equals(table) && r.event(1) == 4 && r.flags(1) == expectedTextFlags && !r.bubbles(1),
+                "tableEventText header and flags");
+        c.that(r.payloadU32(1, 0) == 101 && r.payloadU32(1, 1) == 202 && r.payloadU32(1, 2) == 303
+                && r.payloadU32(1, 3) == 404 && r.payloadU32(1, 4) == 505 && r.payloadU32(1, 5) == 606,
+                "tableEventText 6 payload words");
+        c.eq(r.text(1), "status: caf\u00e9 \ud83d\ude80", "tableEventText UTF-8 round-trip");
+
+        final int expectedEmptyFlags = NveAbi.EVENT_FLAG_MOD_ALT | NveAbi.EVENT_FLAG_UTF8_BYTES;
+        c.that(r.table(2).equals(table) && r.event(2) == 6 && r.flags(2) == expectedEmptyFlags
+                && r.bytesLen(2) == 0 && "".equals(r.text(2)),
+                "empty-string tableEventText sets UTF8_BYTES, bytesLen==0, text==\"\"");
+        c.that(r.payloadU32(2, 0) == 1 && r.payloadU32(2, 1) == 2 && r.payloadU32(2, 2) == 3
+                && r.payloadU32(2, 3) == 4 && r.payloadU32(2, 4) == 5 && r.payloadU32(2, 5) == 6,
+                "empty-string tableEventText 6 payload words");
+        c.throwsA(BinCodecException.class,
+                () -> w.tableEventText(table, 5, node(44), 1236L, 0, 0, 0, 0, 0, 0, 0, "\ud800"),
+                "tableEventText rejects lone surrogate");
     }
 
     static void androidKeys(Check c) {
@@ -253,33 +298,4 @@ final class EventRingTest {
         c.that(AndroidKeys.key(9999, 0x110000).equals("Unidentified"), "invalid code point");
     }
 
-    static ByteBuffer image(int tag, byte[] payload, int declaredLen, int trailing) {
-        final int pad = (4 - (payload.length & 3)) & 3;
-        final ByteBuffer b = ByteBuffer.allocate(8 + payload.length + pad + trailing).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(tag).putInt(declaredLen).put(payload).put(new byte[pad + trailing]);
-        b.flip();
-        return b;
-    }
-
-    static void imageSources(Check c) {
-        final byte[] url = "asset://logo.png".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        final ImageSource u = ImageSource.decode(image(0, url, url.length, 0));
-        c.that("asset://logo.png".equals(u.url) && u.encoded == null, "url source");
-        final ImageSource e = ImageSource.decode(image(1, new byte[] {(byte) 0x89, 'P'}, 2, 0));
-        c.that(e.url == null && e.encoded.remaining() == 2 && e.encoded.get(1) == 'P', "encoded source (padded to 4 B)");
-        final ByteBuffer badPad = image(1, new byte[] {(byte) 0x89, 'P'}, 2, 0);
-        badPad.put(badPad.limit() - 1, (byte) 1);
-        c.binError(BinCodecException.Kind.TRAILING_BYTES, () -> ImageSource.decode(badPad), "non-zero pad byte");
-        final ByteBuffer unaligned = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(1).putInt(2).put((byte) 0x89).put((byte) 'P');
-        unaligned.flip();
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(unaligned), "missing pad bytes");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(image(0, url, url.length + 1, 0)), "declared past end");
-        c.binError(BinCodecException.Kind.TRAILING_BYTES, () -> ImageSource.decode(image(0, url, url.length, 3)), "trailing bytes");
-        c.binError(BinCodecException.Kind.INVALID_TAG, () -> ImageSource.decode(image(2, url, url.length, 0)), "unknown tag");
-        c.binError(BinCodecException.Kind.INVALID_UTF8, () -> ImageSource.decode(image(0, new byte[] {(byte) 0xC0, (byte) 0xAF}, 2, 0)), "bad url utf8");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(ByteBuffer.allocate(7)), "short header");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(image(1, new byte[0], -1, 0)), "u32 length past int");
-        c.that(ImageSource.KIND.equals(Key64.of("nve.res.image_src")), "kind key");
-    }
 }

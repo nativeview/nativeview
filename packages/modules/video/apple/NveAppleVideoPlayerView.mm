@@ -21,7 +21,7 @@ uint64_t seconds_to_clamped_ms(double sec) noexcept {
 
 namespace {
 
-class VideoTablePlugin final : public nve::apple::TablePlugin {
+class VideoTablePlugin final : public nve::apple::NativeViewComponent {
  public:
   explicit VideoTablePlugin(NveVideoAppleRegistryRef _Nullable registry) noexcept
       : registry_(registry != nullptr ? registry : nve_video_apple_shared_registry()) {
@@ -87,7 +87,7 @@ class VideoTablePlugin final : public nve::apple::TablePlugin {
 
 }  // namespace
 
-std::shared_ptr<nve::apple::TablePlugin> make_video_table_plugin(
+std::shared_ptr<nve::apple::NativeViewComponent> make_video_table_plugin(
     NveVideoAppleRegistryRef _Nullable registry) {
   return std::make_shared<VideoTablePlugin>(registry);
 }

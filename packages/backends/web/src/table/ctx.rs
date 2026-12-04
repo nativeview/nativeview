@@ -4,7 +4,6 @@
 use nve_abi::hash::HashMap;
 use nve_store::{EventBatchBuf, NodeId, TableSlot};
 
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::table_system::WebStoreRenderer;
 use super::registry::{
     DenseNodeSlotStore, NodeSlotAttrs, NodeSlotInlineCss, OwnedAttr, OwnedInlineCss,
@@ -141,6 +140,7 @@ pub struct WebSystemCommitCtx<'a> {
     #[cfg(target_arch = "wasm32")]
     pub live_element: Option<&'a web_sys::Element>,
     pub(crate) is_retagged: bool,
+    pub(crate) hydration_deferred: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) track_connected_sync: bool,
     pub(crate) connected_sync: &'a mut Vec<(TableSlot, NodeId)>,
@@ -157,6 +157,13 @@ impl<'a> WebSystemCommitCtx<'a> {
     #[inline]
     pub fn id_scope(&self) -> Option<&'a str> {
         self.id_scope
+    }
+
+    /// Returns `true` when this node is an adopted SSR form control still awaiting 3-way
+    /// hydration reconciliation (plugins must preserve the user's pre-hydration DOM value).
+    #[inline]
+    pub fn is_hydration_deferred(&self) -> bool {
+        self.hydration_deferred
     }
 
     #[inline]
@@ -516,5 +523,43 @@ pub(crate) fn dispatch_retagged_sync<E>(
         registry.for_each_in_mask(active, |sys| {
             on_sync(sys.as_ref(), nid, el);
         });
+    }
+}
+
+impl WebStoreRenderer {
+    /// Propagates `changes.resources_defined` and `changes.resources_released` to referencing
+    /// plugin owners (matching `SkiaBackend::commit`) so in-place resource updates refresh live
+    /// DOM and mirror plugin state even when no table row words changed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_resource_changed_plugins(
+        &mut self,
+        store: &nve_store::NodeStore,
+        changes: &nve_store::ChangeSet,
+        id_scope: Option<&str>,
+        #[cfg(any(target_arch = "wasm32", test))] retagged: &[NodeId],
+        #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
+    ) -> u32 {
+        if (changes.resources_defined.is_empty() && changes.resources_released.is_empty())
+            || self.registry.is_empty()
+        {
+            return 0;
+        }
+        let mut pairs = Vec::new();
+        store.for_each_slot_owner_referencing_changed_resources(
+            &self.registry.order_slots()[..self.registry.len()],
+            changes,
+            |slot, nid| pairs.push((slot, nid)),
+        );
+        let mut mutations = 0u32;
+        for (slot, nid) in pairs {
+            let res_mask = store.table_desc(slot).map_or(0, |d| d.resource_words);
+            if changes.table(slot).and_then(|tc| tc.iter().find(|&(n, _)| n == nid)).is_some_and(|(_, m)| m == 0 || m == u32::MAX || (res_mask != 0 && (m & res_mask) == res_mask)) {
+                continue;
+            }
+            let Some(sys) = self.registry.get(slot).cloned() else { continue };
+            self.commit_one_plugin_node(store, sys.as_ref(), slot, nid, 0, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
+            mutations += 1;
+        }
+        mutations
     }
 }

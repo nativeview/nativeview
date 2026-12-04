@@ -1,7 +1,8 @@
 /// Pure-Dart reader for published `nve.camera.preview` ([CameraPreviewTable]) scene nodes.
 library;
 
-import 'package:nve_host/nve_host.dart' show NveImageSampling, SceneReader, TableReader;
+import 'package:nve_host/nve_host.dart' show SceneReader, TableReader;
+import 'package:nve_media_fit/nve_media_fit.dart' show NveImageSampling;
 
 import 'nve_camera_tables.generated.dart';
 

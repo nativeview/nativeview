@@ -6,11 +6,14 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod table;
+
 use std::sync::{Arc, Mutex};
 
 use nve_host_services::ServiceError;
 pub use nve_linking::DirectLinkingClient;
 use nve_linking::{validate_linking_url, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
+pub use table::{install_linking_web, register_linking_web_tables, LinkWebSystem};
 
 /// Allowed external URL schemes in a browser context (case-insensitive ASCII).
 pub const ALLOWED_WEB_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];

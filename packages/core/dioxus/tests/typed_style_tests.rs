@@ -196,7 +196,7 @@ fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_
     assert!(!writer.store().has::<GridItem>(node), "GridItem must detach when both col & row items dropped");
 }
 
-static BUTTON_AND_LINK_TEMPLATE: Template = Template {
+static PRESSABLE_AND_VIEW_TEMPLATE: Template = Template {
     roots: &[
         TemplateNode::Element {
             tag: "pressable",
@@ -205,7 +205,7 @@ static BUTTON_AND_LINK_TEMPLATE: Template = Template {
             children: &[],
         },
         TemplateNode::Element {
-            tag: "a",
+            tag: "pressable",
             namespace: None,
             attrs: &[],
             children: &[],
@@ -222,21 +222,24 @@ static BUTTON_AND_LINK_TEMPLATE: Template = Template {
 };
 
 #[test]
-fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_link() {
+fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
     let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 0, ElementId(1));
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 1, ElementId(2));
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 2, ElementId(3));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 0, ElementId(1));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 1, ElementId(2));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 2, ElementId(3));
         mtx.append_children(ElementId(0), 3);
     });
     let btn = writer.resolve_el(ElementId(1)).unwrap();
-    let link = writer.resolve_el(ElementId(2)).unwrap();
+    let pressable_clear = writer.resolve_el(ElementId(2)).unwrap();
     let view = writer.resolve_el(ElementId(3)).unwrap();
     assert_eq!(writer.store().try_row::<Interaction>(btn).unwrap().cursor(), CursorKind::Pointer);
-    assert_eq!(writer.store().try_row::<Interaction>(link).unwrap().cursor(), CursorKind::Pointer);
+    assert_eq!(
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
+        CursorKind::Pointer
+    );
 
-    // Override cursor on all three, then drop cursor via TypedStyle update on btn/view and None on link.
+    // Override cursor on all three, then drop cursor via TypedStyle update on btn/view and None on pressable_clear.
     let disabled_style = TypedStyle::new().cursor(CursorKind::NotAllowed).opacity(0.5);
     writer.with_transaction(|mtx| {
         for el in [ElementId(1), ElementId(2), ElementId(3)] {
@@ -249,7 +252,10 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
         }
     });
     assert_eq!(writer.store().try_row::<Interaction>(btn).unwrap().cursor(), CursorKind::NotAllowed);
-    assert_eq!(writer.store().try_row::<Interaction>(link).unwrap().cursor(), CursorKind::NotAllowed);
+    assert_eq!(
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
+        CursorKind::NotAllowed
+    );
     assert_eq!(writer.store().try_row::<Interaction>(view).unwrap().cursor(), CursorKind::NotAllowed);
 
     let resting_style = TypedStyle::new().opacity(1.0);
@@ -264,9 +270,9 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
         "dropping cursor override on <pressable> must restore CursorKind::Pointer"
     );
     assert_eq!(
-        writer.store().try_row::<Interaction>(link).unwrap().cursor(),
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
         CursorKind::Pointer,
-        "clearing nve_style on <a> must restore CursorKind::Pointer"
+        "clearing nve_style on <pressable> must restore CursorKind::Pointer"
     );
     assert_eq!(
         writer.store().try_row::<Interaction>(view).unwrap().cursor(),
@@ -279,7 +285,7 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
 fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
     let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 2, ElementId(1));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 2, ElementId(1));
         mtx.append_children(ElementId(0), 1);
     });
     let node = writer.resolve_el(ElementId(1)).unwrap();
@@ -424,4 +430,168 @@ fn scroll_behavior_attrs_preserve_non_scroll_views_and_derive_axes_from_overflow
     assert_eq!(s_row.axes(), ScrollAxes::Vertical);
     assert_eq!(s_row.overscroll_behavior_y(), OverscrollBehavior::Contain);
     assert_eq!(s_row.overflow_anchor(), OverflowAnchor::None);
+}
+
+#[test]
+fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
+    use std::any::Any;
+    use std::cell::Cell;
+
+    use dioxus_core::IntoAttributeValue;
+    use nve_dioxus::typed_style::StyleExtension;
+    use nve_store::{NveTable, Transaction};
+
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "dioxus.test.ext_a", storage = "sparse")]
+    struct TestExtTableA {
+        #[effect(paint)]
+        val: u32,
+    }
+
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "dioxus.test.ext_b", storage = "sparse")]
+    struct TestExtTableB {
+        #[effect(paint)]
+        val: u32,
+    }
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    struct ExtA {
+        val: u32,
+        clears: Rc<Cell<u32>>,
+    }
+
+    impl StyleExtension for ExtA {
+        fn clone_box(&self) -> Box<dyn StyleExtension> {
+            Box::new(self.clone())
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "type-erased StyleExtension equality check in test"
+        )]
+        fn eq_ext(&self, other: &dyn StyleExtension) -> bool {
+            other
+                .as_any()
+                .downcast_ref::<Self>()
+                .is_some_and(|o| o.val == self.val)
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+        fn merge_from(&mut self, _: Option<&dyn StyleExtension>, _: u8) -> bool {
+            true
+        }
+        fn clear_color_channels(&mut self, _: u8) -> bool {
+            true
+        }
+        fn apply_to_tx(&self, _: Option<&dyn StyleExtension>, tx: &mut Transaction<'_>, node: NodeId) {
+            tx.edit::<TestExtTableA>(node).val(self.val);
+        }
+        fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+            self.clears.set(self.clears.get() + 1);
+            tx.detach::<TestExtTableA>(node);
+        }
+    }
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    struct ExtB {
+        val: u32,
+        clears: Rc<Cell<u32>>,
+    }
+
+    impl StyleExtension for ExtB {
+        fn clone_box(&self) -> Box<dyn StyleExtension> {
+            Box::new(self.clone())
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "type-erased StyleExtension equality check in test"
+        )]
+        fn eq_ext(&self, other: &dyn StyleExtension) -> bool {
+            other
+                .as_any()
+                .downcast_ref::<Self>()
+                .is_some_and(|o| o.val == self.val)
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+        fn merge_from(&mut self, _: Option<&dyn StyleExtension>, _: u8) -> bool {
+            true
+        }
+        fn clear_color_channels(&mut self, _: u8) -> bool {
+            true
+        }
+        fn apply_to_tx(&self, _: Option<&dyn StyleExtension>, tx: &mut Transaction<'_>, node: NodeId) {
+            tx.edit::<TestExtTableB>(node).val(self.val);
+        }
+        fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+            self.clears.set(self.clears.get() + 1);
+            tx.detach::<TestExtTableB>(node);
+        }
+    }
+
+    let clears_a = Rc::new(Cell::new(0u32));
+    let clears_b = Rc::new(Cell::new(0u32));
+
+    let mut style_a = TypedStyle::new();
+    *style_a.extension_mut::<ExtA>() = ExtA {
+        val: 11,
+        clears: Rc::clone(&clears_a),
+    };
+    let mut style_b1 = TypedStyle::new();
+    *style_b1.extension_mut::<ExtB>() = ExtB {
+        val: 22,
+        clears: Rc::clone(&clears_b),
+    };
+    let mut style_b2 = TypedStyle::new();
+    *style_b2.extension_mut::<ExtB>() = ExtB {
+        val: 33,
+        clears: Rc::clone(&clears_b),
+    };
+
+    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    writer.with_transaction(|mtx| {
+        mtx.create_placeholder(ElementId(1));
+        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_a.into_value(), ElementId(1));
+        mtx.append_children(ElementId(0), 1);
+    });
+    let node = writer.resolve_el(ElementId(1)).unwrap();
+    assert_eq!(writer.store().try_row::<TestExtTableA>(node).unwrap().val(), 11);
+    assert!(!writer.store().has::<TestExtTableB>(node));
+
+    // ExtA -> ExtB: `clear_diff_from` MUST detach `TestExtTableA` and NOT leak it.
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_b1.into_value(), ElementId(1));
+    });
+    assert_eq!(clears_a.get(), 1);
+    assert!(!writer.store().has::<TestExtTableA>(node), "ExtA sparse table must not leak");
+    assert_eq!(writer.store().try_row::<TestExtTableB>(node).unwrap().val(), 22);
+
+    // ExtB -> ExtB (same concrete TypeId): must update in place without spurious `clear_from`.
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_b2.into_value(), ElementId(1));
+    });
+    assert_eq!(clears_b.get(), 0);
+    assert_eq!(writer.store().try_row::<TestExtTableB>(node).unwrap().val(), 33);
+
+    // ExtB -> None: detaches `TestExtTableB`.
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &TypedStyle::new().into_value(),
+            ElementId(1),
+        );
+    });
+    assert_eq!(clears_b.get(), 1);
+    assert!(!writer.store().has::<TestExtTableB>(node));
 }

@@ -325,7 +325,7 @@ pub const fn trim_bytes<const W: usize>(src: &[u8; MAX_TABLE_WORDS]) -> [u8; W] 
 }
 
 /// Returns `flags | table_flags::AFFECTS_LAYOUT` when any word carries layout/measure effects.
-pub const fn finalize_table_flags(base_flags: u8, word_effects: &[u8]) -> u8 {
+pub const fn finalize_table_flags(base_flags: u16, word_effects: &[u8]) -> u16 {
     let mut i = 0;
     let mut out = base_flags;
     while i < word_effects.len() {

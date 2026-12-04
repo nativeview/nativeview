@@ -6,11 +6,9 @@
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 typedef NSView NveAppleBasePlatformView;
-typedef NSImageView NveAppleBaseImageView;
 #else
 #import <UIKit/UIKit.h>
 typedef UIView NveAppleBasePlatformView;
-typedef UIImageView NveAppleBaseImageView;
 #endif
 
 // React Native Fabric glue stays opt-in (`NVE_WITH_RN_FABRIC`) so it can move into
@@ -38,11 +36,6 @@ NS_ASSUME_NONNULL_BEGIN
 typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString *, id> *payload);
 /// Fired for every outbound app event with raw `NveBinValue` (or event arena) payload bytes.
 typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBytes);
-
-/// `UIImageView` / `NSImageView` for `nve.image` nodes (macOS passes clicks through unless it has
-/// gesture recognizers).
-@interface NveAppleImageView : NveAppleBaseImageView
-@end
 
 /// Box view of a plain `nve` node (flipped on macOS). Hit-tests like CSS: content overflowing its
 /// box stays hittable unless the node clips it (`overflow` other than `visible`, mirrored as
@@ -158,9 +151,6 @@ typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadB
 @end
 
 namespace nve::apple {
-
-/// Applies `image` (already decoded from `nve.image.src`), its `object-fit`, and corner radius.
-void update_image_view(NveAppleImageView *_Nonnull view, NvePlatformImage *_Nullable image, ImageResizeMode fit, float border_radius);
 
 /// Whether `view` clips its subviews' hit-testing, exactly as it clips their painting.
 [[nodiscard]] inline bool clips_overflow(NveAppleBasePlatformView *_Nonnull view) {

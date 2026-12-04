@@ -1,7 +1,6 @@
 //! Pass-2 dual-review regression guards for Commit 2 (`packages/backends/skia`):
 //! - Zero-copy `Data::from_filename` mmap vs `Binary` copied typeface backing & macOS emoji RSS cap
 //! - Inline variable-font variant drop on base typeface eviction (zero pinned `SkData` / false hits)
-//! - Device-pixel snapped focused-`TextInput` caret parity across fractional scales (`1.0..=2.0`)
 //! - Real rendered Software vs CPU Skia text-box parity (centroid, bbox, MAE) across RTL, emoji,
 //!   ligatures, wrapped Center/Right text, and fractional scales (`1.0, 1.25, 1.5, 1.75, 2.0`)
 //! - Multi-table late registration (`register_table_system`) & direct `table_registry_mut` invalidation
@@ -14,21 +13,18 @@ use std::sync::Arc;
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{ImageFit, ImageSampling, Layout, TextInput, Typography};
+use nve_tables::tables::Layout;
 
-use super::cache_parity_tests::{
-    lock_shared_image_cache, register_checker_image,
-    CountingPluginSystem, ParityPlugin,
-};
+use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::renderer_cache::{
     MAX_BASE_TYPEFACES, MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, MAX_SHADOW_TILES,
-    MAX_SHADOW_TILE_BYTES, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, MAX_SKIA_PLUGINS,
-    MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES,
+    MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS,
+    MAX_TEXT_BLOB_BYTES,
 };
 use super::super::*;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR};
+use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 
 #[derive(NveTable)]
 #[nve_table(name = "nve.test.second_plugin_4b_pass2", storage = "sparse")]
@@ -157,92 +153,6 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     assert_eq!(st.typeface_hits, 0);
 }
 
-#[test]
-fn focused_text_input_caret_snaps_to_device_pixels_across_fractional_scales() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let input = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Layout>(n)
-            .width(Length::points(220.0))
-            .height(Length::points(36.0));
-        tx.edit::<Typography>(n)
-            .font_size(14.0)
-            .color(Rgba::WHITE);
-        tx.edit::<TextInput>(n).value("Hello world");
-        tx.commit_into(&mut changes);
-        n
-    };
-
-    let mut backend = SkiaBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 240.0,
-            height: 60.0,
-            scale_factor: 1.0,
-        },
-    );
-    backend.commit(&store, &changes).unwrap();
-    backend.set_focused_node(&store, Some(input));
-
-    let target = (FOCUS_RING_COLOR.r, FOCUS_RING_COLOR.g, FOCUS_RING_COLOR.b);
-    for scale in [1.0f32, 1.25, 1.5, 2.0] {
-        backend.set_viewport(
-            SurfaceId::ROOT,
-            Viewport {
-                width: 240.0,
-                height: 60.0,
-                scale_factor: scale,
-            },
-        );
-        backend.commit(&store, &ChangeSet::default()).unwrap();
-
-        let pw = (240.0 * scale).round() as u32;
-        let ph = (60.0 * scale).round() as u32;
-
-        let mut soft = PixelBuffer::new(pw, ph);
-        backend.rasterize(&mut soft, ColorRgba::BLACK);
-
-        let mut cpu = CpuSkiaSurface::new_with_scale(pw, ph, scale).unwrap();
-        cpu.render_scene_cached_with_plugins(backend.scene(), scale, ColorRgba::BLACK, None)
-            .unwrap();
-        let mut skia = PixelBuffer::new(pw, ph);
-        cpu.copy_to_pixel_buffer(&mut skia).unwrap();
-
-        let caret_rect = backend.ime_cursor_rect(&store).expect("focused caret rect");
-        let expected_cols = (2.0 * scale).round() as usize;
-        let mid_y = ((caret_rect.y + caret_rect.height * 0.5) * scale).round() as u32;
-        let scan_x0 = ((caret_rect.x * scale).floor() as u32).saturating_sub(3);
-        let scan_x1 = (((caret_rect.x + caret_rect.width) * scale).ceil() as u32 + 3).min(pw);
-
-        for (label, buf) in [("software", &soft), ("cpu-skia", &skia)] {
-            let mut opaque_cols = 0usize;
-            let mut smeared_cols = 0usize;
-            for x in scan_x0..scan_x1 {
-                let (r, g, b) = buf.get_rgb(x, mid_y).unwrap_or((0, 0, 0));
-                if r.abs_diff(target.0) <= 2
-                    && g.abs_diff(target.1) <= 2
-                    && b.abs_diff(target.2) <= 2
-                {
-                    opaque_cols += 1;
-                } else if b > 20 && b > r.saturating_add(20) {
-                    smeared_cols += 1;
-                }
-            }
-            assert_eq!(
-                opaque_cols, expected_cols,
-                "{label}@{scale}x: expected exactly {expected_cols} opaque caret cols, got {opaque_cols} (smeared={smeared_cols})"
-            );
-            assert_eq!(
-                smeared_cols, 0,
-                "{label}@{scale}x: caret must not smear across fractional columns (smeared={smeared_cols})"
-            );
-        }
-    }
-}
 
 #[test]
 fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache() {
@@ -320,8 +230,6 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
 
 #[test]
 fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
-    let _img_guard = lock_shared_image_cache();
-    crate::image_cache::ImageCache::shared().clear();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let plugin_nodes: Vec<NodeId> = {
@@ -353,16 +261,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             color: ColorRgba::WHITE,
         }];
         if i < 300 {
-            let img_key = format!("nve-test://churn-img-{i}");
-            register_checker_image(&img_key, [(i & 255) as u8, 40, 80, 255], [20, 200, 120, 255]);
-            ops.push(PaintOp::DrawImage {
-                rect: LayoutRect { x: 4.0, y: 4.0, width: 16.0, height: 16.0 },
-                radius: 0.0,
-                src: img_key,
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::Auto,
-                resolved: None,
-            });
             ops.push(PaintOp::Plugin {
                 node_id: plugin_nodes[i as usize],
                 rect: LayoutRect { x: 24.0, y: 4.0, width: 16.0, height: 16.0 },
@@ -397,8 +295,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             assert!(s.typeface_entries <= MAX_BASE_TYPEFACES);
             assert!(s.text_blob_entries <= MAX_TEXT_BLOBS);
             assert!(s.text_blob_bytes <= MAX_TEXT_BLOB_BYTES);
-            assert!(s.image_entries <= MAX_SKIA_IMAGES);
-            assert!(s.image_bytes <= MAX_SKIA_IMAGE_BYTES);
             assert!(s.plugin_entries <= MAX_SKIA_PLUGINS);
             assert!(s.plugin_bytes <= MAX_SKIA_PLUGIN_BYTES);
             assert!(s.mask_filter_entries <= MAX_MASK_FILTERS);
@@ -411,7 +307,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     let s = surface.cache_stats();
     assert!(s.evictions >= 7_900);
     assert_eq!(s.text_blob_entries, MAX_TEXT_BLOBS);
-    assert_eq!(s.image_entries, MAX_SKIA_IMAGES);
     assert_eq!(s.plugin_entries, 300, "300 plugin pictures fit the picture cache");
     assert_eq!(s.mask_filter_entries, MAX_MASK_FILTERS);
     assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);

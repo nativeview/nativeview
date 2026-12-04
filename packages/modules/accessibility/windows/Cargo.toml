@@ -17,6 +17,7 @@ nve-codec = { workspace = true }
 nve-hash = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 nve-engine = { workspace = true }
 nve-accessibility = { workspace = true }
 accesskit = { workspace = true }

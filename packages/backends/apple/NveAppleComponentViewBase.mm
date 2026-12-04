@@ -15,14 +15,6 @@ static NSString *NveEscapeKey() {
 @implementation NveAppleNodePressRecognizer
 @end
 
-@implementation NveAppleImageView
-#if TARGET_OS_OSX
-- (NSView *)hitTest:(NSPoint)point {
-  return nve::apple::takes_node_presses(self) ? [super hitTest:point] : nil;
-}
-#endif
-@end
-
 @implementation NveAppleContainerView
 #if TARGET_OS_OSX
 - (BOOL)isFlipped {
@@ -57,15 +49,6 @@ static NSString *NveEscapeKey() {
 }
 #endif
 @end
-
-namespace nve::apple {
-
-void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageResizeMode fit, float border_radius) {
-  if (view.image != image) view.image = image;
-  apply_image_resize_mode(view, fit, border_radius);
-}
-
-}  // namespace nve::apple
 
 @implementation NveAppleComponentViewBase {
   NveAppleComponentHost *_nveHost;
@@ -412,8 +395,7 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
   return [[NvePlatformView alloc] initWithFrame:CGRectZero];
 }
 
-- (void)nveUpdateNativeView:(NvePlatformView *)view forNode:(const nve::apple::NodeView &)node image:(id)image {
-  (void)image;
+- (void)nveUpdateNativeView:(NvePlatformView *)view forNode:(const nve::apple::NodeView &)node {
 #if TARGET_OS_OSX
   view.wantsLayer = YES;
 #endif

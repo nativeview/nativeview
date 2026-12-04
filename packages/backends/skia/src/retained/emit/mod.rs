@@ -10,8 +10,7 @@ use nve_layout::{
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Position, Scroll, TextContent,
-    TextInput, Visual,
+    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -24,11 +23,8 @@ use super::property_tree::{
 };
 use super::sync::SkiaStackingStyleSource;
 use crate::frame_hook::SkiaFrameHooks;
-use crate::image_cache::ImageCache;
 use crate::table_system::{SkiaPaintPhase, SkiaTableRegistry};
-use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, normalize_text_align};
-use crate::TextFocusState;
 
 /// Deterministic `xxh64` digest of inherited text style + visibility propagated to children,
 /// used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
@@ -48,12 +44,11 @@ pub(crate) fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bo
 pub(crate) struct SceneSyncEnv<'a, L: StoreLayoutEngine> {
     pub store: &'a NodeStore,
     pub layout_tree: &'a HeadlessBackend<L>,
-    pub focus: &'a TextFocusState,
+    pub focused_node: Option<NodeId>,
     pub frame_hooks: &'a SkiaFrameHooks,
     pub table_registry: &'a SkiaTableRegistry,
     pub plugin_epochs: &'a [u64],
     pub base_plugin_epoch: u64,
-    pub text_engine: &'a CosmicTextEngine,
 }
 
 impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
@@ -232,8 +227,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         }
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
 
-        // 2. Body ops in CSS paint order: background gradient/fill -> image -> inset shadows ->
-        //    border -> text/text_input -> plugins.
+        // 2. Body ops in CSS paint order: background gradient/fill -> BeforeBorders plugins ->
+        //    inset shadows -> border -> text -> Foreground plugins.
         let op_start = arenas.ops.len() as u32;
 
         let mut painted_gradient = false;
@@ -256,36 +251,6 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             });
         }
 
-        if let Some(img) = self.store.try_row::<Image>(id) {
-            let src_res = img.src();
-            if !src_res.is_none()
-                && let Some(src_view) = self.store.resource::<ImageSrc>(src_res)
-            {
-                let mut key_buf = [0u8; 48];
-                let src_key: Option<&str> = match src_view {
-                    ImageSrcView::Url(url) if !url.is_empty() => Some(url),
-                    ImageSrcView::EncodedBytes(bytes) if !bytes.is_empty() => Some(
-                        crate::image_cache::format_encoded_bytes_key(bytes, &mut key_buf),
-                    ),
-                    _ => None,
-                };
-                if let Some(key) = src_key {
-                    let resolved = ImageCache::shared().resolve_cached_handle(key);
-                    let handle_idx = arenas.push_image_handle(resolved);
-                    let (str_off, str_len) = arenas.push_str(key);
-                    arenas.ops.push(LocalPaintOp::DrawImage {
-                        local_rect,
-                        radius,
-                        str_off,
-                        str_len,
-                        fit: img.fit(),
-                        sampling: img.sampling(),
-                        handle_idx,
-                        resource_id: src_res,
-                    });
-                }
-            }
-        }
 
         let active_plugins = self.table_registry.active_mask(self.store, id);
         if (active_plugins & self.table_registry.before_borders_mask()) != 0 {
@@ -325,17 +290,9 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
 
-        if self.store.has::<TextInput>(id) {
-            self.emit_text_input_local_ops(
-                id,
-                local_rect,
-                radius,
-                resolved_text.text_color,
-                resolved_text.font_size,
-                resolved_text.font_weight,
-                arenas,
-            );
-        } else if self.store.has::<TextContent>(id) {
+        if (active_plugins & self.table_registry.suppresses_text_mask()) == 0
+            && self.store.has::<TextContent>(id)
+        {
             let mut emitted_paragraph = false;
             if let Some(paras) = self.layout_tree.scene().paragraphs()
                 && let Some(&span) = paras.paragraph_of(id)
@@ -347,7 +304,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                         self.store,
                         id,
                         runs,
-                        self.focus.focused_node,
+                        self.focused_node,
                     );
                     let text_color_hooked = self.frame_hooks.overrides_text_color(id);
                     if !is_plain_single_run_paragraph(
@@ -372,7 +329,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                             id,
                             &view,
                             span,
-                            self.focus.focused_node,
+                            self.focused_node,
                             text_color_hooked.then_some((id, resolved_text.text_color)),
                         );
                         let paint_hash = entry.paint_hash;

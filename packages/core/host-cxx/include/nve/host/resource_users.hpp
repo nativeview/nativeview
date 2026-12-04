@@ -1,7 +1,7 @@
 // NVE host runtime: reverse index resource id -> retained views that read it.
 //
-// Each view owns `kCoreSlots` (4) fixed core link slots (image source, box shadows, background
-// fill, aria relations) plus an intrusive per-node overflow list backed by a flat AoS recycled
+// Each view owns `kCoreSlots` (4) fixed core link slots (box shadows, background fill, aria
+// relations, reserved) plus an intrusive per-node overflow list backed by a flat AoS recycled
 // pool (`OverflowNode`, 24 B) supporting arbitrary plugin resource bindings with zero per-node
 // heap allocations. Steady state allocates nothing.
 #pragma once

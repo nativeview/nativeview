@@ -61,6 +61,24 @@ public final class {{ class }} {
 {%- for (f, kind) in t.resource_fields() %}
         public static final Key64 {{ spell::screaming(f.name()) }}_RESOURCE_KIND = Key64.fromHalves({{ kind.lo_hex() }}, {{ kind.hi_hex() }});
 {%- endfor %}
+{%- if let Some(ev) = t.event_enum %}
+
+        /** {@code {{ t.desc.name }}} event discriminants ({@code EventId} values). */
+        public static final class Event {
+            private Event() {}
+{%- for (n, id, _bit) in ev.variants %}
+            public static final int {{ spell::screaming(n) }} = {{ id }};
+{%- endfor %}
+        }
+
+        /** {@code {{ t.desc.name }}} {@code EventSet} listener bitmasks. */
+        public static final class Listeners {
+            private Listeners() {}
+{%- for (n, _id, bit) in ev.variants %}
+            public static final int {{ spell::screaming(n) }} = 0x{{ "{:08X}"|format(bit) }};
+{%- endfor %}
+        }
+{%- endif %}
 
         /** A fresh copy of the default row. */
         public static int[] defaults() {
@@ -81,7 +99,7 @@ public final class {{ class }} {
         public static final class {{ s.name }} {
             private {{ s.name }}() {}
 {%- for (n, v) in s.values %}
-            public static final int {{ spell::screaming(n) }} = {{ v }};
+            public static final int {{ spell::screaming(n) }} = {% if s.flags %}0x{{ "{:08X}"|format(v) }}{% else %}{{ v }}{% endif %};
 {%- endfor %}
         }
 {%- endfor %}

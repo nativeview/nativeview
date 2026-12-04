@@ -138,6 +138,7 @@ impl InteractiveHarness {
 
     fn type_text(&mut self, test_id: &str, value: &str) {
         let node_id = self.find(test_id);
+        use nve_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(
             SurfaceId::ROOT,
@@ -555,9 +556,10 @@ fn playground_5_crdt_simulator_diverges_offline_and_converges_via_crdt_delta() {
 #[test]
 fn native_docs_site_module_renders_on_skia_backend_and_preserves_route_snapshot() {
     use nve_abi::ColorRgba;
-    use nve_backend_skia::{PixelBuffer, SkiaBackend, encode_rgb_png};
+    use nve_backend_skia::{PixelBuffer, SkiaBackend};
     use nve_engine::{NveApp, Viewport};
     use nve_docs_site::DocsSiteModule;
+    use nve_image::encode_rgb_png;
 
     let mut module = DocsSiteModule::create(SurfaceId::ROOT);
     let frame_bytes = module.render(FrameId(1)).to_vec();
@@ -568,6 +570,8 @@ fn native_docs_site_module_renders_on_skia_backend_and_preserves_route_snapshot(
     nve_web_html::register_web_html_tables();
     let mut skia = SkiaBackend::new();
     skia.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
+    skia.register_table_system(nve_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nve_text_input_skia::TextInputSkiaSystem::new());
     skia.set_viewport(
         SurfaceId::ROOT,
         Viewport {

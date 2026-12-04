@@ -69,9 +69,16 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       return 0;
     }
     case WM_APP_WAKE: (void)host_->pump(); return 0;
-    case WM_APP_SYNC_INPUTS:
-      input_sync_posted_ = false;
-      inputs_.sync(effective_dpi_scale());
+    case WM_TIMER:
+      if (wparam == kLivePaintTimerId) {
+        (void)host_->tick_live_paint();
+        sync_live_paint_timer();
+        return 0;
+      }
+      break;
+    case WM_APP_SYNC_NATIVE_VIEWS:
+      native_sync_posted_ = false;
+      host_->visual_tree().sync_native_children(effective_dpi_scale());
       return 0;
     case WM_APP_A11Y_ACTION: drain_a11y_actions(); return 0;
     case WM_GETOBJECT:
@@ -92,7 +99,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       if (a11y_ != nullptr) a11y_->set_window_focus(true);
       break;
     case WM_KILLFOCUS:
-      // Moving focus to a child native `EDIT` control keeps focus inside this top-level window.
+      // Moving focus to a native child HWND keeps focus inside this top-level window.
       if (wparam != 0 && ::IsChild(hwnd_, reinterpret_cast<HWND>(wparam))) break;
       if (a11y_ != nullptr) a11y_->set_window_focus(false);
       break;
@@ -120,9 +127,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
     case WM_LBUTTONUP: {
       const auto alive = alive_;
       ::ReleaseCapture();
-      const PressResult r = host_->pointer_up(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
-      if (!alive->load(std::memory_order_acquire)) return 0;
-      if (!r.href.empty()) open_link(r.href);
+      (void)host_->pointer_up(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
       return 0;
     }
     case WM_MOUSEWHEEL: on_wheel(wparam, lparam, false); return 0;
@@ -146,9 +151,13 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
           return TRUE;
         }
       }
-      break;  // child EDITs and the frame set their own
+      break;  // native child HWNDs and the frame set their own
     case WM_COMMAND: {
-      if (inputs_.on_command(wparam, lparam)) return 0;
+      intptr_t native_res = 0;
+      if (host_->visual_tree().handle_parent_message(msg, static_cast<uintptr_t>(wparam),
+                                                     static_cast<intptr_t>(lparam), &native_res)) {
+        return static_cast<LRESULT>(native_res);
+      }
       if (message_hook_) {
         const auto alive = alive_;
         const auto hook = message_hook_;
@@ -162,11 +171,14 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       break;
     }
     case WM_CTLCOLOREDIT:
-    case WM_CTLCOLORSTATIC:  // read-only / disabled EDITs
-      if (HBRUSH brush = inputs_.on_ctl_color(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam))) {
-        return reinterpret_cast<LRESULT>(brush);
+    case WM_CTLCOLORSTATIC: {
+      intptr_t native_res = 0;
+      if (host_->visual_tree().handle_parent_message(msg, static_cast<uintptr_t>(wparam),
+                                                     static_cast<intptr_t>(lparam), &native_res)) {
+        return static_cast<LRESULT>(native_res);
       }
       break;
+    }
     case WM_ACTIVATE:
       if (LOWORD(wparam) == WA_INACTIVE && on_deactivate_) {
         const auto alive = alive_;
@@ -199,7 +211,11 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
         teardown(options_.surface_id);
       }
-      inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
+      if (live_paint_timer_active_) {
+        ::KillTimer(hwnd, kLivePaintTimerId);
+        live_paint_timer_active_ = false;
+      }
+      host_->visual_tree().detach_native_children();
       discard_render_target();
       hwnd_ = nullptr;
       // `on_destroy` may delete `this` (window manager): detach it from the HWND first so the

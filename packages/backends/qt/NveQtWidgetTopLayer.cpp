@@ -225,6 +225,10 @@ void NveQtWidget::Impl::settle_overlay_focus() {
       session().runtime(), modal_focus_, [&] { return focused_node(); },
       [&](uint32_t node) {
         QtNodeView* v = node != 0u ? find(node) : nullptr;
+        if (v != nullptr && v->kind == NativeKind::NativeComponent) {
+          QtWidgetSyncContext ctx{owner_, this};
+          if (native_components_.focus_native(v->primary_slot, ctx, v->widget)) return true;
+        }
         (v != nullptr ? v->widget : owner_)->setFocus(Qt::OtherFocusReason);  // owner: keys reach the root
         return true;
       },

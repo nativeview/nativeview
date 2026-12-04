@@ -4,17 +4,14 @@
 //! node's own `base_rect`, so scrolling ancestors, moving siblings, or animating transforms and
 //! opacity never re-emit any paint op.
 
-use std::cell::Cell;
-
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_store::{NodeId, ResourceId, Rgba};
+use nve_store::{NodeId, Rgba};
 use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::{Display, ImageFit, ImageSampling, Position};
+use nve_tables::tables::{Display, Position};
 
 use super::paragraph_arena::SceneParagraph;
 use super::property_tree::ChunkIdx;
-use crate::image_cache::ImageSlotHandle;
 use crate::table_system::SkiaPaintPhase;
 use crate::text::TextAlign;
 
@@ -105,21 +102,6 @@ pub enum LocalPaintOp {
         para_slot: u32,
         paint_hash: u64,
     },
-    DrawImage {
-        local_rect: LayoutRect,
-        radius: f32,
-        str_off: u32,
-        str_len: u32,
-        fit: ImageFit,
-        sampling: ImageSampling,
-        /// Index into [`ChunkArenas::image_handles`] (`Cell<Option<ImageSlotHandle>>`), enabling
-        /// lock-free warm fast-path hits AND 1-frame self-healing backfill after cold decode or
-        /// eviction while keeping `LocalPaintOp: Copy` and replay on `&CompositorScene`.
-        handle_idx: u32,
-        /// Originating `ImageSrc` resource id so `ImageSrcView::EncodedBytes` re-hydrates directly
-        /// from `NodeStore` on cache miss or after `trim_memory(Critical)` (zero side-table leak).
-        resource_id: ResourceId,
-    },
     Plugin {
         node_id: NodeId,
         local_rect: LayoutRect,
@@ -144,7 +126,7 @@ pub struct NodeChunkMeta {
     pub plugin_epoch: u64,
     pub child_inherit_hash: u64,
     pub resolved_text: ResolvedChunkText,
-    /// Offset within `op_slice` where foreground ops (`TextInput`/`TextContent`/`Plugin`) begin,
+    /// Offset within `op_slice` where foreground ops (`TextContent`/`Plugin`) begin,
     /// separating CSS 2.1 Appendix E Step 1/3 background/border from Step 7 foreground.
     pub fg_op_offset: u16,
     pub flags: u16,
@@ -227,11 +209,11 @@ impl NodeChunkMeta {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<LocalPaintOp>() == 40);
+const _: () = assert!(std::mem::size_of::<LocalPaintOp>() <= 40);
 const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 
 /// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,
-/// pooled multi-run paragraphs, and self-healing image slot handles, with amortized compaction.
+/// and pooled multi-run paragraphs, with amortized compaction.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
     pub ops: Vec<LocalPaintOp>,
@@ -241,11 +223,9 @@ pub struct ChunkArenas {
     pub grad_arena: Vec<Option<BackgroundFill>>,
     pub paragraphs: Vec<SceneParagraph>,
     pub paragraph_free: Vec<u32>,
-    pub image_handles: Vec<Cell<Option<ImageSlotHandle>>>,
     pub dead_ops: usize,
     pub dead_str_bytes: usize,
     pub dead_grads: usize,
-    pub dead_image_handles: usize,
     pub live_op_count: usize,
     pub compactions: u64,
 }
@@ -258,11 +238,9 @@ impl ChunkArenas {
         self.grad_arena.clear();
         self.paragraphs.clear();
         self.paragraph_free.clear();
-        self.image_handles.clear();
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
-        self.dead_image_handles = 0;
         self.live_op_count = 0;
     }
 
@@ -307,24 +285,6 @@ impl ChunkArenas {
         self.grad_arena.get(idx as usize).and_then(Option::as_ref)
     }
 
-    #[inline]
-    pub fn push_image_handle(&mut self, handle: Option<ImageSlotHandle>) -> u32 {
-        let idx = self.image_handles.len() as u32;
-        self.image_handles.push(Cell::new(handle));
-        idx
-    }
-
-    #[inline]
-    pub fn image_handle(&self, idx: u32) -> Option<ImageSlotHandle> {
-        self.image_handles.get(idx as usize).and_then(Cell::get)
-    }
-
-    #[inline]
-    pub fn set_image_handle(&self, idx: u32, handle: Option<ImageSlotHandle>) {
-        if let Some(cell) = self.image_handles.get(idx as usize) {
-            cell.set(handle);
-        }
-    }
 
     #[inline]
     pub fn shadow_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
@@ -348,7 +308,7 @@ impl ChunkArenas {
         self.ops.get(start..start.saturating_add(fg)).unwrap_or(&[])
     }
 
-    /// Step 7 foreground slice (`TextInput`, `TextContent`, `Plugin`).
+    /// Step 7 foreground slice (`TextContent`, foreground `Plugin`s).
     #[inline]
     pub fn op_fg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;
@@ -374,10 +334,6 @@ impl ChunkArenas {
                                 self.paragraph_free.push(para_slot);
                             }
                         }
-                        LocalPaintOp::DrawImage { str_len, .. } => {
-                            self.dead_str_bytes += str_len as usize;
-                            self.dead_image_handles += 1;
-                        }
                         LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. } => {
                             if let Some(slot) = self.grad_arena.get_mut(gradient_idx as usize) {
                                 *slot = None;
@@ -402,10 +358,8 @@ impl ChunkArenas {
         let compact_str =
             self.dead_str_bytes >= 4096 && self.dead_str_bytes * 2 >= self.str_arena.len();
         let compact_grad = self.dead_grads >= 64 && self.dead_grads * 2 >= self.grad_arena.len();
-        let compact_img_handles = self.dead_image_handles >= 64
-            && self.dead_image_handles * 2 >= self.image_handles.len();
 
-        if !(compact_ops || compact_str || compact_grad || compact_img_handles) {
+        if !(compact_ops || compact_str || compact_grad) {
             return;
         }
         self.compactions = self.compactions.wrapping_add(1);
@@ -415,11 +369,6 @@ impl ChunkArenas {
             String::with_capacity(self.str_arena.len().saturating_sub(self.dead_str_bytes));
         let mut new_grads =
             Vec::with_capacity(self.grad_arena.len().saturating_sub(self.dead_grads));
-        let mut new_image_handles = Vec::with_capacity(
-            self.image_handles
-                .len()
-                .saturating_sub(self.dead_image_handles),
-        );
 
         for meta in chunks.iter_mut() {
             if !meta.is_live() {
@@ -462,32 +411,6 @@ impl ChunkArenas {
                                 color,
                             }
                         }
-                        LocalPaintOp::DrawImage {
-                            local_rect,
-                            radius,
-                            str_off,
-                            str_len,
-                            fit,
-                            sampling,
-                            handle_idx,
-                            resource_id,
-                        } => {
-                            let src = self.str_slice(str_off, str_len);
-                            let off = new_str.len() as u32;
-                            new_str.push_str(src);
-                            let next_hidx = new_image_handles.len() as u32;
-                            new_image_handles.push(Cell::new(self.image_handle(handle_idx)));
-                            LocalPaintOp::DrawImage {
-                                local_rect,
-                                radius,
-                                str_off: off,
-                                str_len: src.len() as u32,
-                                fit,
-                                sampling,
-                                handle_idx: next_hidx,
-                                resource_id,
-                            }
-                        }
                         LocalPaintOp::FillRoundedRectGradient {
                             local_rect,
                             radius,
@@ -521,11 +444,9 @@ impl ChunkArenas {
         self.ops = new_ops;
         self.str_arena = new_str;
         self.grad_arena = new_grads;
-        self.image_handles = new_image_handles;
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
-        self.dead_image_handles = 0;
         self.live_op_count = self.ops.len();
     }
 }

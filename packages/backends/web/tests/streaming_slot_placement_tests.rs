@@ -13,8 +13,8 @@ use nve_store::{NodeId, NodeStore};
 
 use support::*;
 
-/// Builds `ROOT > <tags...> > suspense("qs") > stream_slot("qs")` (the exact `<QuerySuspense>` +
-/// `NveStreamSlot` shape) and renders the streaming shell.
+/// Builds `ROOT > <tags...> > suspense("qs") > stream_slot("qs")` (the exact streaming wrapper +
+/// slot shape) and renders the streaming shell.
 fn shell_with_suspense_under(tags: &[&str]) -> Result<String, StreamingError> {
     let mut web = web();
     let mut store = NodeStore::new();

@@ -13,7 +13,7 @@
 #include <string>
 #include <string_view>
 
-#include <nve/date_text/nve_date_text_tables.generated.h>
+#include <nve/date_text/paint_state.hpp>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
 
@@ -33,15 +33,9 @@ concept JsonSink = requires(S& s, std::string_view sv, int64_t i, double d, bool
   s.boolean(b);
 };
 
-/// Formatting mode mirrored from `nve_date_text::DateTextMode`.
-enum class DateTextMode : uint8_t {
-  Timer = NVE_DATE_TEXT_MODE_TIMER,
-  BoundedCountdown = NVE_DATE_TEXT_MODE_BOUNDED_COUNTDOWN,
-  Relative = NVE_DATE_TEXT_MODE_RELATIVE,
-  Time = NVE_DATE_TEXT_MODE_TIME,
-  Date = NVE_DATE_TEXT_MODE_DATE,
-  Offset = NVE_DATE_TEXT_MODE_OFFSET,
-};
+using nve::date_text::DateTextMode;
+using nve::date_text::UtcComponents;
+using nve::date_text::utc_components;
 
 /// Decoded `nve.date_text` row.
 struct DateTextData {
@@ -75,234 +69,11 @@ class DateTextTable {
   host::BoundTable table_;
 };
 
-/// Broken-down UTC calendar + clock components.
-struct UtcComponents {
-  int64_t year = 1970;
-  uint32_t month = 1u;
-  uint32_t day = 1u;
-  uint32_t hour = 0u;
-  uint32_t minute = 0u;
-  uint32_t second = 0u;
-};
-
-/// Converts arbitrary `int64_t` Unix `epoch_s` into UTC components using Howard Hinnant's exact
-/// civil-from-days algorithm with Euclidean division (overflow-safe for `INT64_MIN..INT64_MAX`).
-[[nodiscard]] constexpr UtcComponents utc_components(int64_t epoch_s) noexcept {
-  constexpr int64_t kSecsPerDay = 86400;
-  int64_t days = epoch_s / kSecsPerDay;
-  int64_t rem = epoch_s % kSecsPerDay;
-  if (rem < 0) {
-    rem += kSecsPerDay;
-    days -= 1;
-  }
-  const uint32_t secs_of_day = static_cast<uint32_t>(rem);
-  const uint32_t hour = secs_of_day / 3600u;
-  const uint32_t minute = (secs_of_day % 3600u) / 60u;
-  const uint32_t second = secs_of_day % 60u;
-
-  // `|days| <= ~1.067e14`, so `days + 719468` never overflows `int64_t`.
-  const int64_t z = days + 719468;
-  constexpr int64_t kDaysPerEra = 146097;
-  int64_t era = z / kDaysPerEra;
-  int64_t doe_s = z % kDaysPerEra;
-  if (doe_s < 0) {
-    doe_s += kDaysPerEra;
-    era -= 1;
-  }
-  const uint64_t doe = static_cast<uint64_t>(doe_s);
-  const uint64_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
-  const int64_t y = static_cast<int64_t>(yoe) + era * 400;
-  const uint64_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
-  const uint64_t mp = (5u * doy + 2u) / 153u;
-  const uint32_t day = static_cast<uint32_t>(doy - (153u * mp + 2u) / 5u + 1u);
-  const uint32_t month = static_cast<uint32_t>(mp < 10u ? mp + 3u : mp - 9u);
-  const int64_t year = y + (month <= 2u ? 1 : 0);
-  return UtcComponents{year, month, day, hour, minute, second};
-}
-
-namespace detail {
-
-[[nodiscard]] constexpr uint64_t abs_epoch_diff(int64_t a, int64_t b) noexcept {
-  return a >= b ? (static_cast<uint64_t>(a) - static_cast<uint64_t>(b))
-                : (static_cast<uint64_t>(b) - static_cast<uint64_t>(a));
-}
-
-[[nodiscard]] constexpr uint64_t clamped_epoch_diff(int64_t a, int64_t b) noexcept {
-  return a > b ? (static_cast<uint64_t>(a) - static_cast<uint64_t>(b)) : 0u;
-}
-
-struct StackBuf {
-  char* data = nullptr;
-  size_t cap = 0u;
-  size_t len = 0u;
-
-  void push_back(char c) noexcept {
-    if (len < cap) data[len++] = c;
-  }
-  void append(const char* p, size_t n) noexcept {
-    const size_t avail = cap - len;
-    const size_t take = n < avail ? n : avail;
-    for (size_t i = 0u; i < take; ++i) data[len++] = p[i];
-  }
-  void append(std::string_view sv) noexcept { append(sv.data(), sv.size()); }
-  [[nodiscard]] std::string_view view() const noexcept { return std::string_view(data, len); }
-};
-
-inline void append_u64(StackBuf& out, uint64_t v) noexcept {
-  char buf[24]{};
-  const auto res = std::to_chars(buf, buf + sizeof(buf), v);
-  out.append(buf, static_cast<size_t>(res.ptr - buf));
-}
-
-inline void append_2d(StackBuf& out, uint32_t v) noexcept {
-  const char d[2] = {static_cast<char>('0' + (v / 10u) % 10u), static_cast<char>('0' + (v % 10u))};
-  out.append(d, 2u);
-}
-
-inline void append_year4(StackBuf& out, int64_t year) noexcept {
-  uint64_t mag = 0u;
-  if (year < 0) {
-    out.push_back('-');
-    mag = 0u - static_cast<uint64_t>(year);
-  } else {
-    mag = static_cast<uint64_t>(year);
-  }
-  char buf[24]{};
-  const auto res = std::to_chars(buf, buf + sizeof(buf), mag);
-  const size_t len = static_cast<size_t>(res.ptr - buf);
-  for (size_t pad = len; pad < 4u; ++pad) out.push_back('0');
-  out.append(buf, len);
-}
-
-inline void append_hms(StackBuf& out, uint64_t total_secs) noexcept {
-  const uint64_t hours = total_secs / 3600u;
-  const uint32_t mins = static_cast<uint32_t>((total_secs % 3600u) / 60u);
-  const uint32_t secs = static_cast<uint32_t>(total_secs % 60u);
-  if (hours > 0u) {
-    append_u64(out, hours);
-    out.push_back(':');
-    append_2d(out, mins);
-    out.push_back(':');
-    append_2d(out, secs);
-  } else {
-    append_u64(out, mins);
-    out.push_back(':');
-    append_2d(out, secs);
-  }
-}
-
-inline void append_compact_duration(StackBuf& out, uint64_t total_secs) noexcept {
-  if (total_secs == 0u) {
-    out.append("0s");
-  } else if (total_secs < 60u) {
-    append_u64(out, total_secs);
-    out.push_back('s');
-  } else if (total_secs < 3600u) {
-    const uint64_t mins = total_secs / 60u;
-    const uint64_t secs = total_secs % 60u;
-    append_u64(out, mins);
-    out.push_back('m');
-    if (secs != 0u) {
-      out.push_back(' ');
-      append_u64(out, secs);
-      out.push_back('s');
-    }
-  } else if (total_secs < 86400u) {
-    const uint64_t hours = total_secs / 3600u;
-    const uint64_t mins = (total_secs % 3600u) / 60u;
-    append_u64(out, hours);
-    out.push_back('h');
-    if (mins != 0u) {
-      out.push_back(' ');
-      append_u64(out, mins);
-      out.push_back('m');
-    }
-  } else {
-    const uint64_t days = total_secs / 86400u;
-    const uint64_t hours = (total_secs % 86400u) / 3600u;
-    append_u64(out, days);
-    out.push_back('d');
-    if (hours != 0u) {
-      out.push_back(' ');
-      append_u64(out, hours);
-      out.push_back('h');
-    }
-  }
-}
-
-}  // namespace detail
-
-/// Zero-allocation stack-buffer resolver matching `nve_date_text::DateText::format_into` across
-/// all 6 modes, negative years, fallback overrides, and `INT64_MIN..INT64_MAX` extremes.
-/// Borrows `data.fallback` verbatim (zero heap allocations for arbitrary-length fallbacks) and
-/// formats computed strings into `buf` (max computed length is 22 bytes).
+/// Zero-allocation stack-buffer resolver matching `nve_date_text::DateText::format_into`.
 [[nodiscard]] inline std::string_view resolve_view(const DateTextData& data, int64_t effective_epoch_s,
                                                    char (&buf)[64]) noexcept {
-  detail::StackBuf out{buf, sizeof(buf), 0u};
-  switch (data.mode) {
-    case DateTextMode::Timer: {
-      if (data.target_epoch_s != 0) {
-        detail::append_hms(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
-      } else if (data.start_epoch_s != 0) {
-        detail::append_hms(out, detail::clamped_epoch_diff(effective_epoch_s, data.start_epoch_s));
-      } else if (!data.fallback.empty()) {
-        return data.fallback;
-      } else {
-        return "0:00";
-      }
-      return out.view();
-    }
-    case DateTextMode::BoundedCountdown: {
-      if (data.target_epoch_s == 0 && data.start_epoch_s == 0) {
-        return data.fallback.empty() ? std::string_view("0:00") : data.fallback;
-      }
-      const int64_t effective_now =
-          (data.start_epoch_s != 0 && effective_epoch_s < data.start_epoch_s) ? data.start_epoch_s : effective_epoch_s;
-      detail::append_hms(out, detail::clamped_epoch_diff(data.target_epoch_s, effective_now));
-      return out.view();
-    }
-    case DateTextMode::Relative: {
-      if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        return data.fallback;
-      }
-      detail::append_compact_duration(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
-      return out.view();
-    }
-    case DateTextMode::Offset: {
-      if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        return data.fallback;
-      }
-      if (data.target_epoch_s == effective_epoch_s) {
-        return "now";
-      }
-      out.push_back(data.target_epoch_s > effective_epoch_s ? '+' : '-');
-      detail::append_compact_duration(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
-      return out.view();
-    }
-    case DateTextMode::Time: {
-      if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        return data.fallback;
-      }
-      const UtcComponents c = utc_components(data.target_epoch_s);
-      detail::append_2d(out, c.hour);
-      out.push_back(':');
-      detail::append_2d(out, c.minute);
-      return out.view();
-    }
-    case DateTextMode::Date: {
-      if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        return data.fallback;
-      }
-      const UtcComponents c = utc_components(data.target_epoch_s);
-      detail::append_year4(out, c.year);
-      out.push_back('-');
-      detail::append_2d(out, c.month);
-      out.push_back('-');
-      detail::append_2d(out, c.day);
-      return out.view();
-    }
-  }
-  return "0:00";
+  return nve::date_text::resolve_view(data.start_epoch_s, data.target_epoch_s, data.mode, data.fallback,
+                                      effective_epoch_s, buf);
 }
 
 /// Deterministic static formatter returning an owning `std::string` via `resolve_view`.

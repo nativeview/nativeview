@@ -2,7 +2,7 @@ use nve_abi::ColorRgba;
 use nve_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
 use nve_tables::tables::{
-    Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Link, Responsive,
+    Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Responsive,
     ResponsiveRules, StateRules, TextContent, Transform, Typography, Visual,
 };
 use nve_tables::{RowPatch, StylePatchExt};
@@ -21,9 +21,9 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     let card1 = tx.create();
     let card2 = tx.create();
     let heading = tx.create();
-    let link = tx.create();
+    let action = tx.create();
     tx.set_children(NodeId::ROOT, &[card1, card2]);
-    tx.set_children(card1, &[heading, link]);
+    tx.set_children(card1, &[heading, action]);
 
     // Two cards with identical structural styles should deduplicate to the SAME `.n<hash>` class!
     for c in [card1, card2] {
@@ -59,8 +59,8 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     tx.edit::<TextContent>(heading).text("Hello NVE2 Web");
     tx.edit::<Typography>(heading).color(Rgba::WHITE).font_size(24.0);
     tx.edit::<DebugId>(heading).test_id("hero-title");
-    tx.edit::<Link>(link).href("https://example.com");
-    tx.edit::<TextContent>(link).text("Docs");
+    tx.edit::<Accessibility>(action).role(Some(AriaRole::Button));
+    tx.edit::<TextContent>(action).text("Docs");
     tx.commit_into(&mut changes);
 
     web.commit(&store, &changes).unwrap();
@@ -73,12 +73,12 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     web.commit(&store, &changes).unwrap();
     assert_eq!(web.composite_fast_lane_hits(), 1);
 
-    // SSR emits semantic tags (`<h1>`, `<a href=...>`) + deduplicated CSS + `@media` + `:hover`.
+    // SSR emits semantic tags (`<h1>`, `<button>`) + deduplicated CSS + `@media` + `:hover`.
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("<h1 "));
     assert!(ssr.html.contains("Hello NVE2 Web"));
-    assert!(ssr.html.contains("<a "));
-    assert!(ssr.html.contains("href=\"https://example.com\""));
+    assert!(ssr.html.contains("<button "));
+    assert!(ssr.html.contains("Docs"));
     assert!(ssr.html.contains("data-testid=\"hero-title\""));
     assert!(ssr.style_css.contains("cursor:pointer;"));
     assert!(ssr.style_css.contains(":hover"));
@@ -222,7 +222,6 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
 
 #[test]
 fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
-    use nve_tables::tables::{LinkTarget, TextInput};
     use crate::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
     // URL scheme & control-char smuggling vectors
@@ -344,37 +343,25 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         );
     }
 
-    // SSR: font-family CSS injection, </style> breakout, target="_blank" rel, and default maxlength
+    // SSR: font-family CSS injection, </style> breakout, and max_lines clamping
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut web = WebBackend::new();
     let mut tx = store.tx();
     let txt = tx.create();
-    let link = tx.create();
-    let inp = tx.create();
     let txt_clamped = tx.create();
-    let inp_zero = tx.create();
-    tx.set_children(NodeId::ROOT, &[txt, txt_clamped, link, inp, inp_zero]);
+    tx.set_children(NodeId::ROOT, &[txt, txt_clamped]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
         .font_family("Inter;}</style><script>alert(1)</script>")
         .max_lines(core::num::NonZeroU16::new(0));
     tx.edit::<TextContent>(txt_clamped).text("clamped");
     tx.edit::<Typography>(txt_clamped).max_lines(core::num::NonZeroU16::new(3));
-    tx.edit::<Link>(link)
-        .href("https://example.com")
-        .target(LinkTarget::Blank);
-    tx.edit::<TextInput>(inp).max_length(None);
-    tx.edit::<TextInput>(inp_zero).max_length(Some(0));
     tx.commit_into(&mut changes);
     web.commit(&store, &changes).unwrap();
 
     let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
     assert!(!doc.contains("<script>alert(1)</script>"));
-    assert!(doc.contains("target=\"_blank\""));
-    assert!(doc.contains("rel=\"noopener noreferrer\""));
-    assert!(!doc.contains("maxlength=\"65535\""));
-    assert!(doc.contains("maxlength=\"0\""), "Some(0) max_length must be emitted: {doc}");
     assert!(!doc.contains("-webkit-line-clamp:0;"), "None max_lines must not emit broken CSS clamp: {doc}");
     assert_eq!(
         doc.matches("display:-webkit-box").count(),
@@ -1373,65 +1360,43 @@ fn synchronous_reentrant_commit_during_event_callback_has_no_refcell_borrow_conf
     use std::rc::Rc;
 
     use nve_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
-    use nve_tables::tables::{Interaction, TextInput};
+    use nve_tables::tables::Interaction;
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
     use crate::events::WebEventState;
-    use crate::input_attrs::InputSyncTracker;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let (btn, inp) = {
+    let btn = {
         let mut tx = store.tx();
         let b = tx.create();
-        let i = tx.create();
-        tx.set_children(NodeId::ROOT, &[b, i]);
+        tx.set_children(NodeId::ROOT, &[b]);
         tx.edit::<Interaction>(b).listen(InteractionEvent::Press);
-        tx.edit::<TextInput>(i).value("init");
         tx.commit_into(&mut changes);
-        (b, i)
+        b
     };
 
     let state = Rc::new(RefCell::new(WebEventState::new()));
-    let sync = Rc::new(RefCell::new(InputSyncTracker::new()));
     let events = Rc::new(RefCell::new(EventBatchBuf::new()));
     state.borrow_mut().sync(&store, &changes, |_, _, _| {});
 
     // Simulate synchronous `on_event` pumping `WebBackend::commit` -> `state.borrow_mut()` &
-    // `sync.borrow_mut()` & `events.borrow_mut().clear()` inside click / input / compositionend.
+    // `events.borrow_mut().clear()` inside click callback.
     let reentrant_commit = |st: &Rc<RefCell<WebEventState>>,
-                            sy: &Rc<RefCell<InputSyncTracker>>,
                             ev: &Rc<RefCell<EventBatchBuf>>,
                             s: &NodeStore,
                             c: &ChangeSet| {
         st.borrow_mut().sync(s, c, |_, _, _| {});
-        sy.borrow_mut().remove(inp);
         ev.borrow_mut().clear();
     };
 
-    // 1. Click path: drop `st_ref` before `notify_event`.
+    // Click path: drop `st_ref` before `notify_event`.
     let st_ref = state.borrow();
     let click_id = st_ref.listens::<Interaction>(btn, InteractionEvent::Press).then_some(btn);
     drop(st_ref);
     assert_eq!(click_id, Some(btn));
     events.borrow_mut().push_press(SurfaceId::ROOT, btn, TimestampUs(1), 5.0, 5.0);
-    reentrant_commit(&state, &sync, &events, &store, &changes);
-
-    // 2. Input path: release `sync.borrow_mut()` before `notify_event`.
-    let changed = sync.borrow_mut().on_input_event(inp, "abc".into(), false);
-    assert_eq!(changed.as_deref(), Some("abc"));
-    if let Some(val) = changed {
-        events.borrow_mut().push_text_change(SurfaceId::ROOT, inp, TimestampUs(2), &val);
-        reentrant_commit(&state, &sync, &events, &store, &changes);
-    }
-
-    // 3. CompositionEnd path: drop `guard` before `notify_event`.
-    {
-        let mut guard = sync.borrow_mut();
-        let _ = guard.on_input_event(inp, "你好".into(), true);
-        drop(guard);
-        reentrant_commit(&state, &sync, &events, &store, &changes);
-    }
+    reentrant_commit(&state, &events, &store, &changes);
 }
 
 #[test]
@@ -1445,9 +1410,7 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
         let tab = tx.create();
         let btn = tx.create();
         let prog = tx.create();
-        let valid_link = tx.create();
-        let bare_link = tx.create();
-        tx.set_children(NodeId::ROOT, &[tab, btn, prog, valid_link, bare_link]);
+        tx.set_children(NodeId::ROOT, &[tab, btn, prog]);
 
         tx.edit::<DebugId>(tab).id("tab-item");
         tx.edit::<Accessibility>(tab).role(Some(AriaRole::Tab));
@@ -1461,14 +1424,6 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
         tx.edit::<Interaction>(prog)
             .focusable(true)
             .tab_index(Some(-1));
-
-        tx.edit::<DebugId>(valid_link).id("valid-link");
-        tx.edit::<Link>(valid_link).href("https://example.com");
-        tx.edit::<Interaction>(valid_link).focusable(true);
-
-        tx.edit::<DebugId>(bare_link).id("bare-link");
-        tx.edit::<Link>(bare_link).href("");
-        tx.edit::<Interaction>(bare_link).focusable(true);
 
         tx.commit_into(&mut changes);
     }
@@ -1499,17 +1454,5 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
     assert!(
         prog_tag.contains("tabindex=\"-1\""),
         "explicit tab_index(-1) must be preserved: {prog_tag}"
-    );
-    let valid_link_tag = open_tag("valid-link");
-    assert!(
-        valid_link_tag.starts_with("<a ")
-            && valid_link_tag.contains("href=\"https://example.com\"")
-            && !valid_link_tag.contains("tabindex="),
-        "natively focusable <a href=...> must not emit redundant tabindex: {valid_link_tag}"
-    );
-    let bare_link_tag = open_tag("bare-link");
-    assert!(
-        bare_link_tag.starts_with("<a ") && bare_link_tag.contains("tabindex=\"0\""),
-        "<a> without non-empty href must emit tabindex=0 when focusable: {bare_link_tag}"
     );
 }

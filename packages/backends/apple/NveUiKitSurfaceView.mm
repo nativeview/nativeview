@@ -2,15 +2,12 @@
 #import "NveAppleComponentHost.h"
 #import "NveAppleKeyboardObserver.h"
 #import "NveAppleNodePress.h"
-#import "NveAppleTextInputHints.h"
 #import "NveAppleTextLayout.h"
 
 #include <nve/generated/nve_tables.generated.h>
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
-#include <unordered_set>
 
 using nve::apple::NodeKind;
 using nve::apple::NodeView;
@@ -76,94 +73,11 @@ using nve::apple::NodeView;
 }
 @end
 
-/// Single-line `NodeKind::TextInput`: text, placeholder and editing lay out in the node's CSS
-/// content box (border + padding), vertically centered there as a web `<input>` centers them.
-@interface NveIosTextField : UITextField <NveContentBoxView>
-@end
-
-@implementation NveIosTextField {
-  CGRect _nveContentBox;  // relative to the bounds; empty: the whole bounds
-}
-- (void)setNveContentBox:(CGRect)contentBox {
-  if (CGRectEqualToRect(_nveContentBox, contentBox)) return;
-  _nveContentBox = contentBox;
-  [self setNeedsLayout];
-  [self setNeedsDisplay];
-}
-- (CGRect)nveTextRectForBounds:(CGRect)bounds {
-  return CGRectIsEmpty(_nveContentBox) ? bounds : CGRectOffset(_nveContentBox, bounds.origin.x, bounds.origin.y);
-}
-- (CGRect)textRectForBounds:(CGRect)bounds {
-  return [self nveTextRectForBounds:bounds];
-}
-- (CGRect)placeholderRectForBounds:(CGRect)bounds {
-  return [self nveTextRectForBounds:bounds];
-}
-- (CGRect)editingRectForBounds:(CGRect)bounds {
-  return [self nveTextRectForBounds:bounds];
-}
-@end
-
-/// Multiline `NodeKind::TextInput`: text and placeholder start at the CSS content box's top-left.
-@interface NveIosTextView : UITextView <NveContentBoxView>
-@property (nonatomic, readonly) UILabel *nvePlaceholderLabel;
-- (void)setNvePlaceholder:(nullable NSString *)placeholder font:(UIFont *)font color:(UIColor *)color;
-- (void)updateNvePlaceholderVisibility;
-@end
-
-@implementation NveIosTextView {
-  NSLayoutConstraint *_placeholderTop;
-  NSLayoutConstraint *_placeholderLeading;
-  NSLayoutConstraint *_placeholderTrailing;
-}
-- (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
-  if ((self = [super initWithFrame:frame textContainer:textContainer])) {
-    self.textContainerInset = UIEdgeInsetsZero;
-    self.textContainer.lineFragmentPadding = 0.0;  // CSS text starts at the content edge
-    _nvePlaceholderLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _nvePlaceholderLabel.numberOfLines = 0;
-    _nvePlaceholderLabel.userInteractionEnabled = NO;
-    _nvePlaceholderLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:_nvePlaceholderLabel];
-    _placeholderTop = [_nvePlaceholderLabel.topAnchor constraintEqualToAnchor:self.topAnchor];
-    _placeholderLeading = [_nvePlaceholderLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor];
-    _placeholderTrailing =
-        [_nvePlaceholderLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.frameLayoutGuide.trailingAnchor];
-    [NSLayoutConstraint activateConstraints:@[ _placeholderTop, _placeholderLeading, _placeholderTrailing ]];
-  }
-  return self;
-}
-- (void)setNveContentBox:(CGRect)contentBox {
-  const CGSize size = self.bounds.size;
-  const UIEdgeInsets insets = CGRectIsEmpty(contentBox)
-                                  ? UIEdgeInsetsZero
-                                  : UIEdgeInsetsMake(CGRectGetMinY(contentBox), CGRectGetMinX(contentBox),
-                                                     size.height - CGRectGetMaxY(contentBox),
-                                                     size.width - CGRectGetMaxX(contentBox));
-  if (UIEdgeInsetsEqualToEdgeInsets(self.textContainerInset, insets)) return;
-  self.textContainerInset = insets;
-  _placeholderTop.constant = insets.top;
-  _placeholderLeading.constant = insets.left;
-  _placeholderTrailing.constant = -insets.right;
-}
-- (void)setNvePlaceholder:(nullable NSString *)placeholder font:(UIFont *)font color:(UIColor *)color {
-  _nvePlaceholderLabel.text = placeholder;
-  _nvePlaceholderLabel.font = font;
-  _nvePlaceholderLabel.textColor = [color colorWithAlphaComponent:0.45];
-  [self updateNvePlaceholderVisibility];
-}
-- (void)updateNvePlaceholderVisibility {
-  _nvePlaceholderLabel.hidden = (self.text.length > 0u) || (_nvePlaceholderLabel.text.length == 0u);
-}
-@end
-
-@interface NveUiKitSurfaceView () <UITextFieldDelegate, UITextViewDelegate, UIScrollViewDelegate>
+@interface NveUiKitSurfaceView () <UIScrollViewDelegate>
 @end
 
 @implementation NveUiKitSurfaceView {
   BOOL _updatingScrollFrame;
-  std::unordered_set<uint32_t> _readOnlyInputs;
-  std::unordered_map<uint32_t, uint32_t> _maxLengthByNode;
   NveAppleKeyboardObserver *_windowInsetsObserver;
 }
 
@@ -229,27 +143,10 @@ using nve::apple::NodeView;
       }
       break;
     }
-    case NodeKind::Image:
-      view = [[NveAppleImageView alloc] initWithFrame:CGRectZero];
-      break;
     case NodeKind::Scroll: {
       UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
       scroll.delegate = self;
       view = scroll;
-      break;
-    }
-    case NodeKind::TextInput: {
-      if (node.semantics.multiline) {
-        NveIosTextView *tv = [[NveIosTextView alloc] initWithFrame:CGRectZero textContainer:nil];
-        tv.backgroundColor = UIColor.clearColor;
-        tv.delegate = self;
-        view = tv;
-      } else {
-        UITextField *field = [[NveIosTextField alloc] initWithFrame:CGRectZero];
-        field.delegate = self;
-        [field addTarget:self action:@selector(_handleTextFieldChanged:) forControlEvents:UIControlEventEditingChanged];
-        view = field;
-      }
       break;
     }
     case NodeKind::Container:
@@ -261,28 +158,16 @@ using nve::apple::NodeView;
 }
 
 - (void)nveWillDestroyNativeView:(UIView *)view forNodeId:(uint32_t)nodeId {
-  _readOnlyInputs.erase(nodeId);
-  _maxLengthByNode.erase(nodeId);
-  [self.nveHost clearTextInputStateForNodeId:nodeId];
+  (void)nodeId;
   if ([view isKindOfClass:[UIScrollView class]] && ![view isKindOfClass:[NveIosSelectableTextView class]]) {
     ((UIScrollView *)view).delegate = nil;
   }
-  if ([view isKindOfClass:[UITextField class]]) {
-    UITextField *f = (UITextField *)view;
-    [f removeTarget:self action:@selector(_handleTextFieldChanged:) forControlEvents:UIControlEventEditingChanged];
-    f.delegate = nil;
-  } else if ([view isKindOfClass:[UITextView class]] && ![view isKindOfClass:[NveIosSelectableTextView class]]) {
-    ((UITextView *)view).delegate = nil;
-  }
 }
 
-- (void)nveUpdateNativeView:(UIView *)view forNode:(const NodeView &)node image:(id)image {
-  [super nveUpdateNativeView:view forNode:node image:image];
+- (void)nveUpdateNativeView:(UIView *)view forNode:(const NodeView &)node {
+  [super nveUpdateNativeView:view forNode:node];
   view.tag = static_cast<NSInteger>(node.node_id);
-  if ([view isKindOfClass:[NveAppleImageView class]]) {
-    nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
-    view.tintColor = (node.image_tint_rgba >> 24u) != 0u ? nve::apple::color_from_rgba(node.image_tint_rgba) : nil;
-  } else if ([view isKindOfClass:[UILabel class]]) {
+  if ([view isKindOfClass:[UILabel class]]) {
     // The label draws its attributed string (font, color, alignment, wrap mode, line height all in
     // its attributes) through `NveAppleTextLayout`; `UILabel`'s font / color / alignment setters
     // would only rewrite that string on every update.
@@ -318,43 +203,6 @@ using nve::apple::NodeView;
     if (![tv.attributedText isEqualToAttributedString:attributed]) {
       tv.attributedText = attributed;
     }
-  } else if ([view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UITextView class]]) {
-    UIFont *font = nve::apple::platform_font(
-        node.style.font_size, node.style.font_weight, node.style.italic, node.style.font_family);
-    UIColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
-    if (node.semantics.read_only || node.semantics.disabled) {
-      _readOnlyInputs.insert(node.node_id);
-    } else {
-      _readOnlyInputs.erase(node.node_id);
-    }
-    if (node.semantics.max_length > 0u) {
-      _maxLengthByNode[node.node_id] = node.semantics.max_length;
-    } else {
-      _maxLengthByNode.erase(node.node_id);
-    }
-    [self.nveHost setTextInputMaxLength:node.semantics.max_length forNodeId:node.node_id];
-    NSString *nextVal = nve::apple::nsstring_from_utf8_or_empty(node.text);
-    NSString *shown = [view isKindOfClass:[UITextField class]] ? (((UITextField *)view).text ?: @"")
-                                                               : (((UITextView *)view).text ?: @"");
-    const BOOL shouldWrite = [self.nveHost shouldApplyAppText:nextVal
-                                                     toNodeId:node.node_id
-                                                    shownText:shown
-                                                hasMarkedText:nve::apple::is_text_input_composing_ime(view)];
-    nve::apple::apply_text_input_props(view, node.text, node.semantics, shouldWrite == YES);
-    if ([view isKindOfClass:[UITextField class]]) {
-      UITextField *field = (UITextField *)view;
-      field.textColor = color;
-      field.font = font;
-    } else {
-      UITextView *tv = (UITextView *)view;
-      tv.textColor = color;
-      tv.font = font;
-      if ([tv isKindOfClass:[NveIosTextView class]]) {
-        [(NveIosTextView *)tv setNvePlaceholder:nve::apple::nsstring_or_nil_from_utf8(node.semantics.placeholder)
-                                           font:font
-                                          color:color];
-      }
-    }
   }
 
   if (node.kind == NodeKind::Scroll && [view isKindOfClass:[UIScrollView class]]) {
@@ -375,7 +223,7 @@ using nve::apple::NodeView;
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_NONE;
   }
 
-  view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll || node.kind == NodeKind::TextInput ||
+  view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll ||
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
   if (node.interactive) {
     if (!nve::apple::takes_node_presses(view)) {
@@ -421,26 +269,8 @@ using nve::apple::NodeView;
 
 #pragma mark - Input
 
-- (BOOL)_shouldAllowEditForInput:(UIView<UITextInput> *)input
-                     currentText:(nullable NSString *)currentText
-                           range:(NSRange)range
-                     replacement:(NSString *)replacement {
-  const auto nodeId = static_cast<uint32_t>(input.tag);
-  if (_readOnlyInputs.count(nodeId) != 0u) return NO;
-  const auto it = _maxLengthByNode.find(nodeId);
-  const uint32_t maxLen = it != _maxLengthByNode.end() ? it->second : 0u;
-  return nve::apple::should_allow_text_input_replacement(
-      currentText, range, replacement, maxLen, input.markedTextRange != nil);
-}
-
-- (void)_notifyFocusForInputView:(UIView *)view focused:(BOOL)focused {
-  if (const auto nodeId = static_cast<uint32_t>(view.tag)) {
-    [self.nveHost handleTextInputFocusOnNodeId:nodeId focused:focused];
-  }
-}
-
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-  if (_updatingScrollFrame || [scrollView isKindOfClass:[UITextView class]]) return;
+  if (_updatingScrollFrame || [scrollView isKindOfClass:[NveIosSelectableTextView class]]) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
   [self.nveHost dispatchScrollOnNodeId:nodeId
@@ -448,90 +278,6 @@ using nve::apple::NodeView;
                                      y:static_cast<float>(scrollView.contentOffset.y)
                           contentWidth:static_cast<float>(scrollView.contentSize.width)
                          contentHeight:static_cast<float>(scrollView.contentSize.height)];
-}
-
-- (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {
-  return _readOnlyInputs.count(static_cast<uint32_t>(textField.tag)) == 0u;
-}
-
-- (BOOL)textField:(UITextField *)textField
-    shouldChangeCharactersInRange:(NSRange)range
-                replacementString:(NSString *)string {
-  return [self _shouldAllowEditForInput:textField currentText:textField.text range:range replacement:string];
-}
-
-- (void)_handleTextFieldChanged:(UITextField *)field {
-  const auto nodeId = static_cast<uint32_t>(field.tag);
-  if (nodeId == 0u) return;
-  UITextRange *marked = field.markedTextRange;
-  NSString *markedText = marked != nil ? [field textInRange:marked] : nil;
-  __weak UITextField *weakField = field;
-  [self.nveHost handleTextInputEditOnNodeId:nodeId
-                                       text:(field.text ?: @"")
-                              hasMarkedText:(marked != nil)
-                                 markedText:markedText
-                                  writeBack:^(NSString *nextText) {
-                                    if (weakField != nil) nve::apple::write_text_input_preserving_selection(weakField, nextText);
-                                  }];
-}
-
-- (void)textFieldDidBeginEditing:(UITextField *)textField {
-  [self _notifyFocusForInputView:textField focused:YES];
-}
-
-- (void)textFieldDidEndEditing:(UITextField *)textField {
-  [self _notifyFocusForInputView:textField focused:NO];
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)textField {
-  const auto nodeId = static_cast<uint32_t>(textField.tag);
-  if (nodeId == 0u || _readOnlyInputs.count(nodeId) != 0u) return NO;
-  return [self.nveHost handleTextInputSubmitOnNodeId:nodeId
-                                                text:(textField.text ?: @"")
-                                       hasMarkedText:(textField.markedTextRange != nil)];
-}
-
-- (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
-  return [self _shouldAllowEditForInput:textView currentText:textView.text range:range replacement:text];
-}
-
-- (void)textViewDidBeginEditing:(UITextView *)textView {
-  [self _notifyFocusForInputView:textView focused:YES];
-}
-
-- (void)textViewDidEndEditing:(UITextView *)textView {
-  [self _notifyFocusForInputView:textView focused:NO];
-}
-
-- (void)textViewDidChangeSelection:(UITextView *)textView {
-  if (textView.markedTextRange != nil) return;
-  const auto nodeId = static_cast<uint32_t>(textView.tag);
-  if (nodeId != 0u && [self.nveHost isTextInputComposingForNodeId:nodeId]) {
-    [self textViewDidChange:textView];
-  }
-}
-
-- (void)textViewDidChange:(UITextView *)textView {
-  if ([textView isKindOfClass:[NveIosTextView class]]) {
-    [(NveIosTextView *)textView updateNvePlaceholderVisibility];
-  }
-  const auto nodeId = static_cast<uint32_t>(textView.tag);
-  if (nodeId == 0u) return;
-  UITextRange *marked = textView.markedTextRange;
-  NSString *markedText = marked != nil ? [textView textInRange:marked] : nil;
-  __weak UITextView *weakTv = textView;
-  [self.nveHost handleTextInputEditOnNodeId:nodeId
-                                       text:(textView.text ?: @"")
-                              hasMarkedText:(marked != nil)
-                                 markedText:markedText
-                                  writeBack:^(NSString *nextText) {
-                                    UITextView *strongTv = weakTv;
-                                    if (strongTv == nil) return;
-                                    nve::apple::write_text_input_preserving_selection(strongTv, nextText);
-                                    if ([strongTv isKindOfClass:[NveIosTextView class]]) {
-                                      [(NveIosTextView *)strongTv updateNvePlaceholderVisibility];
-                                    }
-                                  }];
 }
 
 - (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer {

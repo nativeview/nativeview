@@ -1,0 +1,14 @@
+name: nve_gauge_dart
+description: Pure-Dart nve.gauge table mirror (GaugeTable, NveGaugeStyle) and fraction normalizer.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  nve_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  test: ^1.25.0

@@ -7,7 +7,7 @@ use nve_layout::{
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId};
-use nve_tables::tables::{is_closed_overlay, TextContent, TextInput};
+use nve_tables::tables::{is_closed_overlay, TextContent};
 
 mod dirty;
 mod layout;
@@ -378,7 +378,8 @@ impl CompositorScene {
                 style_src.display_of(env.store, id),
             );
             meta.set_has_text_split(
-                env.store.has::<TextContent>(id) || env.store.has::<TextInput>(id),
+                env.store.has::<TextContent>(id)
+                    || env.table_registry.has_foreground_on(env.store, id),
             );
 
             let prev_tf = self.props.transforms[cidx.index()];
@@ -438,8 +439,7 @@ impl CompositorScene {
                 || prev_hidden != effect_node.effective_hidden
                 || meta.child_inherit_hash != new_inherit_hash
                 || meta.plugin_epoch != cur_plugin_epoch
-                || env.focus.focused_node == Some(id)
-                || env.store.has::<TextInput>(id)
+                || env.focused_node == Some(id)
                 || (changes.is_empty() && !include_dirty_scratch)
                 || was_touched;
 

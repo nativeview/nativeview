@@ -1,0 +1,32 @@
+plugins {
+    id("com.android.library") version "8.8.2"
+}
+
+group = "dev.nve"
+version = "0.1.0"
+
+android {
+    namespace = "dev.nve.modules.adaptivepaint"
+    compileSdk = 36
+
+    defaultConfig {
+        minSdk = 24
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    buildFeatures {
+        buildConfig = false
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+}
+
+dependencies {
+    api("dev.nve:nve-host-java")
+}

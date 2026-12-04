@@ -17,6 +17,10 @@ use nve_codegen::{
 };
 
 use super::{write_text_file, AndroidAbi, ExportContext, ExportPlatformSelection};
+use crate::build::android::bundle::{
+    android_image_cabi_rustc_args, android_image_cabi_spec_for_target,
+    android_runtime_spec_for_target,
+};
 use crate::build::apple::ios_bundle::{ios_cargo_env, resolve_apple_sdk, IOS_SIM_RUST_TARGET};
 use crate::build::apple::macos_bundle::{run_checked, set_mode};
 use crate::build::host_cache::{
@@ -390,6 +394,7 @@ pub(super) fn android_cmake_configure_args(
     release: bool,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
+    prebuilt_image_lib: &Path,
     use_ninja: bool,
 ) -> Vec<String> {
     let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
@@ -409,6 +414,7 @@ pub(super) fn android_cmake_configure_args(
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
     args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push(format!("-DNVE_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
     args.push(format!("-DNVE_MODULES={}", modules.join(";")));
     args
 }
@@ -569,7 +575,7 @@ fn build_component_android_so(
     Ok(dst)
 }
 
-/// Builds `libnve_android_shell.so` (linking `nve-runtime`) for one Android ABI into a host kit.
+/// Builds `libnve_android_shell.so` + `libnve_image.so` for one Android ABI into a host kit.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_kit_android_shell_so(
     sdk_root: &NveSdkRoot,
@@ -582,39 +588,21 @@ pub(super) fn build_kit_android_shell_so(
     abi: AndroidAbi,
 ) -> Result<PathBuf, String> {
     let env_map = android_cargo_env(ndk, abi, min_sdk)?;
-    println!("==> Building nve-runtime + libnve_android_shell.so for Android {}...", abi.jni_dir());
-    let rt_lib = build_artifact(&BuildArtifactSpec {
-        manifest_path: Some(sdk_root.path().join("Cargo.toml")),
-        working_dir: sdk_root.path().to_path_buf(),
-        package: "nve-runtime".to_owned(),
-        package_id: String::new(),
-        artifact_name: "nve_runtime".to_owned(),
-        kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
-        target_triple: Some(abi.rust_triple().to_owned()),
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        locked: sdk_root.path().join("Cargo.lock").is_file(),
-        target_dir: Some(target_dir.to_path_buf()),
-        env: env_map,
-        expected_suffix: ".a".to_owned(),
-    })?;
+    println!("==> Building nve-runtime + nve-image + libnve_android_shell.so for Android {}...", abi.jni_dir());
+    let rt_lib = build_artifact(&android_runtime_spec_for_target(
+        sdk_root.path(), target_dir, abi.rust_triple(), release, env_map.clone(),
+    ))?;
+    let image_so = build_artifact_with_rustc_args(
+        &android_image_cabi_spec_for_target(sdk_root.path(), target_dir, abi.rust_triple(), release, env_map),
+        &android_image_cabi_rustc_args(),
+    )?;
 
     let source_dir = sdk_root.path().join("hosts/android-shell");
     let build_dir = android_host_cache_dir(target_dir, abi, release, modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
     let cfg_args = android_cmake_configure_args(
-        &source_dir,
-        &build_dir,
-        ndk,
-        abi,
-        min_sdk,
-        release,
-        modules,
-        &rt_lib,
-        use_ninja,
+        &source_dir, &build_dir, ndk, abi, min_sdk, release, modules, &rt_lib, &image_so, use_ninja,
     );
     run_checked("cmake", &cfg_args)?;
     let bld_args = cmake_build_args(&build_dir, "nve_android_shell", release, false);
@@ -622,15 +610,20 @@ pub(super) fn build_kit_android_shell_so(
 
     let shell_so = locate_cmake_shell_binary(&build_dir, "libnve_android_shell", release, ".so")
         .ok_or_else(|| {
-            format!(
-                "built Android shell library libnve_android_shell.so not found under '{}'",
-                build_dir.display()
-            )
+            format!("built Android shell library libnve_android_shell.so not found under '{}'", build_dir.display())
         })?;
-    let dst = kit_dir
-        .join("android/src/main/jniLibs")
-        .join(abi.jni_dir())
-        .join("libnve_android_shell.so");
-    copy_file_ensuring_parent(&shell_so, &dst)?;
-    Ok(dst)
+    let jni_dir = kit_dir.join("android/src/main/jniLibs").join(abi.jni_dir());
+    stage_kit_android_jni_libs(&shell_so, &image_so, &jni_dir)
+}
+
+/// Copies `libnve_android_shell.so` and `libnve_image.so` into `<kit>/android/src/main/jniLibs/<abi>/`.
+pub(super) fn stage_kit_android_jni_libs(
+    shell_so: &Path,
+    image_so: &Path,
+    jni_abi_dir: &Path,
+) -> Result<PathBuf, String> {
+    let shell_dst = jni_abi_dir.join("libnve_android_shell.so");
+    copy_file_ensuring_parent(shell_so, &shell_dst)?;
+    copy_file_ensuring_parent(image_so, &jni_abi_dir.join("libnve_image.so"))?;
+    Ok(shell_dst)
 }

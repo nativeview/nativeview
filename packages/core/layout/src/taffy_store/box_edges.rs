@@ -7,12 +7,12 @@
 use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
+use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
 use nve_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{
-    ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, StoreLayoutEngine,
-    SurfaceMeasure, TextMeasurer, TopLayerIndex,
+    LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
+    StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 
 use super::container::scope::committed_container_env;
@@ -38,6 +38,20 @@ impl TaffyStoreLayout {
 
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.measurer
+    }
+
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`, invalidating cached
+    /// layout entries so subsequent passes invoke it, and returns `true` if a prior hook at
+    /// `slot` was replaced.
+    pub fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        let replaced = self.measure_hooks.register(slot, hook, TableSet::EMPTY);
+        for c in &mut self.caches {
+            c.clear();
+        }
+        self.dry.invalidate();
+        self.layout_dirty = true;
+        self.full_layout_needed = true;
+        replaced
     }
 
     #[inline]
@@ -171,6 +185,7 @@ impl TaffyStoreLayout {
             self.media_env,
             committed_inherit,
             &*self.measurer,
+            &self.measure_hooks,
         )
     }
 
@@ -314,6 +329,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         TaffyStoreLayout::set_text_measurer(self, measurer);
+    }
+
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        TaffyStoreLayout::register_measure_hook(self, slot, hook)
     }
 
     fn reset(&mut self) {

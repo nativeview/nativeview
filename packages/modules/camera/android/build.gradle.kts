@@ -47,6 +47,7 @@ android {
 
 dependencies {
     implementation("dev.nve:nve-host-java")
+    implementation("dev.nve:nve-media-fit-android")
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
     implementation("androidx.compose.runtime:runtime")

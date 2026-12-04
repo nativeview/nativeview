@@ -17,7 +17,8 @@ use super::view::build_android_view_apk;
 use crate::build::host_cache::{cmake_build_type, expected_cmake_generator, reset_stale_cmake_cache};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
-    build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
+    build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
+    NveSdkRoot,
 };
 
 pub(crate) const ANDROID_RUST_TARGET: &str = "aarch64-linux-android";
@@ -33,6 +34,7 @@ pub(crate) struct BuiltAndroidApk {
 /// Shared native Android arm64-v8a artifacts used by both `view` and `compose` shells.
 pub(crate) struct AndroidNativeLibs {
     pub shell_so: PathBuf,
+    pub image_so: PathBuf,
     pub app_so: PathBuf,
     pub libcxx_shared: PathBuf,
 }
@@ -67,9 +69,10 @@ pub(crate) fn ndk_cargo_env(ndk: &NdkTools) -> BTreeMap<String, String> {
     ])
 }
 
-pub(crate) fn android_runtime_spec(
+pub(crate) fn android_runtime_spec_for_target(
     sdk_root: &Path,
     target_dir: &Path,
+    target_triple: &str,
     release: bool,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
@@ -81,7 +84,7 @@ pub(crate) fn android_runtime_spec(
         artifact_name: "nve_runtime".to_owned(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
-        target_triple: Some(ANDROID_RUST_TARGET.to_owned()),
+        target_triple: Some(target_triple.to_owned()),
         no_default_features: false,
         features: Vec::new(),
         release,
@@ -90,6 +93,45 @@ pub(crate) fn android_runtime_spec(
         env,
         expected_suffix: ".a".to_owned(),
     }
+}
+
+pub(crate) fn android_runtime_spec(
+    sdk_root: &Path,
+    target_dir: &Path,
+    release: bool,
+    env: BTreeMap<String, String>,
+) -> BuildArtifactSpec {
+    android_runtime_spec_for_target(sdk_root, target_dir, ANDROID_RUST_TARGET, release, env)
+}
+
+pub(crate) fn android_image_cabi_spec_for_target(
+    sdk_root: &Path,
+    target_dir: &Path,
+    target_triple: &str,
+    release: bool,
+    env: BTreeMap<String, String>,
+) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(sdk_root.join("Cargo.toml")),
+        working_dir: sdk_root.to_path_buf(),
+        package: "nve-image".to_owned(),
+        package_id: String::new(),
+        artifact_name: "nve_image".to_owned(),
+        kind: ArtifactKind::Cdylib,
+        crate_type_override: Some("cdylib"),
+        target_triple: Some(target_triple.to_owned()),
+        no_default_features: false,
+        features: vec!["c-api".to_owned()],
+        release,
+        locked: sdk_root.join("Cargo.lock").is_file(),
+        target_dir: Some(target_dir.to_path_buf()),
+        env,
+        expected_suffix: ".so".to_owned(),
+    }
+}
+
+pub(crate) fn android_image_cabi_rustc_args() -> Vec<String> {
+    vec!["-C".to_owned(), "link-arg=-Wl,-soname,libnve_image.so".to_owned()]
 }
 
 pub(crate) fn android_app_cdylib_spec(
@@ -124,6 +166,7 @@ pub(crate) fn android_cmake_configure_args(
     min_sdk: u32,
     release: bool,
     prebuilt_runtime_lib: &Path,
+    prebuilt_image_lib: &Path,
     ninja: &NinjaLocation,
 ) -> Vec<String> {
     let mut args = vec![
@@ -151,6 +194,7 @@ pub(crate) fn android_cmake_configure_args(
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
     args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push(format!("-DNVE_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
     args
 }
 
@@ -252,6 +296,18 @@ fn build_shared_android_native_libs(
         env.clone(),
     ))?;
 
+    println!("==> Prebuilding nve-image c-api cdylib ({ANDROID_RUST_TARGET})...");
+    let image_so = build_artifact_with_rustc_args(
+        &android_image_cabi_spec_for_target(
+            sdk_root.path(),
+            &app.target_directory,
+            ANDROID_RUST_TARGET,
+            release,
+            env.clone(),
+        ),
+        &android_image_cabi_rustc_args(),
+    )?;
+
     println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
     let app_so = build_artifact(&android_app_cdylib_spec(app, release, env))?;
 
@@ -283,6 +339,7 @@ fn build_shared_android_native_libs(
         min_sdk,
         release,
         &runtime_lib,
+        &image_so,
         &ninja,
     );
     println!("==> Configuring libnve_android_shell.so (arm64-v8a, android-{min_sdk})...");
@@ -306,6 +363,7 @@ fn build_shared_android_native_libs(
     }
     Ok(AndroidNativeLibs {
         shell_so,
+        image_so,
         app_so,
         libcxx_shared: toolchain.ndk.libcxx_shared.clone(),
     })
@@ -378,6 +436,7 @@ fn build_android_compose_apk(
     )?;
 
     copy_if_changed(&libs.shell_so, &proj.jni_arm64_dir.join("libnve_android_shell.so"))?;
+    copy_if_changed(&libs.image_so, &proj.jni_arm64_dir.join("libnve_image.so"))?;
     copy_if_changed(&libs.app_so, &proj.jni_arm64_dir.join("libnve_app.so"))?;
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
 

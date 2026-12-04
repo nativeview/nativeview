@@ -16,6 +16,7 @@ use nve_dioxus::prelude::*;
 use nve_query_dioxus::prelude::*;
 use nve_rpc::{FieldErrors, FormDecode, FormPairs, procedures};
 use nve_ssr::{SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nve_web_html::{NveStreamSlot, StreamSlotRole};
 
 use support::*;
 

@@ -12,7 +12,8 @@ use nve_sync::{
 use nve_sync_server::{
     HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncPresenceTickScratch, UiProjection,
 };
-use nve_tables::tables::{StreamBoundary, StreamSlotRole, TextContent};
+use nve_tables::tables::TextContent;
+use nve_web_html::{StreamBoundary, StreamSlotRole};
 
 use nve_test_support::count_allocs;
 nve_test_support::install_counting_allocator!();

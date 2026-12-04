@@ -1,9 +1,8 @@
-//! Streaming SSR shell rendering (`StreamBoundary::stream_slot` -> `<slot name="nve-slot-{id}">`),
+//! Streaming SSR shell rendering (`WebTableSystem::ssr_stream_slot` -> `<slot name="nve-slot-{id}">`),
 //! Declarative Shadow DOM parser hygiene validation, and stateful delta subtree extraction
 //! ([`SsrStyleTracker`], [`StreamingShellOutput`], [`SsrDeltaChunk`]) over `NodeStore`.
 
 use nve_abi::hash::HashSet;
-use nve_tables::tables::StreamBoundary;
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::NVE_BASE_RESET_CSS;
@@ -11,6 +10,7 @@ use crate::html::FOSTER_PARENT_TRAP_TAGS;
 use crate::ssr::SsrOutput;
 use crate::streaming::{sanitize_stream_slot_id, StreamingError, NVE_STREAM_SLOT_PREFIX};
 use crate::stylesheet::{CssWatermark, StyleSheetCache};
+use crate::table_system::WebTableRegistry;
 use crate::WebBackend;
 
 /// Tracks already-emitted Option 5 Hybrid CSS class hashes across a streaming SSR response so
@@ -108,8 +108,8 @@ pub struct SsrDeltaChunk {
 }
 
 /// One open ancestor during the streaming shell walk. `<QuerySuspense>` wrappers
-/// (`StreamBoundary::suspense`) are transparent for placement checks: the slot's effective HTML
-/// parent is the nearest non-wrapper ancestor.
+/// (`WebTableSystem::is_ssr_stream_wrapper`) are transparent for placement checks: the slot's
+/// effective HTML parent is the nearest non-wrapper ancestor.
 #[derive(Clone, Copy)]
 pub(crate) struct AncestorTag<'s> {
     pub(crate) tag: &'s str,
@@ -151,16 +151,16 @@ pub(crate) struct StreamShellState<'s> {
 
 impl StreamShellState<'_> {
     /// Validates and opens `<slot name="nve-slot-{id}">` when `id` carries a non-empty
-    /// `StreamBoundary::stream_slot`. Returns whether a slot was opened.
+    /// `WebTableSystem::ssr_stream_slot`. Returns whether a slot was opened.
     pub(crate) fn open_slot(
         &mut self,
+        registry: &WebTableRegistry,
         store: &NodeStore,
         id: NodeId,
         out: &mut String,
     ) -> Result<bool, StreamingError> {
-        let Some(raw) = store
-            .try_row::<StreamBoundary>(id)
-            .map(|b| b.stream_slot())
+        let Some(raw) = registry
+            .ssr_stream_slot(store, id)
             .filter(|s| !s.is_empty())
         else {
             return Ok(false);
@@ -259,10 +259,10 @@ impl WebBackend {
         if !store.is_live(parent_node_id) {
             return StreamSlotState::Unmounted;
         }
+        let registry = self.renderer.registry();
         let target_clean = sanitize_stream_slot_id(slot_id);
         let pending = store.children(parent_node_id).iter().any(|&cid| {
-            store.try_row::<StreamBoundary>(cid).is_some_and(|b| {
-                let raw = b.stream_slot();
+            registry.ssr_stream_slot(store, cid).is_some_and(|raw| {
                 !raw.is_empty()
                     && (raw == slot_id
                         || (target_clean.is_some() && sanitize_stream_slot_id(raw) == target_clean))

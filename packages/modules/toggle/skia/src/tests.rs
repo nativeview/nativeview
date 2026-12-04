@@ -61,21 +61,17 @@ fn toggle_skia_paints_leaf_and_defers_when_fallback_children_exist() {
 }
 
 #[test]
-fn toggle_skia_paints_when_only_hidden_input_or_display_none_children_exist() {
+fn toggle_skia_paints_when_only_display_none_children_exist() {
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let with_hidden_input = tx.create();
-    let hidden_input = tx.create();
     let display_none_child = tx.create();
 
     tx.edit::<Toggle>(with_hidden_input)
         .checked(true)
         .tint(Some(Rgba::rgb(0, 200, 0)));
-    tx.edit::<TextInput>(hidden_input)
-        .input_kind(InputKind::Hidden)
-        .value("on");
     tx.edit::<Layout>(display_none_child).display(Display::None);
-    tx.set_children(with_hidden_input, &[hidden_input, display_none_child]);
+    tx.set_children(with_hidden_input, &[display_none_child]);
     tx.set_children(NodeId::ROOT, &[with_hidden_input]);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);

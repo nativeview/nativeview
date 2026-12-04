@@ -15,8 +15,10 @@ native = []
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-engine = { workspace = true }
 nve-host-services = { workspace = true }
 nve-hybrid-macros = { workspace = true }
+nve-store = { workspace = true }
 
 [build-dependencies]
 nve-module-build = { workspace = true }
@@ -35,9 +37,11 @@ nve-test-support = { workspace = true }
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+# `nve codegen abi` writes the Swift bindings of `src/spec.rs` and `nve.link` table mirrors.
 [package.metadata.nve]
 swift_target = "NveLinkingApple"
+java_package = "dev.nve.linking"
+tables = ["Link"]
 
 [package.metadata.nve.direct_host]
 os_spec = true

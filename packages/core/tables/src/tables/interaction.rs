@@ -1,4 +1,4 @@
-//! `Interaction`, `Accessibility`, `DebugId`, and `StreamBoundary` sparse tables.
+//! `Interaction`, `Accessibility`, and `DebugId` sparse tables.
 
 use nve_store::{NveTable, Res, Str, WordEnum};
 
@@ -56,14 +56,30 @@ pub struct Interaction {
     /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
     #[effect(semantics, events)]
     pub pointer_events: Option<PointerEvents>,
+    /// Captures printable/editing keyboard input (e.g. `TextInput`, `WebView`, canvas editors,
+    /// terminal widgets) without requiring a core `TextInput` row.
+    ///
+    /// Implies `is_focusable_self == true` (text-entry nodes are focusable targets and suppress
+    /// global shortcuts / set `IN_TEXT_INPUT` without opting into Skia's `TextInput` editor).
+    #[effect(semantics, events)]
+    pub captures_text_keys: bool,
+    /// Marks a composite roving-focus container (e.g. ARIA `tablist`/`menu`/`radiogroup`/
+    /// `listbox`/`grid`, toolbars) without requiring a core `Accessibility` role row.
+    #[effect(semantics, events)]
+    pub roving_focus_group: bool,
+    /// Receives fallback global `KeyDown` events when no focused ancestor handles them (e.g.
+    /// global shortcut providers, command palettes, media key handlers) without a table-specific fallback.
+    #[effect(semantics, events)]
+    pub global_key_target: bool,
     #[effect(paint)]
     pub state_rules: Res<StateRules>,
 }
 
 const _: () = {
-    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit), and
-    // `pointer_events` (2 bits) pack into the existing `semantics|events` word alongside
-    // `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
+    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit),
+    // `pointer_events` (2 bits), `captures_text_keys` (1 bit), `roving_focus_group` (1 bit),
+    // and `global_key_target` (1 bit) pack into the existing `semantics|events` word alongside
+    // `focusable` (1 bit) and `tab_index` (17 bits) — 26/32 bits, 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 
@@ -456,60 +472,54 @@ pub struct DebugId {
     pub slot: Str,
 }
 
-/// DOM attribute marking a pending Declarative Shadow DOM streaming slot root
-/// (`<slot name="nve-slot-{id}">` in the streaming SSR shell).
-pub const NVE_STREAM_SLOT_ATTR: &str = "data-nve-stream-slot";
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_store::{ChangeSet, NodeStore, NveTable};
 
-/// DOM attribute marking a `<QuerySuspense>` boundary container whose direct children swap from
-/// the pending stream slot to resolved content.
-pub const NVE_SUSPENSE_ATTR: &str = "data-nve-suspense";
+    #[test]
+    fn interaction_zero_word_capability_flags_round_trip() {
+        assert_eq!(
+            Interaction::DESC.defaults.len(),
+            5,
+            "Interaction must stay 5 words (0 extra words for capability flags)"
+        );
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Interaction>(n)
+            .captures_text_keys(true)
+            .roving_focus_group(true)
+            .global_key_target(true);
+        tx.commit_into(&mut changes);
 
-/// DOM attribute distinguishing replaceable output slots from stable input slots.
-pub const NVE_STREAM_SLOT_ROLE_ATTR: &str = "data-nve-slot-role";
+        let row = store.row::<Interaction>(n);
+        assert!(row.captures_text_keys());
+        assert!(row.roving_focus_group());
+        assert!(row.global_key_target());
+        assert!(!row.focusable());
+        assert!(!row.disabled());
 
-/// Role of a streaming slot boundary ([`NVE_STREAM_SLOT_ROLE_ATTR`]); `None` on the column means
-/// "not a stream slot" (no attribute emitted).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
-pub enum StreamSlotRole {
-    /// Replaceable async/live output slot (receives out-of-order Light DOM chunks).
-    #[default]
-    Output = 0,
-    /// Stable input slot hosting active `<Form>` / `<input>` controls (never overwritten live).
-    Input = 1,
-}
-
-impl StreamSlotRole {
-    /// The [`NVE_STREAM_SLOT_ROLE_ATTR`] value.
-    #[inline]
-    pub const fn as_attr(self) -> &'static str {
-        match self {
-            Self::Output => "output",
-            Self::Input => "input",
-        }
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(n).roving_focus_group(false);
+        tx.commit_into(&mut changes);
+        let row = store.row::<Interaction>(n);
+        assert!(row.captures_text_keys());
+        assert!(!row.roving_focus_group());
+        assert!(row.global_key_target());
     }
 
-    /// Parses an [`NVE_STREAM_SLOT_ROLE_ATTR`] value; unknown values are `None`.
-    #[inline]
-    pub fn from_attr(value: &str) -> Option<Self> {
-        match value {
-            "output" => Some(Self::Output),
-            "input" => Some(Self::Input),
-            _ => None,
-        }
+    #[test]
+    fn resolve_focus_visible_matrix_matches_w3c_semantics() {
+        use crate::{resolve_focus_visible, FocusModality};
+        assert!(resolve_focus_visible(FocusModality::Pointer, FocusModality::Pointer, true));
+        assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, true));
+        assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, true));
+        assert!(!resolve_focus_visible(FocusModality::Pointer, FocusModality::Keyboard, false));
+        assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, false));
+        assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Keyboard, false));
+        assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, false));
+        assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Programmatic, false));
     }
-}
-
-/// Streaming SSR boundary markers ([`NVE_STREAM_SLOT_ATTR`], [`NVE_SUSPENSE_ATTR`],
-/// [`NVE_STREAM_SLOT_ROLE_ATTR`]) consumed by web streaming shell rendering, slot resolution
-/// checks, and structural hydration.
-#[derive(NveTable)]
-#[nve_table(name = "nve.stream_boundary", storage = "sparse", flags = "publish")]
-pub struct StreamBoundary {
-    #[effect(semantics)]
-    pub stream_slot: Str,
-    #[effect(semantics)]
-    pub suspense: Str,
-    #[effect(semantics)]
-    pub slot_role: Option<StreamSlotRole>,
 }

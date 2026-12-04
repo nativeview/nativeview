@@ -514,31 +514,3 @@ public enum NveWidgetActionPayloadCodec {
         return out
     }
 }
-
-/// Decoder for core `nve.res.image_src` (`[tag: u32 LE, byte_len: u32 LE, utf8_padded_to_4...]`).
-///
-/// Widgets strictly accept tag `0` (URL/file path/asset identifier) and reject tag `1`
-/// (inline raw encoded raster bytes) as well as inline `data:` URIs.
-public enum NveImageSrcDecoder {
-    public static let maxStringBytes = 256 * 1024
-
-    public static func decodeUrl(_ raw: UnsafeRawBufferPointer) -> String? {
-        guard raw.count >= 8, raw.count % 4 == 0 else { return nil }
-        let tag = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
-        guard tag == 0 else { return nil }
-        let byteLen = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)))
-        guard byteLen <= maxStringBytes else { return nil }
-        let padded = ((byteLen + 3) / 4) * 4
-        guard raw.count == 8 + padded else { return nil }
-        for i in (8 + byteLen)..<raw.count {
-            if raw[i] != 0 { return nil }
-        }
-        let slice = UnsafeRawBufferPointer(rebasing: raw[8..<(8 + byteLen)])
-        guard Utf8.isValid(slice) else { return nil }
-        let url = String(decoding: slice, as: UTF8.self)
-        if url.prefix(5).lowercased() == "data:" {
-            return nil
-        }
-        return url
-    }
-}

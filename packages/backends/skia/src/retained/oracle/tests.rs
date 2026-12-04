@@ -6,9 +6,10 @@ use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::paint::{BackgroundFill, GradientStop};
+use nve_tables::StylePatchExt;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, Display, FlexDirection, Layout, Overflow, Position,
-    Scroll, TextContent, TextInput, Transform, Typography, Visibility, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, Display, FlexDirection, Interaction, Layout, Overflow,
+    Position, Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
 
 use crate::retained::SceneDirtyKind;
@@ -129,7 +130,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     );
 
     // Rich tree at 1.5x HiDPI (390x300 physical): scroll container (with sticky header + cards +
-    // scrolled TextInput) + nested typography parent + bottom TextInput.
+    // scrolled focusable box) + nested typography parent + bottom focusable box.
     let (scroll_id, scrolled_input_id, input_id, typo_parent, mut cards) = {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
@@ -171,9 +172,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
         tx.edit::<Visual>(scrolled_input)
             .background(Rgba::rgb(30, 41, 59))
             .border_radius(4.0);
-        tx.edit::<TextInput>(scrolled_input)
-            .value("Inside Scroll")
-            .placeholder("Type here");
+        tx.edit::<TextContent>(scrolled_input).text("Inside Scroll");
         tx.edit::<Typography>(scrolled_input)
             .color(Rgba::WHITE)
             .font_size(12.0);
@@ -248,8 +247,19 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             .height(Length::points(28.0));
         tx.edit::<Visual>(input)
             .background(Rgba::rgb(30, 41, 59))
-            .border_radius(4.0);
-        tx.edit::<TextInput>(input).value("Hello NVE");
+            .border_radius(4.0)
+            .border_width(2.0)
+            .border_color(Rgba::rgb(71, 85, 105));
+        let focus_rules = nve_tables::tables::StateRules::new(vec![
+            nve_tables::interaction::StateStyleRule::new(
+                nve_tables::interaction::InteractionState::FOCUS,
+                nve_tables::RowPatch::new().border_color(ColorRgba::rgb(56, 189, 248)),
+            ),
+        ]);
+        tx.edit::<Interaction>(input)
+            .focusable(true)
+            .state_rules(Some(focus_rules));
+        tx.edit::<TextContent>(input).text("Hello NVE");
         tx.edit::<Typography>(input)
             .color(Rgba::WHITE)
             .font_size(13.0);
@@ -275,7 +285,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
         .expect("typo_parent laid out");
     assert!(
         ((input_rect.y + input_rect.height) * scale) <= ph as f32 + 1.0,
-        "bottom TextInput must be fully inside physical buffer ({ph}px)"
+        "bottom focusable box must be fully inside physical buffer ({ph}px)"
     );
 
     let mut buf_a = PixelBuffer::new(pw, ph);
@@ -286,31 +296,31 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     assert_ne!(
         slice_rect_pixels(&buf_a, input_rect, scale),
         slice_rect_pixels(&buf_b, input_rect, scale),
-        "bottom TextInput pixels must change between unfocused and focused at 1.5x"
+        "bottom focusable box pixels must change between unfocused and focused at 1.5x"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness focus bottom");
 
-    // Verify TextInput value edit uses `PaintOnly` (not `LayoutOrTree`) and changes pixels.
+    // Verify Visual background edit uses `PaintOnly` (not `LayoutOrTree`) and changes pixels.
     {
         let mut tx = store.tx();
-        tx.edit::<TextInput>(input_id).value("Edited 123");
+        tx.edit::<Visual>(input_id).background(Rgba::rgb(51, 65, 85));
         tx.commit_into(&mut changes);
     }
-    backend.commit(&store, &changes).expect("text input edit");
+    backend.commit(&store, &changes).expect("visual paint edit");
     assert_eq!(
         backend.scene().stats().last_dirty_kind,
         Some(SceneDirtyKind::PaintOnly),
-        "TextInput value-only edit must use PaintOnly fast path"
+        "Visual background-only edit must use PaintOnly fast path"
     );
     backend.rasterize_with_store(&store, &mut buf_a, clear);
     assert_ne!(
         slice_rect_pixels(&buf_b, input_rect, scale),
         slice_rect_pixels(&buf_a, input_rect, scale),
-        "bottom TextInput pixels must change on value edit"
+        "bottom focusable box pixels must change on background edit"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness edit bottom");
 
-    // Verify scrolled TextInput focus + scroll shifts pixels cleanly.
+    // Verify scrolled focusable box focus + scroll shifts pixels cleanly.
     backend.set_focused_node(&store, Some(scrolled_input_id));
     backend.rasterize_with_store(&store, &mut buf_a, clear);
     backend.set_scroll_offset(&store, scroll_id, 0.0, 12.5);
@@ -318,7 +328,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     assert_ne!(
         slice_rect_pixels(&buf_a, scrolled_rect, scale),
         slice_rect_pixels(&buf_b, scrolled_rect, scale),
-        "scrolled TextInput pixels must change on scroll"
+        "scrolled focusable box pixels must change on scroll"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness scrolled input");
 
@@ -447,10 +457,8 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
                 } else {
                     scrolled_input_id
                 };
-                match rng.range(4) {
+                match rng.range(2) {
                     0 => backend.set_focused_node(&store, Some(target_input)),
-                    1 => backend.set_caret_and_selection(&store, 2, 6),
-                    2 => backend.set_ime_preedit(&store, Some("あ".into()), Some((0, 3))),
                     _ => backend.set_focused_node(&store, None),
                 }
             }
@@ -468,10 +476,10 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             }
             9 => {
                 let mut tx = store.tx();
-                tx.edit::<TextInput>(scrolled_input_id)
-                    .value(&format!("Step {step}"));
+                tx.edit::<Visual>(scrolled_input_id)
+                    .background(Rgba::rgb(30, 41u8.wrapping_add((step as u8).wrapping_mul(17)), 59));
                 tx.commit_into(&mut changes);
-                backend.commit(&store, &changes).expect("scrolled input edit");
+                backend.commit(&store, &changes).expect("scrolled node paint edit");
                 assert_eq!(
                     backend.scene().stats().last_dirty_kind,
                     Some(SceneDirtyKind::PaintOnly)

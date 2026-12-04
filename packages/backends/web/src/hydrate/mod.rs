@@ -15,9 +15,9 @@
 use std::rc::Rc;
 
 use nve_abi::hash::HashMap;
-use nve_abi::{InteractionEvent, NodeId, TextInputEvent, TimestampUs};
+use nve_abi::{InteractionEvent, NodeId, TimestampUs};
 use nve_interop::{reconcile_three_way, ConflictPolicy, ThreeWayEntry};
-use nve_tables::tables::{Interaction, TextInput};
+use nve_tables::tables::Interaction;
 use nve_store::NodeStore;
 
 use crate::event_replay::{
@@ -224,7 +224,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         if let Some(ssr_id) = tree.ssr_id(&el) {
             out.pass.remap.insert(ssr_id, node);
         }
-        if store.has::<TextInput>(node) {
+        if registry.has_value_control_on(store, node) {
             out.pass.controls.push((node, tree.control_state(&el, expected)));
         }
         if registry.owns_children(store, node) {
@@ -298,8 +298,7 @@ impl WebBackend {
         let surface_id = self.surface_id.get();
         let remap = pass.as_ref().map(|p| &p.remap);
         for (node, ctrl) in pass.as_ref().map_or(&[][..], |p| &p.controls[..]) {
-            let Some(incoming) = store.try_row::<TextInput>(*node).map(|t| t.value().to_owned())
-            else {
+            let Some(incoming) = self.table_registry().control_value(store, *node) else {
                 continue;
             };
             let decision = reconcile_three_way(
@@ -307,19 +306,23 @@ impl WebBackend {
                     key: node.raw(),
                     base: ctrl.base.clone(),
                     local: ctrl.local.clone(),
-                    incoming,
+                    incoming: incoming.to_owned(),
                     local_clock: None,
                     incoming_clock: None,
                 },
                 ConflictPolicy::PreferLocal,
             );
             self.write_hydrated_control(*node, &decision.resolved);
-            self.input_sync
-                .borrow_mut()
-                .on_backend_value_sync(*node, &decision.resolved);
+            self.table_registry().on_hydrated_control(
+                store,
+                *node,
+                &decision.resolved,
+                decision.emit_upstream,
+                surface_id,
+                &mut events,
+            );
             if decision.emit_upstream {
                 self.hydration_report.reconciled_dirty_controls += 1;
-                events.push_text_change(surface_id, *node, TimestampUs(0), &decision.resolved);
             }
         }
 
@@ -337,11 +340,14 @@ impl WebBackend {
             let valid = drain_valid_pre_hydration_events(remapped, |id| store.is_live(id));
             let state = self.event_state.borrow();
             for captured in &valid {
-                let Some(target_id) = resolve_replay_target(store, &state, captured) else {
+                let Some(target_id) =
+                    resolve_replay_target(store, &state, self.table_registry(), captured)
+                else {
                     continue;
                 };
                 push_pre_hydration_event(
                     captured,
+                    self.table_registry(),
                     surface_id,
                     TimestampUs(0),
                     target_id,
@@ -351,7 +357,7 @@ impl WebBackend {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        self.deferred_controls.clear();
+        self.renderer.deferred_controls.clear();
     }
 
     /// Seeds additional SSR structural class hashes (comma-separated, e.g. from a late mid-stream
@@ -371,6 +377,7 @@ impl WebBackend {
 pub(crate) fn resolve_replay_target(
     store: &NodeStore,
     state: &WebEventState,
+    registry: &WebTableRegistry,
     ev: &CapturedPreHydrationEvent,
 ) -> Option<NodeId> {
     let activation = matches!(
@@ -390,7 +397,7 @@ pub(crate) fn resolve_replay_target(
                 state.listens::<Interaction>(nid, InteractionEvent::KeyDown)
             }
             CapturedPreHydrationEvent::Submit { .. } => {
-                state.is_input(nid) || state.listens::<TextInput>(nid, TextInputEvent::Submit)
+                registry.matches_submit_replay(store, state, nid)
             }
         };
         if matched {

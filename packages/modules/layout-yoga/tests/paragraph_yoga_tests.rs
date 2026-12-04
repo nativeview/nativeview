@@ -6,7 +6,7 @@ use nve_engine::Viewport;
 use nve_layout::StoreLayoutEngine;
 use nve_layout_yoga::YogaLayoutEngine;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Layout, Link, TextContent, Typography};
+use nve_tables::tables::{Accessibility, AriaRole, Layout, TextContent, Typography};
 
 #[test]
 fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs() {
@@ -38,7 +38,7 @@ fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs(
         tx.edit::<TextContent>(c0).text("Hello ");
         tx.edit::<Typography>(c1).font_weight(700);
         tx.edit::<TextContent>(c1).text("bold ");
-        tx.edit::<Link>(c2).href("/docs");
+        tx.edit::<Accessibility>(c2).role(Some(AriaRole::Link));
         tx.edit::<TextContent>(c2).text("link ");
         tx.edit::<TextContent>(c3).text("1");
         tx.commit_into(&mut changes);

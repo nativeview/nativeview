@@ -14,7 +14,6 @@ pub mod font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
-pub use nve_resources::image as image_cache;
 mod paint_op;
 mod pixel_buffer;
 pub mod retained;
@@ -22,7 +21,11 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-pub(crate) use text::{cache as text_cache, input as text_input};
+pub(crate) use text::cache as text_cache;
+pub use text::edit_host::{
+    A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
+    SkiaEditCtx, SkiaEditHandler,
+};
 pub use text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
@@ -61,7 +64,6 @@ pub(crate) fn next_plugin_epoch() -> u64 {
 }
 
 
-pub use nve_engine::editing::TextFocusState;
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use frame_hook::{NodeTargets, SkiaFrameHook, SkiaFrameHooks, TargetsOf};
 pub use gpu::d3d12::D3D12SwapchainConfig;
@@ -82,15 +84,6 @@ pub use gpu::{
 };
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
-pub use image_cache::{
-    compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
-    compute_scaled_dimensions, decode_encoded_bytes_scaled, decode_image_uri,
-    decode_image_uri_scaled, decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png,
-    peek_image_dimensions,
-    peek_png_dimensions, quantize_decode_bucket, DecodeGeneration, DecodeMode, DecodedImage,
-    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageKeyHash, ImageLookup, ImageSlot,
-    ImageSlotHandle, IMAGE_DECODE_BUCKETS,
-};
 pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
 pub use nve_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
@@ -110,8 +103,10 @@ pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
-    retained_picture_bytes, ExternalMirrorMode, ExternalTextureBinding, FramePaintLayers,
-    PaintLayer, PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
+    retained_picture_bytes, DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode,
+    ExternalTextureBinding, ExternalTextureQuery, FramePaintLayers, PaintLayer, PluginCanvas,
+    PluginTextStyle, RemovedNodeCursor, RemovedNodeLog, SkiaPaintPhase, SkiaTableRegistry,
+    SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{
@@ -134,7 +129,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
-    pub(crate) focus: TextFocusState,
+    pub(crate) focused_node: Option<NodeId>,
     pub(crate) frame_hooks: SkiaFrameHooks,
     pub(crate) table_registry: SkiaTableRegistry,
     pub(crate) table_events: EventBatchBuf,
@@ -175,7 +170,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: Viewport::default(),
             viewport_dirty: true,
             text_engine,
-            focus: TextFocusState::default(),
+            focused_node: None,
             frame_hooks: SkiaFrameHooks::default(),
             table_registry: SkiaTableRegistry::new(),
             table_events: EventBatchBuf::new(),
@@ -200,6 +195,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
+    #[inline] pub fn set_plugin_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) { self.table_registry.set_wake_sink(sink); }
+    #[inline] pub fn clear_plugin_wake_pending(&self) { self.table_registry.clear_wake_pending(); }
+    #[inline] pub fn on_gpu_context_lost(&self) { self.table_registry.on_gpu_context_lost(); }
     #[inline] pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
     #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>) -> nve_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
     #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }
@@ -222,7 +220,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: self.viewport,
             viewport_dirty: true,
             text_engine: self.text_engine,
-            focus: self.focus,
+            focused_node: self.focused_node,
             frame_hooks: self.frame_hooks,
             table_registry: self.table_registry,
             table_events: self.table_events,
@@ -278,14 +276,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Returns `true` if `id` itself is effectively `display: none` (including `StateRules`
-    /// overrides and `InputKind::Hidden`).
+    /// overrides).
     #[inline]
     pub fn is_node_display_none_effective(&self, store: &NodeStore, id: NodeId) -> bool {
         display_list::is_node_display_none_effective(store, &self.layout_tree, id)
     }
 
     /// Returns `true` if `id` itself is effectively `display: contents` (including `StateRules`
-    /// overrides) and is neither root nor `InputKind::Hidden`.
+    /// overrides) and is not root.
     #[inline]
     pub fn is_node_display_contents_effective(&self, store: &NodeStore, id: NodeId) -> bool {
         display_list::is_node_display_contents_effective(store, &self.layout_tree, id)
@@ -455,29 +453,15 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                     }
                 }
             }
-            let total_res_changed =
-                changes.resources_defined.len() + changes.resources_released.len();
-            if total_res_changed > 0 {
-                let changed_res_set = (total_res_changed > 4).then(|| {
-                    let mut set = std::collections::HashSet::with_capacity_and_hasher(
-                        total_res_changed,
-                        nve_store::lru::FastBuildHasher,
-                    );
-                    set.extend(changes.resources_defined.iter().copied());
-                    set.extend(changes.resources_released.iter().copied());
-                    set
-                });
-                let order_len = self.table_registry.len();
-                for i in 0..order_len {
-                    let slot = self.table_registry.order_slots()[i];
-                    self.bump_plugin_nodes_referencing_changed_resources(
-                        store,
-                        slot,
-                        changes,
-                        changed_res_set.as_ref(),
-                        &mut plugin_dirty,
-                    );
-                }
+            let order_len = self.table_registry.len();
+            let res_start = plugin_dirty.len();
+            store.for_each_slot_owner_referencing_changed_resources(
+                &self.table_registry.order_slots()[..order_len],
+                changes,
+                |_, owner| plugin_dirty.push(owner),
+            );
+            for &owner in &plugin_dirty[res_start..] {
+                self.bump_plugin_epoch(owner);
             }
             let child_inv_mask = self.table_registry.invalidates_on_children_mask();
             if child_inv_mask != 0 && !changes.children.is_empty() {
@@ -535,7 +519,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.display_list.ops.clear();
         self.scene.clear();
         self.viewport_dirty = true;
-        self.focus = TextFocusState::default();
+        self.focused_node = None;
         self.frame_hooks.reset();
         self.table_registry.reset();
         self.table_events.clear();

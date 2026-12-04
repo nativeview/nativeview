@@ -70,14 +70,6 @@ public enum InteractionEventId: UInt32, Sendable, CaseIterable {
     public var eventBit: UInt32 { UInt32(1) << rawValue }
 }
 
-/// Table-scoped event discriminant for `nve.text_input` (`NveTextInputEvent`).
-public enum TextInputEventId: UInt32, Sendable, CaseIterable {
-    case change = 0, submit = 1, compositionStart = 2, compositionUpdate = 3, compositionEnd = 4
-
-    /// Corresponding bit in `NveTables.TextInput.eventsWord` (`NveTextInputEventSet`).
-    public var eventBit: UInt32 { UInt32(1) << rawValue }
-}
-
 /// Table-scoped event discriminant for `nve.scroll` (`NveScrollEvent`).
 public enum ScrollEventId: UInt32, Sendable, CaseIterable {
     case scroll = 0
@@ -163,7 +155,6 @@ public struct EventRecord: Equatable, Sendable {
     }
 
     public var interaction: InteractionEventId? { table.value == nveTableInteraction ? InteractionEventId(rawValue: event) : nil }
-    public var textInput: TextInputEventId? { table.value == nveTableTextInput ? TextInputEventId(rawValue: event) : nil }
     public var scrollEvent: ScrollEventId? { table.value == nveTableScroll ? ScrollEventId(rawValue: event) : nil }
     public var layoutEvent: LayoutEventId? { table.value == nveTableLayout ? LayoutEventId(rawValue: event) : nil }
     public var isCustom: Bool { table.value == nveTableCustom && flags.contains(.customNamed) }

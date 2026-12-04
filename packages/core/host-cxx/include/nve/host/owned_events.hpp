@@ -10,6 +10,7 @@
 //   reuses (`clear()` + `assign()` / `push_*()`) make zero heap allocations.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -84,9 +85,6 @@ struct AlignedAllocator {
 [[nodiscard]] constexpr bool is_interaction_event(const NveEvent& ev, NveInteractionEvent kind) noexcept {
   return ev.table == NVE_TABLE_INTERACTION && ev.event == static_cast<uint32_t>(kind);
 }
-[[nodiscard]] constexpr bool is_text_input_event(const NveEvent& ev, NveTextInputEvent kind) noexcept {
-  return ev.table == NVE_TABLE_TEXT_INPUT && ev.event == static_cast<uint32_t>(kind);
-}
 [[nodiscard]] constexpr bool is_scroll_event(const NveEvent& ev, NveScrollEvent kind) noexcept {
   return ev.table == NVE_TABLE_SCROLL && ev.event == static_cast<uint32_t>(kind);
 }
@@ -132,7 +130,7 @@ struct AlignedAllocator {
   return (raw & 0x00FFFFFFu) == 0u ? 0u : raw;
 }
 
-/// UTF-8 text payload (`TextInput` Change / Submit / Composition); mirrors `ValidatedEvent::text`.
+/// UTF-8 text payload (`NVE_EVENT_FLAG_UTF8_BYTES`); mirrors `ValidatedEvent::text`.
 [[nodiscard]] inline std::string_view event_text(const NveEvent& ev, NveEventBatch batch) noexcept {
   constexpr uint32_t kNonTextMask =
       NVE_EVENT_FLAG_INLINE_KEY_UTF8 | NVE_EVENT_FLAG_KEY_SPLIT_BYTES | NVE_EVENT_FLAG_CUSTOM_NAMED;
@@ -387,21 +385,6 @@ class OwnedEvents {
     return true;
   }
 
-  bool push_text_input(uint32_t surface, uint32_t node, uint64_t ts, NveTextInputEvent kind, std::string_view text) {
-    if (!utf8_ok(text)) return false;
-    NveEvent ev = make_base(NVE_TABLE_TEXT_INPUT, surface, node, ts, static_cast<uint32_t>(kind));
-    ev.flags = NVE_EVENT_FLAG_UTF8_BYTES;
-    return push_raw(ev, str_bytes(text));
-  }
-
-  bool push_text_change(uint32_t surface, uint32_t node, uint64_t ts, std::string_view text) {
-    return push_text_input(surface, node, ts, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-  }
-
-  bool push_submit(uint32_t surface, uint32_t node, uint64_t ts, std::string_view text) {
-    return push_text_input(surface, node, ts, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
-  }
-
   bool push_scroll(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float content_w, float content_h) {
     NveEvent ev = make_base(NVE_TABLE_SCROLL, surface, node, ts, NVE_SCROLL_EVENT_SCROLL);
     ev.payload[0] = std::bit_cast<uint32_t>(x);
@@ -433,6 +416,28 @@ class OwnedEvents {
     ev.bytes = span;
     events_.push_back(ev);
     return true;
+  }
+
+  /// Appends an arbitrary module/table event (`table`, `event_id`, caller `flags`, 6 inline
+  /// `words`, and optional raw binary `data`), stripping internal framing bits from `flags`.
+  bool push_table_event(uint64_t table, uint32_t surface, uint32_t node, uint64_t ts, uint32_t event_id,
+                        uint32_t flags = 0u, std::array<uint32_t, 6> words = {},
+                        std::span<const uint8_t> data = {}) {
+    NveEvent ev = make_base(table, surface, node, ts, event_id);
+    ev.flags = flags & ~kEventInternalFramingMask;
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    return push_raw(ev, data);
+  }
+
+  /// Appends an arbitrary module/table event carrying validated UTF-8 `text` (`UTF8_BYTES` set),
+  /// rejecting malformed UTF-8 before touching the slabs.
+  bool push_table_event_text(uint64_t table, uint32_t surface, uint32_t node, uint64_t ts, uint32_t event_id,
+                             std::string_view text, uint32_t flags = 0u, std::array<uint32_t, 6> words = {}) {
+    if (!utf8_ok(text)) return false;
+    NveEvent ev = make_base(table, surface, node, ts, event_id);
+    ev.flags = (flags & ~kEventInternalFramingMask) | NVE_EVENT_FLAG_UTF8_BYTES;
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    return push_raw(ev, str_bytes(text));
   }
 
   /// Appends this batch as a little-endian `NVEV` v2 wire frame into `out`.

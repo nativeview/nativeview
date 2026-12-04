@@ -11,6 +11,8 @@ environment:
 dependencies:
   nve_host:
     path: ../../../core/host-dart
+  nve_media_fit:
+    path: ../../media-fit/dart
 
 dev_dependencies:
   test: ^1.25.0

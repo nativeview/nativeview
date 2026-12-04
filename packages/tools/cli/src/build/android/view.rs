@@ -236,8 +236,11 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/core/host-java/src/main/java"),
         sdk.join("packages/backends/android/src/main/java"),
         sdk.join("packages/modules/canvas/android/src/main/java"),
+        sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
+        sdk.join("packages/modules/media-fit/android/src/main/java"),
         sdk.join("packages/modules/svg/android/src/main/java"),
+        sdk.join("packages/modules/text-input/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];
     let mut java_sources = collect_files_with_ext(&java_roots, "java")?;
@@ -295,6 +298,8 @@ pub(crate) fn build_android_view_apk(
         .map_err(|e| format!("failed to read classes.dex: {e}"))?;
     let shell_bytes = fs::read(&libs.shell_so)
         .map_err(|e| format!("failed to read '{}': {e}", libs.shell_so.display()))?;
+    let image_bytes = fs::read(&libs.image_so)
+        .map_err(|e| format!("failed to read '{}': {e}", libs.image_so.display()))?;
     let app_bytes = fs::read(&libs.app_so)
         .map_err(|e| format!("failed to read '{}': {e}", libs.app_so.display()))?;
     let cxx_bytes = fs::read(&libs.libcxx_shared)
@@ -304,6 +309,7 @@ pub(crate) fn build_android_view_apk(
         &[
             ("classes.dex", &dex_bytes),
             ("lib/arm64-v8a/libnve_android_shell.so", &shell_bytes),
+            ("lib/arm64-v8a/libnve_image.so", &image_bytes),
             ("lib/arm64-v8a/libnve_app.so", &app_bytes),
             ("lib/arm64-v8a/libc++_shared.so", &cxx_bytes),
         ],

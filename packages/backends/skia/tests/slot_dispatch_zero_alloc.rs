@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{ColorRgba, FlexDirection, SurfaceId};
 use nve_backend_skia::{
-    CpuSkiaSurface, ExternalTextureBinding, GpuSurfaceBackend, PixelBuffer, PluginCanvas,
-    SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
+    CpuSkiaSurface, ExternalTextureBinding, ExternalTextureQuery, GpuSurfaceBackend, PixelBuffer,
+    PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
 };
-use nve_engine::{StoreBackend, Viewport};
+use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
 use nve_tables::tables::{Layout, Typography, Visual};
 use skia_safe::{Color, Color4f, Paint, Rect};
@@ -106,7 +106,13 @@ impl SkiaTableSystem for DummyExtTexSys {
     fn is_external_texture_system(&self) -> bool {
         true
     }
-    fn external_texture(&self, _store: &NodeStore, _node: NodeId) -> Option<ExternalTextureBinding> {
+    fn external_texture(
+        &self,
+        _store: &NodeStore,
+        _node: NodeId,
+        _rect: LayoutRect,
+        _query: &mut ExternalTextureQuery<'_>,
+    ) -> Option<ExternalTextureBinding> {
         None
     }
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {

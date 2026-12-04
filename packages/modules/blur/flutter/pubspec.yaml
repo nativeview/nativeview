@@ -1,12 +1,26 @@
-name: nve_blur
-description: Opt-in Flutter BackdropFilter adapter for the NVE blur capability module.
+name: nve_blur_flutter
+description: >-
+  Flutter nve.blur_surface module leaf: NveBlurTableLayerPainter emitting composited
+  BackdropFilterLayer blur + tint overlays driven by the generated BlurSurfaceTable mirror.
 version: 0.1.0
 publish_to: none
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
-  flutter: ">=3.19.0"
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  nve_blur_dart:
+    path: ../dart
+  nve_flutter:
+    path: ../../../backends/flutter
+  nve_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  nve_flutter_test_support:
+    path: ../../../tools/test-support/flutter

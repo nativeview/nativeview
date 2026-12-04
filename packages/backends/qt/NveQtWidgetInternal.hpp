@@ -4,12 +4,8 @@
 #include "NveQtText.hpp"
 #include "NveQtWidget.hpp"
 
-#include <nve/host/controlled_text.hpp>
 #include <nve/host/retained_tree.hpp>
 
-#include <QImage>
-#include <QLineEdit>
-#include <QPlainTextEdit>
 #include <QString>
 
 #include <cmath>
@@ -26,12 +22,10 @@ namespace nve::qt {
 struct QtNodeView;
 
 /// Native widget family of a node; the `RetainedTree` subtag, so a change recreates the view.
-enum class NativeKind : uint32_t { Node, LineEdit, TextEdit, Scroll, NativeComponent };
+enum class NativeKind : uint32_t { Node, Scroll, NativeComponent };
 
 inline NativeKind core_native_kind(const host::NodeData& node, bool realizing_paint) noexcept {
   if (realizing_paint) return NativeKind::Node;
-  if (node.kind == host::NodeKind::TextInput)
-    return node.input.multiline ? NativeKind::TextEdit : NativeKind::LineEdit;
   return node.scrollable() ? NativeKind::Scroll : NativeKind::Node;
 }
 
@@ -78,8 +72,6 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   [[nodiscard]] NodeContent content() const noexcept { return paint_.content; }
   [[nodiscard]] const QString& text() const noexcept { return paint_.text; }
   [[nodiscard]] const QtTextStyle& text_style() const noexcept { return paint_.style; }
-  [[nodiscard]] const QImage& image() const noexcept { return paint_.image; }
-  [[nodiscard]] uint8_t fit() const noexcept { return paint_.fit; }
   [[nodiscard]] const BoxVisual& visual() const noexcept { return paint_.visual; }
   [[nodiscard]] QRectF content_box() const noexcept { return paint_.content_box; }
 
@@ -114,6 +106,20 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   bool pressed_ = false;
 };
 
+/// Click-through foreground overlay child raised above all children ONLY when a node has an active
+/// `PaintLayer::Foreground` component (strictly null/zero-overhead on plain nodes).
+class NveQtForegroundWidget final : public QWidget {
+ public:
+  NveQtForegroundWidget(QtNodeView* view, QWidget* parent);
+  void detach() noexcept { view_ = nullptr; }
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+
+ private:
+  QtNodeView* view_;
+};
+
 /// Outer box shadows of a node, a sibling stacked right below it (a widget cannot paint outside
 /// its own rect). Transparent for input.
 class NveQtShadowWidget final : public QWidget {
@@ -131,64 +137,17 @@ class NveQtShadowWidget final : public QWidget {
   QRectF box_;  // in parent coordinates
 };
 
-/// Single-line text input (IME-aware: composition is never clobbered or dispatched mid-preedit).
-class NveQtLineEdit final : public QLineEdit {
- public:
-  NveQtLineEdit(QtNodeView* view, QWidget* parent);
-  void detach() noexcept { view_ = nullptr; }
-  [[nodiscard]] bool composing() const noexcept { return composing_; }
-
- protected:
-  void inputMethodEvent(QInputMethodEvent* event) override;
-  void keyPressEvent(QKeyEvent* event) override;
-  void keyReleaseEvent(QKeyEvent* event) override;
-  void focusInEvent(QFocusEvent* event) override;
-  void focusOutEvent(QFocusEvent* event) override;
-  void enterEvent(QEnterEvent* event) override;
-  void leaveEvent(QEvent* event) override;
-
- private:
-  QtNodeView* view_;
-  bool composing_ = false;
-  bool in_ime_ = false;
-  bool pending_change_after_compose_ = false;
-};
-
-/// Multi-line text input.
-class NveQtTextEdit final : public QPlainTextEdit {
- public:
-  NveQtTextEdit(QtNodeView* view, QWidget* parent);
-  void detach() noexcept { view_ = nullptr; }
-  [[nodiscard]] bool composing() const noexcept { return composing_; }
-
- protected:
-  void inputMethodEvent(QInputMethodEvent* event) override;
-  void keyPressEvent(QKeyEvent* event) override;
-  void keyReleaseEvent(QKeyEvent* event) override;
-  void focusInEvent(QFocusEvent* event) override;
-  void focusOutEvent(QFocusEvent* event) override;
-  void enterEvent(QEnterEvent* event) override;
-  void leaveEvent(QEvent* event) override;
-
- private:
-  QtNodeView* view_;
-  bool composing_ = false;
-  bool in_ime_ = false;
-  bool pending_change_after_compose_ = false;
-};
-
 /// One retained node view: its widgets and every binding it owns (no side tables).
 struct QtNodeView {
   NveQtWidget::Impl* host = nullptr;
   uint32_t id = 0u;  // packed `NodeId`
   NativeKind kind = NativeKind::Node;
-  QWidget* widget = nullptr;          // the node's widget (owned)
-  NveQtNodeWidget* frame = nullptr;   // painted frame (Node, Scroll); null for inputs
-  QScrollArea* scroll = nullptr;      // Scroll
-  QWidget* content = nullptr;         // where children are placed
-  NveQtLineEdit* line = nullptr;      // LineEdit
-  NveQtTextEdit* text_edit = nullptr; // TextEdit
-  NveQtShadowWidget* shadow = nullptr;  // outer shadows (owned), null when none
+  QWidget* widget = nullptr;                    // the node's widget (owned)
+  NveQtNodeWidget* frame = nullptr;             // painted frame (Node, Scroll); null for native components
+  QScrollArea* scroll = nullptr;                // Scroll
+  QWidget* content = nullptr;                   // where children are placed
+  NveQtShadowWidget* shadow = nullptr;          // outer shadows (owned), null when none
+  NveQtForegroundWidget* foreground = nullptr;  // optional `PaintLayer::Foreground` overlay above children
 
   NveLayoutRect local{};
   int32_t z = 0;
@@ -197,7 +156,6 @@ struct QtNodeView {
   bool top_layer = false;
   NodeSemantics sem;
   std::string dom_id;
-  std::string href;
   uint32_t interaction_events = 0u;
   uint32_t drag_events = 0u;
   uint8_t drag_accept = 0u;
@@ -206,8 +164,7 @@ struct QtNodeView {
   bool wants_press = false;
   bool hovered = false;
   BoxVisual visual;
-  bool clips = false;   // `overflow` != visible (rounded frames mask their children)
-  QColor text_color;    // inputs: the style sheet's text color
+  bool clips = false;  // `overflow` != visible (rounded frames mask their children)
 
   // Scroll: sequence-gated programmatic targets applied once, after content extents.
   float requested_x = NAN;
@@ -220,10 +177,6 @@ struct QtNodeView {
   bool scrolling_programmatically = false;
 
   bool synced = false;  // updated at least once
-
-  // Text input (controlled value).
-  host::ControlledText text;
-  uint32_t max_length = 0u;
 
   uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
   AppliedResources applied;
@@ -240,7 +193,7 @@ class NveQtWidget::Impl final : public QtHost {
     using Base = QtBatchAdapterBase<Adapter, Impl, QtNodeView, QWidget*, QtWidgetSyncContext>;
     using Base::Base;
     static QWidget** native_slot(QtNodeView* v) noexcept { return &v->widget; }
-    QtWidgetSyncContext sync_ctx() const noexcept { return QtWidgetSyncContext{host->content_root_}; }
+    QtWidgetSyncContext sync_ctx() const noexcept { return QtWidgetSyncContext{host->content_root_, host}; }
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
     Handle adopt_mounted(uint32_t id, uint8_t primary_slot, QWidget* w, QtWidgetNativeViewComponent* native);
     QWidget* detach_unmounted(uint32_t id, Handle& view);
@@ -261,8 +214,13 @@ class NveQtWidget::Impl final : public QtHost {
       const QtNodeView& view, QAccessible::Relation match) const;
   [[nodiscard]] QAccessibleInterface* active_descendant_for(const QtNodeView& view) const;
   void on_native_scroll(QtNodeView& view);
-  void on_text_edited(QtNodeView& view);
-  void on_submit(QtNodeView& view);
+  bool register_widget_native_component(std::unique_ptr<QtWidgetNativeViewComponent> component) override {
+    return register_qt_native_component(*this, std::move(component));
+  }
+  void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) override;
+  void forward_native_hover(uint32_t node_id, NveInteractionEvent kind, QPointF pos) override;
+  void forward_native_focus(uint32_t node_id, bool focused) override;
+  void forward_native_key(uint32_t node_id, NveInteractionEvent kind, const QKeyEvent& event, bool composing) override;
   // Top layer (NveQtWidgetTopLayer.cpp).
   class PressFilter;
   void install_top_layer();
@@ -327,7 +285,7 @@ class NveQtWidget::Impl final : public QtHost {
   void update_geometry(QtNodeView& v, const host::NodeData& node);
   void update_visual(QtNodeView& v, const host::NodeData& node);
   void update_content(QtNodeView& v, const host::NodeData& node);
-  void update_text_input(QtNodeView& v, const host::NodeData& node);
+  void sync_foreground_overlay(QtNodeView& v);
   void update_scroll(QtNodeView& v, const host::NodeData& node);
   void update_interaction(QtNodeView& v, const host::NodeData& node);
   void apply_semantics(QtNodeView& v, const host::NodeData& node);

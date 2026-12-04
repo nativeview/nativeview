@@ -14,6 +14,7 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 namespace nve::apple {
@@ -111,9 +112,36 @@ class TablePluginRegistry {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
   }
+  void clear_all_plugins() noexcept {
+    for (const RegisteredComponent &e : entries_) e.plugin->clear();
+  }
+  void notify_memory_pressure(NveMemoryPressureLevel level) noexcept {
+    for (const RegisteredComponent &e : entries_) e.plugin->on_memory_pressure(level);
+  }
   void prune_paint_state(const nve::host::SceneReader &scene) noexcept {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);
+  }
+  void resync_paint_nodes(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
+                          std::vector<uint32_t> &extra, const std::unordered_set<uint32_t> &prepared,
+                          nve::host::ResourceUsers &res_users, NveAppleResourceProvider resources,
+                          NveAppleInvalidateNode invalidate_node) {
+    if (extra.empty()) return;
+    std::sort(extra.begin(), extra.end());
+    extra.erase(std::unique(extra.begin(), extra.end()), extra.end());
+    res_users.reserve_views(scene.node_capacity());
+    for (const uint32_t nid : extra) {
+      if (prepared.contains(nid)) continue;
+      const uint32_t idx = nve::host::node_index(nid);
+      const NveNodeRow *row = scene.is_live(idx) && scene.node_id(idx) == nid ? scene.row(idx) : nullptr;
+      PaintComponent *pc = row != nullptr ? paint_at(row->primary_slot) : nullptr;
+      if (pc == nullptr) continue;
+      if (const auto tbl = scene.find_table(nve::host::Key64{pc->table_key()})) {
+        nve::host::ResourceBinder binder(res_users, row->primary_slot);
+        pc->prepare_batch(scene, tables, *tbl, std::span<const uint32_t>(&nid, 1u), {}, {},
+                          binder, resources, invalidate_node, false);
+      }
+    }
   }
 
  private:

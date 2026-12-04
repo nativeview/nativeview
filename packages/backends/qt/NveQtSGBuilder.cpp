@@ -63,7 +63,11 @@ class NodeSG final : public QSGTransformNode {
     opacity->removeChildNode(clip_parent);
     delete clip_parent;
     clip_parent = on ? static_cast<QSGNode*>(new QSGClipNode()) : new QSGTransformNode();
-    opacity->appendChildNode(clip_parent);
+    if (foreground.node != nullptr) {
+      opacity->insertChildNodeBefore(clip_parent, foreground.node);
+    } else {
+      opacity->appendChildNode(clip_parent);
+    }
     clip_parent->appendChildNode(scroll);
     clip_size = QSizeF();
     clip_radius = -1.0;
@@ -85,7 +89,11 @@ class NodeSG final : public QSGTransformNode {
       quad.node = new QSGSimpleTextureNode();
       quad.node->setFiltering(QSGTexture::Linear);
       quad.node->setTexture(texture.get());
-      opacity->insertChildNodeBefore(quad.node, before);
+      if (before != nullptr) {
+        opacity->insertChildNodeBefore(quad.node, before);
+      } else {
+        opacity->appendChildNode(quad.node);
+      }
     } else {
       quad.node->setTexture(texture.get());
     }
@@ -113,6 +121,7 @@ class NodeSG final : public QSGTransformNode {
   QSGOpacityNode* opacity = new QSGOpacityNode();
   TextureQuad shadow;
   TextureQuad painted;
+  TextureQuad foreground;  // optional `PaintLayer::Foreground` quad painted after `clip_parent`
   QSGSimpleRectNode* rect = nullptr;
   QSGNode* clip_parent = new QSGTransformNode();
   QSGTransformNode* scroll = new QSGTransformNode();  // children container
@@ -217,6 +226,7 @@ bool update_visual(NodeSG& sg, const QuickNodeView& v, QQuickWindow& window, Sce
     if (sg.rect == nullptr) ++stats.solidRectNodes;
     sg.set_rect(box, v.paint.visual.background);
   }
+  sg.set_quad(sg.foreground, window, r.foreground, box, nullptr);  // above `clip_parent` (children)
   return current;
 }
 

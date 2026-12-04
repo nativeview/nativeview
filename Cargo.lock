@@ -2902,6 +2902,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
 ]
 
 [[package]]
@@ -2916,6 +2917,20 @@ dependencies = [
  "nve-codec",
  "nve-engine",
  "nve-hash",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-text-input",
+]
+
+[[package]]
+name = "nve-adaptive-paint"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "nve-abi",
+ "nve-dioxus",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -2967,6 +2982,7 @@ dependencies = [
  "nve-layout-yoga",
  "nve-progress-schema",
  "nve-scaffold",
+ "nve-shortcuts",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -3109,11 +3125,13 @@ dependencies = [
  "nve-layout-yoga",
  "nve-motion",
  "nve-runtime",
+ "nve-shortcuts",
  "nve-store",
  "nve-svg",
  "nve-svg-skia",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "serde",
  "serde_json",
 ]
@@ -3155,10 +3173,10 @@ dependencies = [
  "nve-camera",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-media-fit",
  "nve-module-build",
  "nve-resources",
  "nve-store",
- "nve-tables",
  "nve-test-support",
  "serde",
 ]
@@ -3172,6 +3190,7 @@ dependencies = [
  "nve-backend-skia",
  "nve-camera",
  "nve-engine",
+ "nve-media-fit",
  "nve-resources",
  "nve-store",
  "nve-tables",
@@ -3289,6 +3308,7 @@ dependencies = [
  "dioxus-core",
  "notify",
  "nve-abi",
+ "nve-adaptive-paint",
  "nve-app-scene",
  "nve-backend-headless",
  "nve-backend-skia",
@@ -3307,9 +3327,11 @@ dependencies = [
  "nve-filesystem",
  "nve-gauge",
  "nve-haptics",
+ "nve-image",
  "nve-layout",
  "nve-linking",
  "nve-mdx",
+ "nve-media-fit",
  "nve-progress",
  "nve-progress-schema",
  "nve-runtime",
@@ -3320,6 +3342,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-toggle",
  "nve-video",
  "nve-webview",
@@ -3486,12 +3509,15 @@ dependencies = [
  "nve-dioxus",
  "nve-host-services",
  "nve-interop",
+ "nve-linking",
+ "nve-linking-web",
  "nve-mdx",
  "nve-router",
  "nve-store",
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3523,19 +3549,28 @@ dependencies = [
  "nve-example-kitchen-sink",
  "nve-gauge-web",
  "nve-host-services",
+ "nve-image",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-island",
  "nve-island-web",
+ "nve-linking",
+ "nve-linking-web",
  "nve-mdx",
  "nve-progress-schema",
  "nve-progress-web",
  "nve-router",
+ "nve-shortcuts-web",
  "nve-store",
  "nve-studio-workspace",
  "nve-svg-web",
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-text-input",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3603,9 +3638,12 @@ dependencies = [
  "nve-dioxus",
  "nve-example-issues-api",
  "nve-http-web",
+ "nve-image-web",
+ "nve-linking-web",
  "nve-query",
  "nve-query-dioxus",
  "nve-rpc",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html-web",
  "wasm-bindgen",
@@ -3679,9 +3717,12 @@ dependencies = [
  "nve-engine",
  "nve-host-services",
  "nve-i18n",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-layout",
  "nve-layout-yoga",
+ "nve-linking-web",
  "nve-motion",
  "nve-store",
  "nve-svg",
@@ -3690,6 +3731,8 @@ dependencies = [
  "nve-svg-web",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-tv",
  "nve-tv-web",
  "nve-ui",
@@ -3800,11 +3843,13 @@ dependencies = [
  "nve-engine",
  "nve-filesystem",
  "nve-haptics",
+ "nve-image",
  "nve-linking",
  "nve-secure-store",
  "nve-store",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input",
 ]
 
 [[package]]
@@ -3892,6 +3937,47 @@ dependencies = [
  "criterion",
  "nve-test-support",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "nve-image"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "flate2",
+ "nve-abi",
+ "nve-codec",
+ "nve-media-fit",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-image-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "flate2",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-engine",
+ "nve-image",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-image-web"
+version = "0.1.0"
+dependencies = [
+ "nve-backend-web",
+ "nve-engine",
+ "nve-image",
+ "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -4008,10 +4094,12 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
+ "nve-engine",
  "nve-host-services",
  "nve-hybrid-macros",
  "nve-linking",
  "nve-module-build",
+ "nve-store",
  "nve-test-support",
 ]
 
@@ -4021,8 +4109,12 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
  "nve-host-services",
  "nve-linking",
+ "nve-store",
+ "nve-tables",
  "nve-test-support",
  "wasm-bindgen",
 ]
@@ -4036,6 +4128,14 @@ dependencies = [
  "nve-hash",
  "nve-island",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-media-fit"
+version = "0.1.0"
+dependencies = [
+ "nve-store",
+ "serde",
 ]
 
 [[package]]
@@ -4157,8 +4257,11 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
+ "nve-text-input-web",
  "nve-timer",
  "nve-ui",
+ "nve-web-html",
  "nve-web-html-web",
 ]
 
@@ -4166,15 +4269,9 @@ dependencies = [
 name = "nve-resources"
 version = "0.1.0"
 dependencies = [
- "base64",
  "criterion",
- "flate2",
  "nve-abi",
- "nve-codec",
- "nve-engine",
- "nve-layout",
  "nve-store",
- "nve-tables",
  "nve-test-support",
 ]
 
@@ -4243,7 +4340,6 @@ dependencies = [
  "nve-host-services",
  "nve-interop",
  "nve-layout",
- "nve-resources",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -4284,6 +4380,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-shortcuts"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-store",
+ "nve-test-support",
+ "web-sys",
+]
+
+[[package]]
+name = "nve-shortcuts-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-shortcuts",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-skia-shell"
 version = "0.1.0"
 dependencies = [
@@ -4308,6 +4428,7 @@ dependencies = [
  "nve-gauge-skia",
  "nve-haptics",
  "nve-host-services",
+ "nve-image-skia",
  "nve-inspector-skia",
  "nve-interop",
  "nve-layout",
@@ -4321,6 +4442,8 @@ dependencies = [
  "nve-svg-skia",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input",
+ "nve-text-input-skia",
  "nve-wire",
  "tungstenite",
  "winit",
@@ -4429,10 +4552,14 @@ dependencies = [
  "nve-filesystem",
  "nve-haptics",
  "nve-host-services",
+ "nve-image",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-layout",
  "nve-layout-yoga",
  "nve-linking",
+ "nve-linking-web",
  "nve-router",
  "nve-runtime",
  "nve-secure-store",
@@ -4443,6 +4570,9 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
+ "nve-text-input-skia",
+ "nve-text-input-web",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -4529,6 +4659,7 @@ dependencies = [
  "nve-sync",
  "nve-tables",
  "nve-test-support",
+ "nve-web-html",
  "nve-web-html-web",
 ]
 
@@ -4562,6 +4693,8 @@ dependencies = [
  "nve-sync-dioxus",
  "nve-tables",
  "nve-test-support",
+ "nve-web-html",
+ "nve-web-html-web",
  "nve-wire",
  "nve-wire-core",
  "tokio",
@@ -4623,6 +4756,45 @@ dependencies = [
 [[package]]
 name = "nve-test-support"
 version = "0.1.0"
+
+[[package]]
+name = "nve-text-input"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-text-input-skia"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-backend-skia-desktop",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-text-input",
+ "skia-safe",
+ "winit",
+]
+
+[[package]]
+name = "nve-text-input-web"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-text-input",
+ "wasm-bindgen",
+ "web-sys",
+]
 
 [[package]]
 name = "nve-timer"
@@ -4704,6 +4876,7 @@ dependencies = [
  "dioxus-signals",
  "nve-abi",
  "nve-accessibility",
+ "nve-adaptive-paint",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -4714,14 +4887,19 @@ dependencies = [
  "nve-engine",
  "nve-gauge",
  "nve-i18n",
+ "nve-image",
  "nve-interop",
  "nve-layout",
+ "nve-linking",
  "nve-motion",
  "nve-progress",
  "nve-rpc",
+ "nve-shortcuts",
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
+ "nve-text-input-web",
  "nve-timer",
  "nve-toggle",
  "nve-tv",
@@ -4739,8 +4917,8 @@ dependencies = [
  "nve-abi",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-media-fit",
  "nve-store",
- "nve-tables",
  "nve-test-support",
 ]
 
@@ -4752,6 +4930,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-skia",
  "nve-engine",
+ "nve-media-fit",
  "nve-resources",
  "nve-store",
  "nve-tables",
@@ -4801,9 +4980,14 @@ name = "nve-web-html"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
  "nve-abi",
  "nve-codec",
+ "nve-dioxus",
  "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -4854,6 +5038,8 @@ dependencies = [
  "nve-haptics-web",
  "nve-host-services",
  "nve-http-web",
+ "nve-image",
+ "nve-image-web",
  "nve-inspector-web",
  "nve-interop",
  "nve-island",
@@ -4862,6 +5048,7 @@ dependencies = [
  "nve-linking-web",
  "nve-motion-web",
  "nve-rpc",
+ "nve-shortcuts-web",
  "nve-store",
  "nve-studio-workspace",
  "nve-svg-web",
@@ -4869,6 +5056,8 @@ dependencies = [
  "nve-system-env-web",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
+ "nve-text-input-web",
  "nve-timer",
  "nve-tv-web",
  "nve-ui",
@@ -4922,11 +5111,13 @@ dependencies = [
  "criterion",
  "minicbor",
  "nve-abi",
+ "nve-adaptive-paint",
  "nve-codec",
  "nve-engine",
  "nve-hash",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-image",
  "nve-rpc",
  "nve-store",
  "nve-svg",

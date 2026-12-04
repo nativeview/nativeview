@@ -8,7 +8,6 @@ nve_find_qt6()
 if(NOT TARGET nve_backend_qt)
   add_library(nve_backend_qt STATIC
     NveQtHost.cpp
-    NveQtImageCache.cpp
     NveQtPaint.cpp
     NveQtSemantics.cpp
     NveQtShadow.cpp
@@ -29,7 +28,7 @@ if(NOT TARGET nve_backend_qt)
     AUTOMOC ON
   )
   target_include_directories(nve_backend_qt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-  nve_set_desktop_warnings(nve_backend_qt)
+  nve_set_desktop_warnings(nve_backend_qt QT_MSVC)
   target_link_libraries(nve_backend_qt PUBLIC
     nve::host_cxx
     nve::runtime
@@ -57,7 +56,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nve_backend_qt_quick)
     AUTOMOC ON
   )
   target_include_directories(nve_backend_qt_quick PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-  nve_set_desktop_warnings(nve_backend_qt_quick)
+  nve_set_desktop_warnings(nve_backend_qt_quick QT_MSVC)
   target_link_libraries(nve_backend_qt_quick PUBLIC
     nve::backend_qt
     Qt6::Quick

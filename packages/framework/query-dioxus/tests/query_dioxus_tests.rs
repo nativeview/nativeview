@@ -259,6 +259,8 @@ impl std::task::Wake for FlagWaker {
 fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
     nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+    web.table_registry_mut()
+        .register(nve_text_input_web::TextInputWebSystem::new());
     web
 }
 
@@ -463,7 +465,13 @@ fn zero_input_async_wake_signal_recycling_and_action_form_work_end_to_end() {
     let actions_before = transport.state.lock().unwrap().action_calls;
     let form_node = surface.store().get_by_test_id("rename-form").unwrap_or_else(|e| panic!("{e}"));
     let mut submit_ev = nve_abi::EventBatchBuf::new();
-    submit_ev.push_submit(SurfaceId::ROOT, form_node, nve_abi::TimestampUs::ZERO, "");
+    nve_text_input::TextInputEventBufExt::push_submit(
+        &mut submit_ev,
+        SurfaceId::ROOT,
+        form_node,
+        nve_abi::TimestampUs::ZERO,
+        "",
+    );
     assert!(surface.dispatch_events(submit_ev.as_validated()));
     let _ = render_html(&mut surface, &mut web, &mut frame);
     assert_eq!(

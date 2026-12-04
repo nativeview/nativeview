@@ -77,7 +77,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
                                 key: "mobile-sec-{sec.id}",
                                 test_id: "docs-mobile-section-{sec.id}",
                                 accessibility_role: "link",
-                                "href": "{sec_href}",
+                                nve_table: nve_ui::link_href_attr(sec_href),
                                 nve_style: sec_style,
                                 onpress: move |_| {
                                     navigate_to(state, sec_route.clone());
@@ -241,7 +241,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                     test_id: "{tid}",
                     accessibility_role: "link",
                     aria_selected: if is_active { Some("true".to_string()) } else { None },
-                    "href": "{href}",
+                    nve_table: nve_ui::link_href_attr(href),
                     nve_style: item_style,
                     onpress: move |_| {
                         navigate_to(state, target.clone());
@@ -294,10 +294,9 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                 false,
             );
             rsx! {
-                pressable {
-                    accessibility_role: "link",
-                    "href": "{href}",
-                    nve_style: ext_style,
+                nve_ui::Link {
+                    href: href,
+                    nve_style: Some(ext_style),
                     text {
                         nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "{title} ↗"
@@ -411,7 +410,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             pressable {
                                 accessibility_role: "link",
                                 aria_selected: if is_index_active { Some("true".to_string()) } else { None },
-                                "href": "{href}",
+                                nve_table: nve_ui::link_href_attr(href),
                                 nve_style: title_btn_style,
                                 onpress: move |_| {
                                     navigate_to(state, route.clone());

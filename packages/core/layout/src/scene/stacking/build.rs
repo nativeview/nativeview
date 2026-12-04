@@ -1,7 +1,7 @@
 //! Zero-allocation iterative CSR builder for [`super::StackingPlan`].
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display, Overlay, Position, TextContent, TextInput};
+use nve_tables::tables::{Display, Interaction, Overlay, Position, TextContent};
 
 use crate::MAX_TREE_DEPTH;
 
@@ -379,7 +379,11 @@ impl StackingPlan {
                         },
                     );
                     (frame.cur_sc, child_scope)
-                } else if store.has::<TextContent>(id) || store.has::<TextInput>(id) {
+                } else if store.has::<TextContent>(id)
+                    || store
+                        .try_row::<Interaction>(id)
+                        .is_some_and(|i| i.captures_text_keys())
+                {
                     self.push_item(
                         frame.cur_inflow_owner,
                         StackingItem {

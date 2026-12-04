@@ -72,7 +72,7 @@ void test_counter_model_and_events() {
   const int changes_before = changes;
   const auto [ix, iy] = center(host, CounterApp::kIncrement);
   const PressResult pressed = host.press_at(ix, iy);
-  NVE_CHECK(pressed.node_id == CounterApp::kIncrement && pressed.dispatched && pressed.changed && pressed.href.empty());
+  NVE_CHECK(pressed.node_id == CounterApp::kIncrement && pressed.dispatched && pressed.changed);
   NVE_CHECK(text_of(host, CounterApp::kCount) == "Count: 1" && tree.find(CounterApp::kCount) == count_view);
   const uint64_t delta = tree.updated_count() - before;
   NVE_CHECK(delta >= 1u && delta <= 3u && changes > changes_before);
@@ -365,6 +365,7 @@ void test_damage_follows_reparented_subtree() {
 void nve_test_win_media_and_input();
 void nve_test_win_canvas_scroll_and_windows();
 void nve_test_win_svg();
+void nve_test_win_components();
 void nve_test_win_keyboard_ime_and_frame0();
 void nve_test_win_top_layer();
 void nve_test_win_direct_modules();
@@ -372,6 +373,7 @@ void nve_test_win_desktop_menu();
 #if defined(_WIN32)
 void nve_test_win_direct2d();
 void nve_test_win_direct2d_svg();
+void nve_test_win_window_hooks();
 #endif
 
 int main() {
@@ -383,6 +385,7 @@ int main() {
   nve_test_win_media_and_input();
   nve_test_win_canvas_scroll_and_windows();
   nve_test_win_svg();
+  nve_test_win_components();
   nve_test_win_keyboard_ime_and_frame0();
   nve_test_win_top_layer();
   nve_test_win_direct_modules();
@@ -390,6 +393,7 @@ int main() {
 #if defined(_WIN32)
   nve_test_win_direct2d();
   nve_test_win_direct2d_svg();
+  nve_test_win_window_hooks();
 #endif
   std::cout << "nve_windows_shell_test: ok\n";
   return 0;

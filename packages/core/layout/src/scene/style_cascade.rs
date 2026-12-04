@@ -13,8 +13,8 @@ use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
     ContainerType, Display, GridItem, GridLayout, Interaction, Isolation, Layout, LayoutRef, Overflow, Position,
-    StateRules, StateRulesView, Transform as TransformTable, Visibility, Visual, is_closed_overlay,
-    is_hidden_text_input, Typography,
+    StateRules, StateRulesView, Transform as TransformTable, Typography, Visibility, Visual,
+    is_closed_overlay,
 };
 use nve_tables::transform::Transform2D;
 
@@ -327,7 +327,7 @@ impl EffectiveBox {
         layout: Option<LayoutRef<'_>>,
         show_on_hidden: bool,
     ) -> Self {
-        if show_on_hidden || is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
+        if show_on_hidden || is_closed_overlay(store, id) {
             return Self::FORCED_HIDDEN;
         }
         layout.map_or(

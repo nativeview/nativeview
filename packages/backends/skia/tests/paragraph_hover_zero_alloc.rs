@@ -11,7 +11,8 @@ use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::tables::{
-    Interaction, Layout, Link, StateRules, TextContent, TextDecoration, Typography,
+    Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
+    Typography,
 };
 
 use nve_test_support::{AllocStats, measure_process_allocs};
@@ -66,9 +67,10 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
         for i in 0..10usize {
             let child = tx.create();
             if i == 5 {
-                tx.edit::<Link>(child).href("/docs");
+                tx.edit::<Accessibility>(child).role(Some(AriaRole::Link));
                 tx.edit::<Interaction>(child)
                     .cursor(CursorKind::Pointer)
+                    .focusable(true)
                     .state_rules(Some(rules.clone()));
                 tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                 tx.edit::<TextContent>(child).text("docs-link");

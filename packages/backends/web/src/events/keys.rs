@@ -18,6 +18,9 @@ use nve_store::NodeId;
 
 use crate::events::EventSinks;
 
+/// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
+pub const IME_PROCESS_KEY_CODE: u32 = 229;
+
 /// Arrow-key axes a focused composite widget consumes itself (WAI-ARIA keyboard models), so
 /// spatial navigation must let them through.
 #[repr(transparent)]
@@ -178,6 +181,10 @@ pub struct WebKeyContext {
     /// remote's vendor Back): the app consuming it then suppresses the browser default, like
     /// `Escape` ([`should_prevent_default_close_key`]).
     pub close_request: bool,
+    /// Set by a pass-through interceptor (e.g. `nve-shortcuts-web`) that wants the browser's
+    /// default action suppressed synchronously (`ev.prevent_default()`) while still dispatching
+    /// `KeyDown` to the app.
+    pub prevent_default: bool,
     /// Mount root of the surface this key is scoped to (shared with the listener: no JS handle
     /// is cloned per key).
     #[cfg(target_arch = "wasm32")]
@@ -260,6 +267,14 @@ impl WebKeyHooks {
             && empty(self.default_actions.try_borrow().map(|c| c.is_empty()))
     }
 
+    /// Whether any registered interceptor is currently active (`InputInterceptor::is_active`) or
+    /// any default action is registered (chains borrowed by a running hook count as active).
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn has_active_interceptors(&self) -> bool {
+        self.interceptors.try_borrow().map_or(true, |c| c.has_active())
+            || self.default_actions.try_borrow().map_or(true, |c| !c.is_empty())
+    }
+
     /// The one order of every key down: interceptors; unless one consumed it, `app` (dispatches
     /// it to the app: `Some(unconsumed)`, `None` when nothing was reported); then the app's
     /// outcome ([`Self::app_consumed`]) when it consumed the key, else default actions. No
@@ -267,7 +282,12 @@ impl WebKeyHooks {
     /// hook is registered.
     pub(crate) fn run(&self, surface: SurfaceId, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
         if self.is_empty() {
-            return Self::app_consumed(key, &key.cx, app());
+            let outcome = Self::app_consumed(key, &key.cx, app());
+            return if key.cx.prevent_default && !outcome.prevents_default() {
+                Disposition::ConsumedPreventDefault
+            } else {
+                outcome
+            };
         }
         let mut batch = std::mem::take(&mut *self.batch.borrow_mut());
         key.write(surface, &mut batch);
@@ -280,17 +300,23 @@ impl WebKeyHooks {
                 _ => DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx),
             };
         }
+        if cx.prevent_default && !outcome.prevents_default() {
+            outcome = Disposition::ConsumedPreventDefault;
+        }
         *self.batch.borrow_mut() = batch;
         outcome
     }
 
     /// The outcome of a key down the app consumed: [`Disposition::ConsumedPreventDefault`] for a
-    /// close key ([`should_prevent_default_close_key`]), else [`Disposition::Consumed`];
+    /// close key ([`should_prevent_default_close_key`]) or when a pass-through interceptor marked
+    /// [`WebKeyContext::prevent_default`], else [`Disposition::Consumed`];
     /// [`Disposition::PassThrough`] when it did not (`unconsumed != Some(false)`).
     fn app_consumed(key: &WebKeyDown<'_>, cx: &WebKeyContext, unconsumed: Option<bool>) -> Disposition {
         if unconsumed != Some(false) {
             Disposition::PassThrough
-        } else if should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed) {
+        } else if cx.prevent_default
+            || should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed)
+        {
             Disposition::ConsumedPreventDefault
         } else {
             Disposition::Consumed
@@ -363,10 +389,12 @@ pub(crate) use wasm::attach_keydown;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
+    use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::Arc;
 
-    use nve_abi::{EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
-    use nve_tables::tables::{Interaction, TextInput};
+    use nve_abi::{EventFlags, InteractionEvent, NodeId, TimestampUs};
+    use nve_tables::tables::Interaction;
     use wasm_bindgen::JsCast;
 
     use super::{
@@ -374,12 +402,12 @@ mod wasm {
         is_text_like_input_type, routed_key_disposition, should_prevent_default_widget_key,
     };
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
-    use crate::events::{collect_ancestors, now_us, read_dom_input_value};
-    use crate::events_dom::EventSinks;
-    use crate::input_attrs::ImeCompositionGuard;
+    use crate::events::{collect_ancestors, now_us};
+    use crate::events_dom::{EventSinks, WebKeyBeforeAppCtx, WebRootEventSinks};
+    use crate::table_system::WebTableSystem;
 
     /// `(in_text_input, is_multiline_input)` for a keydown target.
-    fn text_input_kind(el: &web_sys::Element) -> (bool, bool) {
+    fn editable_control_kind(el: &web_sys::Element) -> (bool, bool) {
         if el.dyn_ref::<web_sys::HtmlTextAreaElement>().is_some() {
             return (true, true);
         }
@@ -414,27 +442,30 @@ mod wasm {
     pub(crate) fn attach_keydown(
         root: &web_sys::Element,
         sinks: &EventSinks,
-        ime: &Rc<ImeCompositionGuard>,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
         hooks: &Rc<WebKeyHooks>,
     ) -> Option<KeySurfaceRegistration> {
         let sinks = sinks.clone();
-        let ime = Rc::clone(ime);
+        let controls = Rc::clone(controls);
         let hooks = Rc::clone(hooks);
         let surface = Rc::new(root.clone());
         register_key_surface(root, move |ke, target, _bubbled| {
-            handle_routed_key(&surface, &sinks, &ime, &hooks, &ke, target.dyn_into().ok())
+            handle_routed_key(&surface, &sinks, &controls, &hooks, &ke, target.dyn_into().ok())
         })
     }
 
     fn handle_routed_key(
         surface: &Rc<web_sys::Element>,
         sinks: &EventSinks,
-        ime: &ImeCompositionGuard,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
         hooks: &Rc<WebKeyHooks>,
         ke: &web_sys::KeyboardEvent,
         el: Option<web_sys::Element>,
     ) -> u8 {
-        if ime.should_suppress_keydown(ke.is_composing(), ke.key_code()) {
+        if ke.is_composing()
+            || ke.key_code() == super::IME_PROCESS_KEY_CODE
+            || controls.borrow().iter().any(|s| s.is_composing())
+        {
             return crate::document_host::KEY_CONSUMED;
         }
         sinks.flush_native_changes();
@@ -442,7 +473,7 @@ mod wasm {
         let chain = el.as_ref().map(|e| collect_ancestors(e, r)).unwrap_or_default();
         let (key, code) = (ke.key(), ke.code());
         let (in_text_input, is_multiline_input) =
-            el.as_ref().map_or((false, false), text_input_kind);
+            el.as_ref().map_or((false, false), editable_control_kind);
         let owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
         let down = WebKeyDown {
             key: &key,
@@ -464,12 +495,13 @@ mod wasm {
                 is_multiline_input,
                 owned_arrows,
                 close_request: false,
+                prevent_default: false,
                 surface_root: Some(Rc::clone(surface)),
             },
         };
         let ev: &web_sys::Event = ke.as_ref();
         let disposition = hooks.run(sinks.surface_id.get(), &down, || {
-            app_key_down(ev, el.as_ref(), r, &chain, sinks, &down)
+            app_key_down(ev, el.as_ref(), r, &chain, sinks, controls, &down)
         });
         if disposition.prevents_default() {
             ke.prevent_default();
@@ -477,41 +509,36 @@ mod wasm {
         routed_key_disposition(disposition, ke.default_prevented())
     }
 
-    /// The app's part of a live key down: Enter-submit on a text `<input>`, the shortcut /
-    /// widget `preventDefault()` rules and the app's `KeyDown`. Returns whether the app left it
-    /// unconsumed (`None`: not reported).
-    fn app_key_down(ev: &web_sys::Event, el: Option<&web_sys::Element>, root: &web_sys::Element, chain: &[(NodeId, web_sys::Element)], sinks: &EventSinks, down: &WebKeyDown<'_>) -> Option<bool> {
+    /// The app's part of a live key down: pre-app control hooks, widget `preventDefault()` rules,
+    /// and the app's `KeyDown`. Returns whether the app left it unconsumed (`None`: not reported).
+    fn app_key_down(
+        ev: &web_sys::Event,
+        el: Option<&web_sys::Element>,
+        root: &web_sys::Element,
+        chain: &[(NodeId, web_sys::Element)],
+        sinks: &EventSinks,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+        down: &WebKeyDown<'_>,
+    ) -> Option<bool> {
         let flags = down.flags();
-        let command = flags.meta() || flags.ctrl() || flags.alt();
-        if down.key == "Enter"
-            && !command
-            && !down.is_composing
-            && let Some(target_el) = el
-            && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some()
-            && let Some(&(submit_id, _)) = sinks.find(chain, |st, id| st.listens::<TextInput>(id, TextInputEvent::Submit))
-        {
-            ev.prevent_default();
-            let value = read_dom_input_value(target_el);
-            sinks.emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
-            return Some(false);
+        let plugins: Vec<Arc<dyn WebTableSystem>> = controls.borrow().clone();
+        if !plugins.is_empty() {
+            let mut ctx = WebKeyBeforeAppCtx {
+                ev,
+                target: el,
+                chain,
+                sinks: WebRootEventSinks {
+                    inner: sinks.clone(),
+                },
+                down,
+            };
+            for sys in &plugins {
+                if sys.handle_key_before_app(&mut ctx) {
+                    return Some(false);
+                }
+            }
         }
 
-        let shortcut_input = nve_tables::ShortcutInput {
-            key: down.key,
-            code: down.code,
-            key_code: down.key_code,
-            meta: flags.meta(),
-            ctrl: flags.ctrl(),
-            shift: flags.shift(),
-            alt: flags.alt(),
-            repeat: down.repeat,
-            is_composing: down.is_composing,
-            in_text_input: down.in_text_input,
-        };
-        let shortcut_prevent = {
-            let st = sinks.state.borrow();
-            st.matches_prevent_default_shortcut(&shortcut_input, st.platform_key_style)
-        };
         let key_hit =
             sinks.find(chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
         let nearest_summary_matches = key_hit.is_some_and(|(_, key_el)| {
@@ -536,7 +563,7 @@ mod wasm {
             down.cx.owned_arrows,
             key_hit.is_some(),
         );
-        if shortcut_prevent || widget_prevent {
+        if widget_prevent {
             ev.prevent_default();
         }
         let target_id = key_hit.or_else(|| chain.first()).map_or(NodeId::ROOT, |&(id, _)| id);

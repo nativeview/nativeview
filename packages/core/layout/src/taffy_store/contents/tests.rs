@@ -2,9 +2,7 @@
 
 use super::super::hoisted_tests::{assert_matches_fresh_layout, layout_once};
 use crate::TaffyStoreLayout;
-use nve_tables::tables::{
-    Display, FlexDirection, InputKind, Layout, Overflow, Position, TextInput, Visual,
-};
+use nve_tables::tables::{Display, FlexDirection, Layout, Overflow, Position, Visual};
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
 
@@ -274,12 +272,12 @@ fn absolute_or_fixed_position_on_a_contents_node_keeps_its_subtree_in_flow() {
 }
 
 #[test]
-fn a_hidden_text_input_is_display_none_not_contents() {
+fn display_none_overrides_contents_and_re_flattens_when_restored() {
     let mut f = fixture();
     let [a, b, d, e] = f.leaves;
     let c2 = f.c2;
     commit_frame(&mut f, |tx| {
-        tx.edit::<TextInput>(c2).input_kind(InputKind::Hidden);
+        tx.edit::<Layout>(c2).display(Display::None);
     });
     assert!(!nve_tables::tables::is_display_contents(&f.store, c2));
     // `c2` is now a (hidden) box child itself; its child `d` is never flattened into `row`.
@@ -287,7 +285,7 @@ fn a_hidden_text_input_is_display_none_not_contents() {
     assert_eq!(rect(&f.layout, e), at(120.0, 10.0, 40.0, 20.0));
 
     commit_frame(&mut f, |tx| {
-        tx.edit::<TextInput>(c2).input_kind(InputKind::Text);
+        tx.edit::<Layout>(c2).display(Display::Contents);
     });
     assert_eq!(f.layout.box_children.get(&f.store, f.row), &[a, b, d, e]);
     assert_eq!(rect(&f.layout, d), at(120.0, 10.0, 70.0, 20.0));

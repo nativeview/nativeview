@@ -244,10 +244,92 @@ const _: () = {
     assert!(<Typography as nve_store::NveTable>::DESC.words() == 10);
 };
 
+/// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
+/// rows up the ancestor chain using `InheritedTable` explicit-field bits (0-alloc).
+#[inline]
+pub fn resolve_inherited_font_explicit(
+    store: &nve_store::NodeStore,
+    id: nve_store::NodeId,
+) -> (Option<f32>, Option<u16>) {
+    use nve_store::NveTable;
+    let size_bit = Typography::FONT_SIZE.explicit_mask();
+    let weight_bit = Typography::FONT_WEIGHT.explicit_mask();
+    let mut font_size = None;
+    let mut font_weight = None;
+    let mut cur = Some(id);
+    for _ in 0..nve_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        if let Some(words) = store.words(n, Typography::slot()) {
+            let explicit = words.first().copied().unwrap_or(0);
+            if (explicit & (size_bit | weight_bit)) != 0
+                && let Some(row) = store.try_row::<Typography>(n)
+            {
+                if font_size.is_none() && (explicit & size_bit) != 0 {
+                    let s = row.font_size();
+                    if s.is_finite() && s > 0.0 {
+                        font_size = Some(s);
+                    }
+                }
+                if font_weight.is_none() && (explicit & weight_bit) != 0 {
+                    let w = row.font_weight();
+                    if w > 0 {
+                        font_weight = Some(w);
+                    }
+                }
+                if font_size.is_some() && font_weight.is_some() {
+                    break;
+                }
+            }
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    (font_size, font_weight)
+}
+
+/// Resolves inherited `(font_size, font_weight)` for `id`, falling back to
+/// `(default_font_size, default_font_weight)` when neither `id` nor any ancestor sets them.
+#[inline]
+pub fn resolve_inherited_font(
+    store: &nve_store::NodeStore,
+    id: nve_store::NodeId,
+    default_font_size: f32,
+    default_font_weight: u16,
+) -> (f32, u16) {
+    let (fs, fw) = resolve_inherited_font_explicit(store, id);
+    (
+        fs.unwrap_or(default_font_size),
+        fw.unwrap_or(default_font_weight),
+    )
+}
+
+/// Resolves a plugin's font size against an already-computed scene `resolved_size`: keeps explicit
+/// store `Typography::FONT_SIZE` or non-default state-rule overrides, otherwise falls back to
+/// `default_font_size` (e.g. `14.0`).
+#[inline]
+pub fn resolve_inherited_font_or_override(
+    store: &nve_store::NodeStore,
+    id: nve_store::NodeId,
+    resolved_size: f32,
+    default_font_size: f32,
+) -> f32 {
+    if resolve_inherited_font_explicit(store, id).0.is_some()
+        || (resolved_size - 16.0).abs() > f32::EPSILON
+    {
+        resolved_size
+    } else {
+        default_font_size
+    }
+}
+
 /// Text run content. Presence makes a node a text leaf (DOM inline text, `UILabel`, measured
 /// leaf in layout).
 #[derive(NveTable)]
-#[nve_table(name = "nve.text", storage = "sparse", flags = "publish|inline_context", priority = 10)]
+#[nve_table(
+    name = "nve.text",
+    storage = "sparse",
+    flags = "publish | inline_context | inherits_typography",
+    priority = 10
+)]
 pub struct TextContent {
     #[effect(measure, paint, semantics)]
     pub text: Str,

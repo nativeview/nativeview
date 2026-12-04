@@ -19,6 +19,8 @@ dependencies:
     path: ../../../backends/flutter
   nve_host:
     path: ../../../core/host-dart
+  nve_media_fit:
+    path: ../../media-fit/dart
 
 dev_dependencies:
   flutter_test:

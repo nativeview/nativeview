@@ -18,8 +18,8 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
 use super::graphics::draw_rounded_rect_gradient;
 use super::primitives::{
-    apply_clip, draw_border_rrect, draw_fill_rrect, draw_image_cached, draw_shadow_cached,
-    draw_text_cached, FramePaints,
+    apply_clip, draw_border_rrect, draw_fill_rrect, draw_shadow_cached, draw_text_cached,
+    FramePaints,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
@@ -81,6 +81,24 @@ impl SkiaCanvasRenderer {
         self.caches.borrow_mut().evict_gpu_entries();
     }
 
+    /// Inspects a direct-paint plugin's per-presenter [`crate::DirectPluginCache`] by table slot.
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        self.caches.borrow().inspect_direct_cache(slot, f)
+    }
+
+    /// Mutably inspects a direct-paint plugin's per-presenter [`crate::DirectPluginCache`] by table slot.
+    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        self.caches.borrow_mut().inspect_direct_cache_mut(slot, f)
+    }
+
 
     /// Trims renderer caches (GPU textures, image/plugin caches, text blobs) according to `level`,
     /// preserving zero-copy mmap base typefaces.
@@ -137,7 +155,6 @@ impl SkiaCanvasRenderer {
             &self.text_engine,
             &mut caches,
             scale_factor,
-            None,
             plugins,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             None,
@@ -161,7 +178,6 @@ impl SkiaCanvasRenderer {
             &self.text_engine,
             &mut caches,
             scale_factor,
-            None,
             plugins,
             direct_context,
         );
@@ -176,8 +192,6 @@ impl SkiaCanvasRenderer {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         mut direct_context: Option<&mut DirectContext>,
     ) {
-        // One epoch per painted frame: newly visible images preempt scrolled-past decode jobs.
-        crate::ImageCache::shared().advance_frame_epoch();
         let scale = sanitize_scale_factor(scale_factor);
         let saved = canvas.save();
         if (scale - 1.0).abs() > f32::EPSILON {
@@ -190,7 +204,8 @@ impl SkiaCanvasRenderer {
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         let context_tag = 0u32;
         if let Some((_, registry)) = plugins {
-            caches.plugins.forget_removed_nodes(registry.removed_nodes());
+            registry.begin_frame();
+            caches.forget_removed_nodes(registry.removed_nodes());
         }
         caches.external_textures.begin_frame();
 
@@ -351,36 +366,6 @@ impl SkiaCanvasRenderer {
                         paragraph,
                     );
                 }
-                PaintOp::DrawImage {
-                    rect,
-                    radius,
-                    src,
-                    fit,
-                    sampling,
-                    resolved,
-                } => {
-                    draw_image_cached(
-                        canvas,
-                        &mut caches,
-                        &paints.image,
-                        *rect,
-                        *radius,
-                        src,
-                        *resolved,
-                        *fit,
-                        *sampling,
-                        scale,
-                        nve_store::ResourceId::NONE,
-                        plugins.as_ref().map(|p| p.0),
-                        context_tag,
-                        #[cfg(any(
-                            feature = "skia-metal",
-                            feature = "skia-vulkan",
-                            feature = "skia-d3d"
-                        ))]
-                        direct_context.as_deref_mut(),
-                    );
-                }
                 PaintOp::PluginBeforeBorders {
                     node_id,
                     rect,
@@ -401,7 +386,8 @@ impl SkiaCanvasRenderer {
                         } else {
                             crate::table_system::SkiaPaintPhase::Foreground
                         };
-                        crate::gpu::external_texture::draw_plugin_op(
+                        let (font_size, font_weight) = nve_tables::tables::resolve_inherited_font(plugins.0, *node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT);
+                        crate::gpu::plugin::direct::draw_plugin_op(
                             canvas,
                             &self.font_mgr,
                             &self.text_engine,
@@ -412,7 +398,10 @@ impl SkiaCanvasRenderer {
                             phase,
                             *rect,
                             *radius,
+                            scale,
                             *inherited_text_color,
+                            font_size,
+                            font_weight,
                             context_tag,
                             plugins,
                             #[cfg(any(

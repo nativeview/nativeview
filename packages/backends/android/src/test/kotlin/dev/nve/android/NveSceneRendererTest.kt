@@ -5,12 +5,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
-import dev.nve.host.ImageSource
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
@@ -62,13 +60,13 @@ class NveSceneRendererTest : RendererTestBase() {
     fun aNewSceneEpochDropsEveryViewAndItsState() {
         val first = scene(1, epoch = 0)
         apply(first)
-        val edit = view(first, 4) as EditText
+        val item = view(first, 4)
         val scroller = view(first, 6)
         apply(scene(2, epoch = 1))
         val again = scene(2, epoch = 1)
-        assertNotSame("same id, new epoch: a fresh view", edit, view(again, 4))
+        assertNotSame("same id, new epoch: a fresh view", item, view(again, 4))
         assertNotSame(scroller, view(again, 6))
-        assertTrue("old views left the tree", edit.parent == null && scroller.parent == null)
+        assertTrue("old views left the tree", item.parent == null && scroller.parent == null)
         assertEquals(1, renderer.contentRoot().childCount)
     }
 
@@ -298,25 +296,11 @@ class NveSceneRendererTest : RendererTestBase() {
         val visual = s.table(NveTables.Visual.KEY, NveTables.Visual.WORDS)
         s.set(visual, 5, NveTables.Visual.VISIBILITY, NveTables.Values.Visibility.HIDDEN).set(visual, 5, NveTables.Visual.OPACITY, 1f)
         apply(s)
-        assertFalse("interaction.disabled disables the EditText", view(s, 4).isEnabled)
+        assertFalse("interaction.disabled disables the view", view(s, 4).isEnabled)
         assertEquals(View.INVISIBLE, view(s, 5).visibility)
         val enabled = scene(2).also { it.dirty = intArrayOf(4) }
         apply(enabled)
         assertTrue(view(enabled, 4).isEnabled)
     }
 
-    @Test
-    fun dirtyResourcesRebindOnlyTheirViews() {
-        host.resources[9] = imageSourceBytes(1, byteArrayOf(1, 2, 3))
-        apply(scene(1))
-        assertEquals(listOf(9), host.resourceCalls)
-        apply(scene(2).also { it.dirty = intArrayOf(3) })
-        assertEquals("clean resources are not re-read", listOf(9), host.resourceCalls)
-        apply(scene(3).also { it.dirty = intArrayOf(); it.dirtyResources.add(9) })
-        assertEquals("a dirty id rebinds its image", listOf(9, 9), host.resourceCalls)
-        apply(scene(4).also { it.dirty = intArrayOf(); it.dirtyResources.add(11) })
-        assertEquals("unrelated dirty ids touch nothing", listOf(9, 9), host.resourceCalls)
-        apply(scene(5).also { it.dirty = intArrayOf(8); it.dirtyResources.add(9) })
-        assertEquals("a dirty image showing a dirty resource decodes once", listOf(9, 9, 9), host.resourceCalls)
-    }
 }

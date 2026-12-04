@@ -84,7 +84,35 @@ final class EventBatch {
       var p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0;
       var byteOff = 0, byteLen = 0;
 
-      if (e.table == nveTableCustom) {
+      final isGenericTable = e.isRawTable ||
+          (e.table != nveTableCustom && e.table != nveTableInteraction && e.table != nveTableScroll && e.table != nveTableLayout);
+      if (isGenericTable) {
+        final rp = e.rawPayload;
+        if (rp != null) {
+          if (rp.isNotEmpty) p0 = rp[0] & 0xFFFFFFFF;
+          if (rp.length > 1) p1 = rp[1] & 0xFFFFFFFF;
+          if (rp.length > 2) p2 = rp[2] & 0xFFFFFFFF;
+          if (rp.length > 3) p3 = rp[3] & 0xFFFFFFFF;
+          if (rp.length > 4) p4 = rp[4] & 0xFFFFFFFF;
+          if (rp.length > 5) p5 = rp[5] & 0xFFFFFFFF;
+        }
+        if (e.hasUtf8Text) {
+          final textLen = utf8EncodedLength(e.text);
+          flags |= nveEventFlagUtf8Bytes;
+          if (textLen > 0) {
+            byteOff = arena.length;
+            arena.writeUtf8(e.text, textLen);
+            byteLen = textLen;
+          }
+        } else {
+          final rawData = e.data;
+          if (rawData != null && rawData.isNotEmpty) {
+            byteOff = arena.length;
+            arena.writeBytes(rawData);
+            byteLen = rawData.length;
+          }
+        }
+      } else if (e.table == nveTableCustom) {
         final nameLen = utf8EncodedLength(e.name);
         final payloadBytes = e.data ?? (e.value != null ? DynamicValue.fromObject(e.value).bytes : null);
         final dataLen = payloadBytes?.length ?? 0;
@@ -121,14 +149,6 @@ final class EventBatch {
             ..writeUtf8(e.code, codeLen);
           byteLen = keyLen + codeLen;
         }
-      } else if (e.table == nveTableTextInput) {
-        final textLen = utf8EncodedLength(e.text);
-        flags |= nveEventFlagUtf8Bytes;
-        if (textLen > 0) {
-          byteOff = arena.length;
-          arena.writeUtf8(e.text, textLen);
-          byteLen = textLen;
-        }
       } else if (e.table == nveTableInteraction) {
         switch (NveInteractionEvent.fromCode(e.event)) {
           case NveInteractionEvent.press:
@@ -158,22 +178,6 @@ final class EventBatch {
         p1 = f32ToBits(e.y);
         p2 = f32ToBits(e.width);
         p3 = f32ToBits(e.height);
-      } else {
-        final rp = e.rawPayload;
-        if (rp != null) {
-          if (rp.isNotEmpty) p0 = rp[0] & 0xFFFFFFFF;
-          if (rp.length > 1) p1 = rp[1] & 0xFFFFFFFF;
-          if (rp.length > 2) p2 = rp[2] & 0xFFFFFFFF;
-          if (rp.length > 3) p3 = rp[3] & 0xFFFFFFFF;
-          if (rp.length > 4) p4 = rp[4] & 0xFFFFFFFF;
-          if (rp.length > 5) p5 = rp[5] & 0xFFFFFFFF;
-        }
-        final rawData = e.data;
-        if (rawData != null && rawData.isNotEmpty) {
-          byteOff = arena.length;
-          arena.writeBytes(rawData);
-          byteLen = rawData.length;
-        }
       }
 
       view
@@ -431,6 +435,7 @@ final class EventBatch {
         data: data,
         value: value,
         rawPayload: List<int>.unmodifiable(<int>[p0, p1, p2, p3, p4, p5]),
+        hasUtf8Text: hasUtf8 && !hasCustom && !hasInlineKey && !hasSplitKey,
       ));
     }
     return out;

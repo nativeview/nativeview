@@ -9,8 +9,7 @@ use nve_backend_skia::{
     StateStyleRule, StylePatchExt,
 };
 use nve_tables::tables::{
-    Display, InputKind, Interaction, Layout, StateRules, TextContent, TextInput, Transform,
-    Typography, Visual,
+    Display, Interaction, Layout, StateRules, TextContent, Transform, Typography, Visual,
 };
 use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -87,7 +86,7 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
 }
 
 #[test]
-fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
+fn display_none_node_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
@@ -104,11 +103,11 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<TextInput>(n)
-            .input_kind(InputKind::Hidden)
-            .value("secret");
+        tx.edit::<Layout>(n).display(Display::None);
         tx.edit::<Visual>(n).background(Rgba::rgb(255, 0, 0));
         tx.edit::<Interaction>(n)
+            .focusable(true)
+            .captures_text_keys(true)
             .listen(InteractionEvent::Press)
             .listen(InteractionEvent::Focus)
             .listen(InteractionEvent::Blur);
@@ -117,28 +116,28 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     };
     backend.commit(&store, &changes).unwrap();
 
-    let rect = backend.layout_of(hidden).expect("hidden input layout entry");
+    let rect = backend.layout_of(hidden).expect("hidden node layout entry");
     assert_eq!((rect.width, rect.height), (0.0, 0.0));
     assert_eq!(
         backend.scene().live_op_count(),
         0,
-        "InputKind::Hidden must emit 0 paint ops, got {:?}",
+        "Display::None must emit 0 paint ops, got {:?}",
         backend.materialize_display_list().ops
     );
     assert_eq!(backend.hit_test(&store, 1.0, 1.0), None);
     assert_eq!(backend.hit_test_interaction(&store, 1.0, 1.0), None);
-    assert!(!backend.is_text_input(&store, hidden));
     backend.set_focused_node(&store, Some(hidden));
     assert_eq!(backend.focused_node(), None);
 
-    // Mutating an already-focused visible input to Hidden automatically clears focus and paint ops.
+    // Mutating an already-focused visible control to Display::None clears focus and paint ops.
     let visible = {
         let mut tx = store.tx();
         let v = tx.create();
         tx.set_children(NodeId::ROOT, &[hidden, v]);
-        tx.edit::<TextInput>(v)
-            .input_kind(InputKind::Text)
-            .value("visible");
+        tx.edit::<Interaction>(v)
+            .focusable(true)
+            .captures_text_keys(true);
+        tx.edit::<Visual>(v).background(Rgba::rgb(20, 20, 20));
         tx.edit::<Layout>(v)
             .width(Length::points(180.0))
             .height(Length::points(36.0));
@@ -146,26 +145,24 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
         v
     };
     backend.commit(&store, &changes).unwrap();
-    assert!(backend.is_text_input(&store, visible));
     backend.set_focused_node(&store, Some(visible));
     assert_eq!(backend.focused_node(), Some(visible));
     assert!(backend.scene().live_op_count() > 0);
 
     {
         let mut tx = store.tx();
-        tx.edit::<TextInput>(visible).input_kind(InputKind::Hidden);
+        tx.edit::<Layout>(visible).display(Display::None);
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).unwrap();
     assert_eq!(backend.focused_node(), None);
-    assert!(!backend.is_text_input(&store, visible));
     assert_eq!(backend.scene().live_op_count(), 0);
     let vr = backend.layout_of(visible).expect("now-hidden layout");
     assert_eq!((vr.width, vr.height), (0.0, 0.0));
 }
 
 #[test]
-fn ancestor_display_none_clears_and_rejects_child_text_input_focus() {
+fn ancestor_display_none_clears_and_rejects_child_focus() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
@@ -181,27 +178,27 @@ fn ancestor_display_none_clears_and_rejects_child_text_input_focus() {
     let (container, child) = {
         let mut tx = store.tx();
         let parent = tx.create();
-        let input = tx.create();
+        let control = tx.create();
         tx.set_children(NodeId::ROOT, &[parent]);
-        tx.set_children(parent, &[input]);
+        tx.set_children(parent, &[control]);
         tx.edit::<Layout>(parent)
             .width(Length::points(220.0))
             .height(Length::points(60.0));
-        tx.edit::<TextInput>(input)
-            .input_kind(InputKind::Text)
-            .value("nested");
-        tx.edit::<Layout>(input)
+        tx.edit::<Interaction>(control)
+            .focusable(true)
+            .captures_text_keys(true);
+        tx.edit::<Layout>(control)
             .width(Length::points(180.0))
             .height(Length::points(36.0));
         tx.commit_into(&mut changes);
-        (parent, input)
+        (parent, control)
     };
     backend.commit(&store, &changes).unwrap();
 
     backend.set_focused_node(&store, Some(child));
     assert_eq!(backend.focused_node(), Some(child));
 
-    // Hiding the ancestor clears focus on the focused child TextInput during commit.
+    // Hiding the ancestor clears focus on the focused child during commit.
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(container).display(Display::None);
@@ -211,7 +208,7 @@ fn ancestor_display_none_clears_and_rejects_child_text_input_focus() {
     assert_eq!(
         backend.focused_node(),
         None,
-        "hiding an ancestor with Display::None must clear focus on child TextInput"
+        "hiding an ancestor with Display::None must clear focus on child"
     );
 
     // Direct set_focused_node on a child under a Display::None ancestor is also rejected.

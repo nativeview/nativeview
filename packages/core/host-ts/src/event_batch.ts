@@ -13,9 +13,9 @@ import {
   NVE_EVENT_FLAG_MOD_SHIFT, NVE_EVENT_FLAG_NO_BUBBLE, NVE_EVENT_FLAG_UTF8_BYTES, NVE_EVENT_INLINE_KEY_CAP,
   NVE_EVENT_LAYOUT, NVE_EVENT_SIZE,
   NVE_INTERACTION_EVENT, NVE_LAYOUT_EVENT, NVE_SCROLL_EVENT, NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT,
-  NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT, NVE_TEXT_INPUT_EVENT, RAW_EVENT_BYTES_LAYOUT,
+  NVE_TABLE_SCROLL, RAW_EVENT_BYTES_LAYOUT,
 } from './generated/nve_abi.generated.ts';
-import type { NveInteractionEvent, NveTextInputEvent } from './generated/nve_abi.generated.ts';
+import type { NveInteractionEvent } from './generated/nve_abi.generated.ts';
 import { Key64 } from './key64.ts';
 import { NODE_INDEX_MASK, f32FromBits, f64FromBits, isIntIn } from './table_reader.ts';
 import { UTF8_DECODER, isValidUtf8, requireWellFormed } from './utf8.ts';
@@ -380,6 +380,13 @@ export class EventBatchBuilder {
     this.pushSealedPair(table, surface, node, timestamp, eventId, ((flags & ~INTERNAL_FRAMING_MASK) | NVE_EVENT_FLAG_UTF8_BYTES) >>> 0, payload, encoded, EMPTY_BYTES);
   }
 
+  pushTableEventText(
+    table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
+    payload: readonly [number, number, number, number, number, number] = ZERO_PAYLOAD, text = '',
+  ): void {
+    this.pushEventText(table, surface, node, timestamp, eventId, flags, payload, text);
+  }
+
   pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
     this.pushTableEvent(NVE_TABLE_INTERACTION, surface, node, timestamp, NVE_INTERACTION_EVENT.PRESS, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
   }
@@ -424,15 +431,6 @@ export class EventBatchBuilder {
   }
   pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void {
     this.pushTableEvent(NVE_TABLE_INTERACTION, surface, node, timestamp, NVE_INTERACTION_EVENT.WHEEL, flags, [f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0]);
-  }
-  pushTextChange(surface: number, node: number, timestamp: Key64, text: string): void {
-    this.pushEventText(NVE_TABLE_TEXT_INPUT, surface, node, timestamp, NVE_TEXT_INPUT_EVENT.CHANGE, 0, ZERO_PAYLOAD, text);
-  }
-  pushSubmit(surface: number, node: number, timestamp: Key64, text: string): void {
-    this.pushEventText(NVE_TABLE_TEXT_INPUT, surface, node, timestamp, NVE_TEXT_INPUT_EVENT.SUBMIT, 0, ZERO_PAYLOAD, text);
-  }
-  pushComposition(surface: number, node: number, timestamp: Key64, event: NveTextInputEvent, text: string): void {
-    this.pushEventText(NVE_TABLE_TEXT_INPUT, surface, node, timestamp, event, 0, ZERO_PAYLOAD, text);
   }
   pushScroll(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
     this.pushTableEvent(NVE_TABLE_SCROLL, surface, node, timestamp, NVE_SCROLL_EVENT.SCROLL, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0]);

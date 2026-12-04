@@ -7,11 +7,13 @@ use std::fmt::Write as _;
 use nve_abi::{EventBatchBuf, EventSet, InteractionEvent, ScrollEvent};
 use nve_backend_web::WebBackend;
 use nve_canvas::Canvas;
+use nve_linking::Link;
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaRole, BoxShadow, BoxShadows, DebugId, FlexDirection,
-    FlexWrap, Interaction, Layout, Link, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    PointerCaptureMode, Position, Scroll, TextAlign, TextContent, TextInput, Typography, Visual,
+    FlexWrap, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    PointerCaptureMode, Position, Scroll, TextAlign, TextContent, Typography, Visual,
 };
+use nve_text_input::TextInput;
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_web_html::{

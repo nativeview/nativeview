@@ -13,7 +13,7 @@
 
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
-#include <nve/progress/nve_progress_tables.generated.h>
+#include <nve/progress/paint_state.hpp>
 
 namespace nve::progress::windows {
 
@@ -31,20 +31,7 @@ concept JsonSink = requires(S& s, std::string_view sv, int64_t i, double d, bool
   s.boolean(b);
 };
 
-/// Decoded `nve.progress` row.
-struct ProgressData {
-  float value = 0.0f;
-  float total = 1.0f;
-  bool indeterminate = false;
-  bool counts_down = false;
-  int64_t timer_start_s = 0;
-  int64_t timer_end_s = 0;
-  std::optional<host::Rgba> tint;
-
-  [[nodiscard]] constexpr bool has_timer_interval() const noexcept {
-    return !indeterminate && timer_end_s > timer_start_s;
-  }
-};
+using ProgressData = nve::progress::ProgressEntry;
 
 /// `nve.progress` table reader bound to one `SceneReader`.
 class ProgressTable {
@@ -69,33 +56,7 @@ class ProgressTable {
   host::BoundTable table_;
 };
 
-/// Computes the resolved progress fraction in `[0.0f, 1.0f]` at `effective_epoch_s`, or `nullopt`
-/// when indeterminate — matching `nve_progress::Progress::compute_fraction` with overflow-safe
-/// unsigned `uint64_t` span math (portable across Clang/GCC/MSVC with zero `__int128`).
-[[nodiscard]] inline std::optional<float> compute_fraction(const ProgressData& data,
-                                                           int64_t effective_epoch_s) noexcept {
-  if (data.indeterminate) return std::nullopt;
-  float frac = 0.0f;
-  if (data.timer_end_s > data.timer_start_s) {
-    const uint64_t span = static_cast<uint64_t>(data.timer_end_s) - static_cast<uint64_t>(data.timer_start_s);
-    uint64_t elapsed = 0u;
-    if (effective_epoch_s >= data.timer_end_s) {
-      elapsed = span;
-    } else if (effective_epoch_s > data.timer_start_s) {
-      elapsed = static_cast<uint64_t>(effective_epoch_s) - static_cast<uint64_t>(data.timer_start_s);
-    }
-    frac = static_cast<float>(static_cast<double>(elapsed) / static_cast<double>(span));
-  } else {
-    if (!std::isfinite(data.value) || !std::isfinite(data.total) || data.total <= 0.0f) {
-      return 0.0f;
-    }
-    const double raw = static_cast<double>(data.value) / static_cast<double>(data.total);
-    const double clamped = raw < 0.0 ? 0.0 : (raw > 1.0 ? 1.0 : raw);
-    frac = static_cast<float>(clamped);
-  }
-  const float resolved = data.counts_down ? (1.0f - frac) : frac;
-  return resolved == 0.0f ? 0.0f : resolved;
-}
+using nve::progress::compute_fraction;
 
 /// Explicit `0..100` Adaptive Cards column weights resolved from one `ProgressData` row.
 struct ProgressWeights {

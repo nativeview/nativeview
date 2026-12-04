@@ -13,9 +13,11 @@ import 'package:nve_host/nve_host.dart';
 import 'canvas_semantics.dart';
 import 'nve_canvas_controller.dart';
 import 'scene_painter.dart';
+import 'scene_tree.dart';
+import 'table_overlay.dart';
 
 class NveCanvasView extends StatefulWidget {
-  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.autofocus = false})
+  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
 
   final NveCanvasController controller;
@@ -26,6 +28,8 @@ class NveCanvasView extends StatefulWidget {
   /// Module table / layer painters installed on the view-owned [NveScenePainter] (auto-disposed).
   final List<NveTablePainter>? tablePainters;
   final List<NveTableLayerPainter>? layerPainters;
+  /// Pluggable interactive Flutter widget overlays mounted over the canvas for matching tables.
+  final List<NveTableOverlay<NveOverlayNodeSnapshot>>? overlays;
   /// Takes keyboard focus on first build (a press on the canvas always takes it).
   final bool autofocus;
 
@@ -40,9 +44,62 @@ class NveCanvasView extends StatefulWidget {
 /// request).
 class _NveCanvasViewState extends State<NveCanvasView> {
   final FocusNode _focus = FocusNode(debugLabel: 'NveCanvasView');
+  final NveTreeWalk _overlayWalk = NveTreeWalk();
+  NveOverlayCapture _captured = NveOverlayCapture.empty;
+  bool _listening = false;
+
+  bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncOverlayListener(null);
+    _captureOverlays();
+  }
+
+  @override
+  void didUpdateWidget(covariant NveCanvasView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncOverlayListener(oldWidget.controller);
+    _captureOverlays();
+  }
+
+  void _syncOverlayListener(NveCanvasController? previous) {
+    final want = _hasOverlays;
+    if (_listening && (previous != null && !identical(previous, widget.controller) || !want)) {
+      (previous ?? widget.controller).removeListener(_onOverlayFrame);
+      _listening = false;
+    }
+    if (want && !_listening) {
+      widget.controller.addListener(_onOverlayFrame);
+      _listening = true;
+    }
+  }
+
+  void _captureOverlays() {
+    final overlays = widget.overlays;
+    if (overlays == null || overlays.isEmpty || widget.controller.isDisposed) {
+      _captured = NveOverlayCapture.empty;
+      return;
+    }
+    _captured = widget.controller.withTree(
+      (tree) => captureTableOverlays(tree, overlays, defaultFontFamily: widget.controller.defaultFontFamily, walk: _overlayWalk),
+    );
+  }
+
+  void _onOverlayFrame() {
+    if (!mounted) return;
+    final prev = _captured;
+    _captureOverlays();
+    if (!prev.sameAs(_captured)) setState(() {});
+  }
 
   @override
   void dispose() {
+    if (_listening) {
+      widget.controller.removeListener(_onOverlayFrame);
+      _listening = false;
+    }
     _focus.dispose();
     super.dispose();
   }
@@ -55,6 +112,47 @@ class _NveCanvasViewState extends State<NveCanvasView> {
     final consumed = c.forwardCloseKey(closeKeyEscape,
         code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
     return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  Widget _buildSurfaceWithOverlays(BuildContext context, NveCanvasController c) {
+    final surface = _NveCanvasSurface(
+      controller: c,
+      backgroundColor: widget.backgroundColor,
+      painter: widget.painter,
+      tablePainters: widget.tablePainters,
+      layerPainters: widget.layerPainters,
+      suppressedOverlayNodes: _captured.suppressedNodeIds.isEmpty ? null : _captured.suppressedNodeIds,
+      focusNode: _focus,
+    );
+    if (!_hasOverlays) return surface;
+    final epoch = _captured.sceneEpoch;
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.hardEdge,
+      children: <Widget>[
+        surface,
+        for (final entry in _captured.entries) _buildPositionedOverlay(context, c, epoch, entry),
+      ],
+    );
+  }
+
+  Widget _buildPositionedOverlay(BuildContext context, NveCanvasController c, int epoch, NveCapturedOverlay entry) {
+    final snap = entry.snapshot;
+    final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
+    final built = entry.overlay.buildErased(context, c, snap);
+    final clip = snap.clipRect;
+    if (clip == null) return Positioned.fromRect(key: key, rect: snap.rect, child: built);
+    return Positioned.fromRect(
+      key: key,
+      rect: clip,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.hardEdge,
+          children: <Widget>[Positioned.fromRect(rect: snap.rect.shift(-clip.topLeft), child: built)],
+        ),
+      ),
+    );
   }
 
   @override
@@ -76,29 +174,28 @@ class _NveCanvasViewState extends State<NveCanvasView> {
         autofocus: widget.autofocus,
         includeSemantics: false,
         onKeyEvent: _onKey,
-        child: _NveCanvasSurface(
-            controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter,
-            tablePainters: widget.tablePainters, layerPainters: widget.layerPainters, focusNode: _focus),
+        child: _buildSurfaceWithOverlays(context, c),
       ),
     );
   }
 }
 
 class _NveCanvasSurface extends LeafRenderObjectWidget {
-  const _NveCanvasSurface({required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, required this.focusNode});
+  const _NveCanvasSurface({required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, required this.focusNode});
 
   final NveCanvasController controller;
   final Color? backgroundColor;
   final NveScenePainter? painter;
   final List<NveTablePainter>? tablePainters;
   final List<NveTableLayerPainter>? layerPainters;
+  final Set<int>? suppressedOverlayNodes;
   final FocusNode focusNode;
 
   @override
   RenderNveCanvas createRenderObject(BuildContext context) => RenderNveCanvas(
         controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
         backgroundColor: backgroundColor, painter: painter, tablePainters: tablePainters,
-        layerPainters: layerPainters, focusNode: focusNode,
+        layerPainters: layerPainters, suppressedOverlayNodes: suppressedOverlayNodes, focusNode: focusNode,
       );
 
   @override
@@ -107,6 +204,7 @@ class _NveCanvasSurface extends LeafRenderObjectWidget {
       ..controller = controller
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
       ..backgroundColor = backgroundColor
+      ..suppressedOverlayNodes = suppressedOverlayNodes
       ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
       ..focusNode = focusNode;
   }
@@ -125,9 +223,10 @@ final class _Gesture {
 }
 
 class RenderNveCanvas extends RenderBox {
-  RenderNveCanvas({required NveCanvasController controller, double devicePixelRatio = 1, Color? backgroundColor, NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters, this.focusNode})
+  RenderNveCanvas({required NveCanvasController controller, double devicePixelRatio = 1, Color? backgroundColor, NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, this.focusNode})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
+        _suppressedOverlayNodes = suppressedOverlayNodes,
         _painter = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),
         _ownsPainter = painter == null;
 
@@ -137,6 +236,7 @@ class RenderNveCanvas extends RenderBox {
   NveCanvasController _controller;
   double _dpr;
   Color? _background;
+  Set<int>? _suppressedOverlayNodes;
 
   /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
   FocusNode? focusNode;
@@ -193,36 +293,41 @@ class RenderNveCanvas extends RenderBox {
   }
 
   /// Atomically updates the active painter configuration; owned painters update [tablePainters] /
-  /// [layerPainters] in place without discarding cached text layouts or decoded GPU images.
+  /// [layerPainters] in place without discarding cached text layouts.
   void configurePainter({NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) {
     assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
     final hadLayers = _painter.hasLayerPainters;
     if (painter == null && _ownsPainter) {
-      if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) { return; }
-      final prevLayers = _painter.layerPainters;
-      _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindLayerRepaintsFor(prevLayers, false); _bindLayerRepaints(true); }
+      if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) return;
+      final prevTables = _painter.tablePainters, prevLayers = _painter.layerPainters;
+      if (attached) _bindRepaintsFor(prevTables, prevLayers, false);
+      try {
+        _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
+      } catch (_) {
+        if (attached) _bindRepaintsFor(prevTables, prevLayers, true);
+        rethrow;
+      }
+      if (attached) _bindRepaints(true);
     } else {
-      if (painter != null && identical(painter, _painter)) { return; }
+      if (painter != null && identical(painter, _painter)) return;
       final next = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindLayerRepaints(false); }
-      if (_ownsPainter) { _painter.dispose(); }
+      if (attached) _bindRepaints(false);
+      if (_ownsPainter) _painter.dispose();
       _painter = next;
       _ownsPainter = painter == null;
-      if (attached) { _bindLayerRepaints(true); }
+      if (attached) _bindRepaints(true);
     }
-    if (_painter.hasLayerPainters != hadLayers) { markNeedsCompositingBitsUpdate(); }
+    if (_painter.hasLayerPainters != hadLayers) markNeedsCompositingBitsUpdate();
     markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
-  void _bindLayerRepaints(bool listen) => _bindLayerRepaintsFor(_painter.layerPainters, listen);
+  void _bindRepaints(bool listen) => _bindRepaintsFor(_painter.tablePainters, _painter.layerPainters, listen);
 
-  void _bindLayerRepaintsFor(List<NveTableLayerPainter> painters, bool listen) {
-    for (final lp in painters) {
-      if (lp.repaint case final r?) {
-        listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint);
-      }
-    }
+  void _bindRepaintsFor(List<NveTablePainter> tables, List<NveTableLayerPainter> layers, bool listen) {
+    void bind(Listenable? r) { if (r != null) listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint); }
+    for (final p in tables) { bind(p.repaint); }
+    for (final lp in layers) { bind(lp.repaint); }
   }
 
   set backgroundColor(Color? value) {
@@ -232,16 +337,23 @@ class RenderNveCanvas extends RenderBox {
     }
   }
 
+  set suppressedOverlayNodes(Set<int>? value) {
+    if (sameIntSet(_suppressedOverlayNodes, value)) return;
+    _suppressedOverlayNodes = value;
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _controller.addListener(_onFrame);
-    _bindLayerRepaints(true);
+    _bindRepaints(true);
   }
 
   @override
   void detach() {
-    _bindLayerRepaints(false);
+    _bindRepaints(false);
     _controller.removeListener(_onFrame);
     _gestures.clear();
     super.detach();
@@ -383,16 +495,15 @@ class RenderNveCanvas extends RenderBox {
       if (_controller.isDisposed) {
         return;
       }
-      void onImageLoaded() {
-        if (attached) {
-          markNeedsPaint();
-        }
-      }
       _controller.withTree((tree) => useLayers
           ? _painter.paintWithContext(ctx, tree, off,
-              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded)
+              resources: _controller.resources,
+              defaultFontFamily: _controller.defaultFontFamily,
+              suppressedNodes: _suppressedOverlayNodes)
           : _painter.paint(ctx.canvas, tree, off,
-              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded));
+              resources: _controller.resources,
+              defaultFontFamily: _controller.defaultFontFamily,
+              suppressedNodes: _suppressedOverlayNodes));
     });
   }
 
@@ -415,9 +526,10 @@ class RenderNveCanvas extends RenderBox {
     final c = _controller;
     final built = c.isDisposed
         ? const <SemanticsNode>[]
-        : c.withTree((tree) => _semantics.build(tree, Offset.zero & size, (id, center) {
-              c.dispatch([RuntimeEvent.press(id, center.dx, center.dy)]);
-            }));
+        : c.withTree((tree) => _semantics.build(tree, Offset.zero & size,
+              (id, center) => c.dispatch([RuntimeEvent.press(id, center.dx, center.dy)]),
+              tablePainters: _painter.tablePainters,
+              skipNodeIds: _suppressedOverlayNodes));
     node.updateWith(config: config, childrenInInversePaintOrder: [...children, ...built.reversed]);
   }
 }

@@ -91,25 +91,19 @@ void main() {
       expect(pixelAt(px, 100, 70, 10), _white, reason: 'opacity 0 skips the subtree');
     });
 
-    testWidgets('text and text-input placeholder use inherited typography', (tester) async {
+    testWidgets('text uses inherited typography', (tester) async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
       final label = b.node(const Rect.fromLTWH(0, 0, 100, 20), parent: root);
-      final input = b.node(const Rect.fromLTWH(0, 50, 100, 40), parent: root);
       _fill(b, root, packRgba(255, 255, 255));
       b
         ..explicit(typographyShape, root, [TypographyTable.color, TypographyTable.fontSize])
         ..bits(typographyShape, root, TypographyTable.color, packRgba(255, 0, 0))
         ..f32(typographyShape, root, TypographyTable.fontSize, 10)
-        ..str(textShape, label, TextTable.text, 'MM')
-        ..str(textInputShape, input, TextInputTable.placeholder, 'Search');
+        ..str(textShape, label, TextTable.text, 'MM');
       final px = (await tester.runAsync(() => _paint(b)))!;
       expect(pixelAt(px, 100, 3, 5), _red, reason: 'Ahem glyph box in the inherited color');
       expect(pixelAt(px, 100, 40, 5), _white, reason: 'two 10pt glyphs end at x = 20');
-      // Vertically centered: top = (40 - 10 * 1.35) / 2 = 13.25 → glyph rows 63..73.
-      expect(pixelAt(px, 100, 3, 58), _white);
-      final (r, g, bl, _) = pixelAt(px, 100, 3, 68);
-      expect((r, g, bl) != (255, 255, 255) && bl > r, isTrue, reason: 'placeholder slate color ($r,$g,$bl)');
     });
 
     testWidgets('multi-run paragraph paints per-run colors and skips inline children as boxes', (tester) async {
@@ -343,111 +337,6 @@ void main() {
       painter.dispose();
     });
 
-    testWidgets('inline encoded image bytes (ImageSrc::EncodedBytes) decode and paint', (tester) async {
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final img = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
-      final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
-      b
-        ..bits(imageShape, img, ImageTable.src, 9)
-        ..bits(imageShape, img, ImageTable.fit, NveImageFit.fill);
-      final png = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
-      final resources = _Resources({9: (imageSrcResourceKind, _imageSrcBytes(1, png))});
-      final painter = NveScenePainter();
-      var decoded = 0;
-      await tester.runAsync(() async {
-        final first = await rasterize(100, 100,
-            (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: resources, onImageLoaded: () => decoded++));
-        expect(pixelAt(first, 100, 20, 20).$4, 0, reason: 'decode pending on the first paint');
-        for (var i = 0; i < 50 && decoded == 0; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-        expect(decoded, 1);
-        final second = await rasterize(100, 100,
-            (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: resources, onImageLoaded: () => decoded++));
-        expect(pixelAt(second, 100, 20, 20), _blue);
-        expect(painter.imageCache.length, 1);
-      });
-      expect(decoded, 1, reason: 'one decode, one callback across paints');
-      painter.dispose();
-    });
-
-    testWidgets('a resource id rewritten with equal-length bytes re-decodes; failures do not stick', (tester) async {
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final img = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
-      final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
-      b
-        ..bits(imageShape, img, ImageTable.src, 9)
-        ..bits(imageShape, img, ImageTable.fit, NveImageFit.fill);
-      Uint8List payload(Uint8List encoded) => _imageSrcBytes(1, encoded);
-      final blue = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
-      final green = makeSolidPngBytes(0, 255, 0, width: 4, height: 4);
-      expect(green.length, blue.length, reason: 'same byte length: an (id, length) key would collide');
-      final resources = _Resources({9: (imageSrcResourceKind, payload(Uint8List.fromList(List<int>.filled(blue.length, 7))))});
-      final painter = NveScenePainter();
-      var decoded = 0;
-      await tester.runAsync(() async {
-        Future<(int, int, int, int)> paintFrame(int frame, List<int> dirty, {int epoch = 0}) async {
-          final tree = b.tree(frameId: Key64(frame, 0), dirtyResources: dirty, sceneEpoch: epoch);
-          final before = decoded;
-          await rasterize(100, 100,
-              (canvas) => painter.paint(canvas, tree, Offset.zero, resources: resources, onImageLoaded: () => decoded++));
-          // Settle the decode the first paint may have started (a failing one never calls back).
-          for (var j = 0; j < 30 && decoded == before; j++) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          final px = await rasterize(100, 100,
-              (canvas) => painter.paint(canvas, tree, Offset.zero, resources: resources, onImageLoaded: () => decoded++));
-          return pixelAt(px, 100, 20, 20);
-        }
-
-        expect((await paintFrame(1, [])).$4, 0, reason: 'garbage bytes fail to decode');
-        resources.map[9] = (imageSrcResourceKind, payload(blue));
-        expect(await paintFrame(2, [9]), _blue, reason: 'rewritten id decodes despite the earlier failure');
-        resources.map[9] = (imageSrcResourceKind, payload(green));
-        expect(await paintFrame(3, [9]), _green, reason: 'equal-length rewrite re-decodes');
-        expect(painter.imageCache.length, 1, reason: 'the superseded decode was evicted on invalidation');
-        expect(await paintFrame(4, []), _green, reason: 'clean frame keeps the decode');
-        resources.map[9] = (imageSrcResourceKind, payload(blue));
-        expect(await paintFrame(6, []), _blue, reason: 'frame gap (missed dirty list) re-decodes');
-        resources.map[9] = (imageSrcResourceKind, payload(green));
-        expect(await paintFrame(7, [], epoch: 1), _green, reason: 'new scene epoch re-decodes');
-      });
-      painter.dispose();
-    });
-
-    testWidgets('a painter shared by two sessions never aliases their resource ids', (tester) async {
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final img = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
-      final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
-      b
-        ..bits(imageShape, img, ImageTable.src, 9)
-        ..bits(imageShape, img, ImageTable.fit, NveImageFit.fill);
-      Uint8List payload(Uint8List encoded) => _imageSrcBytes(1, encoded);
-      // Same resource id, same epoch, consecutive frame ids: only the source tells them apart.
-      final a = _Resources({9: (imageSrcResourceKind, payload(makeSolidPngBytes(0, 0, 255, width: 4, height: 4)))});
-      final other = _Resources({9: (imageSrcResourceKind, payload(makeSolidPngBytes(0, 255, 0, width: 4, height: 4)))});
-      final painter = NveScenePainter();
-      await tester.runAsync(() async {
-        Future<(int, int, int, int)> paintWith(_Resources r, int frame) async {
-          final tree = b.tree(frameId: Key64(frame, 0));
-          var done = false;
-          await rasterize(100, 100, (c) => painter.paint(c, tree, Offset.zero, resources: r, onImageLoaded: () => done = true));
-          for (var j = 0; j < 30 && !done; j++) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          return pixelAt(await rasterize(100, 100, (c) => painter.paint(c, tree, Offset.zero, resources: r)), 100, 20, 20);
-        }
-
-        expect(await paintWith(a, 1), _blue);
-        expect(await paintWith(other, 2), _green, reason: 'a following frame of another source is not a follow-up');
-        expect(await paintWith(a, 3), _blue);
-      });
-      painter.dispose();
-    });
-
     test('a throwing table painter leaves the canvas balanced', () {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 10, 10));
@@ -464,55 +353,24 @@ void main() {
       recorder.endRecording().dispose();
     });
 
-    test('image source payloads decode', () {
-      expect((decodeImageSource(_imageSrcBytes(0, 'https://x/a.png'.codeUnits)) as NveImageUrl).uri, 'https://x/a.png');
-      expect((decodeImageSource(_imageSrcBytes(0, [])) as NveImageUrl).uri, '', reason: 'empty URL is valid');
-      expect((decodeImageSource(_imageSrcBytes(1, [1, 2, 3])) as NveImageBytes).bytes, [1, 2, 3]);
-      expect((decodeImageSource(_imageSrcBytes(1, [])) as NveImageBytes).bytes, isEmpty,
-          reason: 'empty EncodedBytes [1, 0] decodes as valid empty NveImageBytes');
-      expect(decodeImageSource(_imageSrcBytes(2, [1])), isNull, reason: 'unknown tag');
-      expect(decodeImageSource(_imageSrcBytes(0, [0xC3])), isNull, reason: 'invalid UTF-8');
-      final badPadBytes = Uint8List.fromList(_imageSrcBytes(1, [1, 2, 3]))..[11] = 1;
-      expect(decodeImageSource(badPadBytes), isNull, reason: 'non-zero pad byte (EncodedBytes)');
-      final badPadUrl = Uint8List.fromList(_imageSrcBytes(0, [0x61]))..[10] = 1;
-      expect(decodeImageSource(badPadUrl), isNull, reason: 'non-zero pad byte (Url)');
-      expect(decodeImageSource(Uint8List.fromList([0, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0])), isNull, reason: 'truncated');
-      expect(decodeImageSource(Uint8List.fromList([..._imageSrcBytes(0, [0x61]), 0, 0, 0, 0])), isNull,
-          reason: 'trailing bytes');
-      expect(decodeImageSource(Uint8List.fromList([0, 1, 0, 0, 0, 0x61])), isNull, reason: 'legacy 5-byte layout');
-      expect(decodeImageSource(Uint8List(0)), isNull);
+    test('updatePainters and dispose follow consistent table painter ownership', () {
+      final log = <String>[];
+      final a = _RecordingPainter('a', log);
+      final b = _RecordingPainter('b', log);
+      final c = _RecordingPainter('c', log);
+      final owned = NveScenePainter(tablePainters: <NveTablePainter>[a, b]);
+      owned.updatePainters(tablePainters: <NveTablePainter>[b, c]);
+      expect(log, <String>['dispose:a'], reason: 'replaced painter disposed; retained painter kept');
+      owned.dispose();
+      expect(log, <String>['dispose:a', 'dispose:b', 'dispose:c']);
+
+      log.clear();
+      final borrowed = NveScenePainter(tablePainters: <NveTablePainter>[a], ownsTablePainters: false);
+      borrowed.updatePainters(tablePainters: <NveTablePainter>[b]);
+      borrowed.dispose();
+      expect(log, isEmpty, reason: 'caller-owned table painters are never disposed by NveScenePainter');
     });
 
-    test('FlatResource kind validation rejects mismatched kinds and skips empty EncodedBytes', () async {
-      final foreignKind = constId('nve.res.foreign_test');
-      final colliding = Uint8List.fromList([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
-      final bluePngSrc = _imageSrcBytes(1, makeSolidPngBytes(0, 0, 255, width: 4, height: 4));
-      final resources = _Resources({
-        1: (foreignKind, colliding),
-        2: (imageSrcResourceKind, colliding),
-        4: (foreignKind, bluePngSrc),
-        5: (imageSrcResourceKind, _imageSrcBytes(1, [])),
-      });
-      expect(resources.payload(1, expectedKind: imageSrcResourceKind), isNull,
-          reason: 'foreign payload rejected by ImageSrc lookup');
-      expect(resources.payload(2, expectedKind: foreignKind), isNull,
-          reason: 'ImageSrc payload rejected by foreign lookup');
-
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final badImage = b.node(const Rect.fromLTWH(50, 0, 50, 50), parent: root);
-      final emptyImage = b.node(const Rect.fromLTWH(0, 50, 50, 50), parent: root);
-      final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
-      b
-        ..bits(imageShape, badImage, ImageTable.src, 4)
-        ..bits(imageShape, emptyImage, ImageTable.src, 5);
-      final painter = NveScenePainter();
-      final px = await rasterize(100, 100, (c) => painter.paint(c, b.tree(), Offset.zero, resources: resources));
-      expect(pixelAt(px, 100, 75, 25).$4, 0, reason: 'ImageSrc bytes tagged with foreign kind must not paint image');
-      expect(pixelAt(px, 100, 25, 75).$4, 0, reason: 'empty EncodedBytes skips decoding cleanly');
-      expect(painter.imageCache.length, 0);
-      painter.dispose();
-    });
   });
 
   group('NveCanvasSemanticsAssembler', () {
@@ -521,7 +379,6 @@ void main() {
       final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
       final button = b.node(const Rect.fromLTWH(0, 0, 100, 40), parent: root);
       final heading = b.node(const Rect.fromLTWH(0, 40, 100, 40), parent: root);
-      final password = b.node(const Rect.fromLTWH(0, 80, 100, 40), parent: root);
       final hidden = b.node(const Rect.fromLTWH(100, 0, 100, 40), parent: root);
       final hiddenKid = b.node(const Rect.fromLTWH(100, 0, 100, 40), parent: hidden);
       final clipper = b.node(const Rect.fromLTWH(100, 100, 50, 50), parent: root);
@@ -537,9 +394,6 @@ void main() {
         ..optBits(a11yShape, heading, AccessibilityTable.role, NveAriaRole.heading)
         ..optBits(a11yShape, heading, AccessibilityTable.live, NveAriaLive.off)
         ..str(textShape, heading, TextTable.text, 'Settings')
-        ..str(textInputShape, password, TextInputTable.value, 'héllo')
-        ..bits(textInputShape, password, TextInputTable.secure, 1)
-        ..str(textInputShape, password, TextInputTable.placeholder, 'Password')
         ..bits(a11yShape, hidden, AccessibilityTable.hidden, 1)
         ..str(textShape, hiddenKid, TextTable.text, 'secret')
         ..bits(visualShape, clipper, VisualTable.overflowX, NveOverflow.hidden)
@@ -560,15 +414,13 @@ void main() {
       final asm = NveCanvasSemanticsAssembler();
       final nodes = asm.build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (id, c) => taps.add((id, c)));
       final data = {for (final n in nodes) n.getSemanticsData().label: n.getSemanticsData()};
-      expect(data.keys, ['Save', 'Settings', 'Password', 'Wi-Fi', 'visible again'],
+      expect(data.keys, ['Save', 'Settings', 'Wi-Fi', 'visible again'],
           reason: 'aria-hidden, presentation, clipped, opacity 0, and visibility:hidden are not exposed');
       expect(data['Save']!.flagsCollection.isButton, isTrue);
       expect(data['Save']!.rect, const Rect.fromLTWH(0, 0, 100, 40));
       expect(data['Settings']!.flagsCollection.isHeader, isTrue);
       expect(data['Settings']!.flagsCollection.isLiveRegion, isFalse);
       expect(data['Settings']!.hasAction(SemanticsAction.tap), isFalse);
-      expect(data['Password']!.flagsCollection.isTextField, isTrue);
-      expect(data['Password']!.value, '•••••', reason: 'secure value masked per code point');
       expect(data['Wi-Fi']!.flagsCollection.isToggled, Tristate.isTrue);
       expect(data['Wi-Fi']!.flagsCollection.isLiveRegion, isTrue);
       final saveNode = nodes.first;
@@ -582,7 +434,7 @@ void main() {
   });
 }
 
-final class _RecordingPainter implements NveTablePainter {
+final class _RecordingPainter extends NveTablePainter {
   _RecordingPainter(this.label, this.log, {this.fill}) : tableKey = constId('test.slot.$label');
 
   static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
@@ -600,6 +452,11 @@ final class _RecordingPainter implements NveTablePainter {
     if (fill case final c?) {
       ctx.canvas.drawRect(rect, Paint()..color = nveColor(c));
     }
+  }
+
+  @override
+  void dispose() {
+    log.add('dispose:$label');
   }
 }
 
@@ -629,7 +486,7 @@ final class _TestPaintingContext extends PaintingContext {
   void finish() => stopRecordingIfNeeded();
 }
 
-final class _Throwing implements NveTablePainter {
+final class _Throwing extends NveTablePainter {
   static final Key64 key = constId('test.throwing');
 
   @override
@@ -640,16 +497,3 @@ final class _Throwing implements NveTablePainter {
       throw StateError('table painter failure');
 }
 
-typedef _Resources = InMemorySceneResources;
-
-Uint8List _imageSrcBytes(int tag, List<int> bytes) {
-  final hdr = ByteData(8)
-    ..setUint32(0, tag, Endian.little)
-    ..setUint32(4, bytes.length, Endian.little);
-  final pad = (4 - (bytes.length & 3)) & 3;
-  return Uint8List.fromList([
-    ...hdr.buffer.asUint8List(),
-    ...bytes,
-    ...List<int>.filled(pad, 0),
-  ]);
-}

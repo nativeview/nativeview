@@ -19,6 +19,25 @@ use crate::window_host::DesktopWindowHost;
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
+    /// Clears plugin wake sinks before dropping windows/headless surfaces so closed event-loop
+    /// proxies never leak into shared plugin caches.
+    pub(crate) fn clear_for_exit(&mut self) {
+        self.save_frame0_if_configured();
+        self.plugin_wake_sink = None;
+        self.set_all_plugin_wake_sinks(None);
+        self.hot_reload.take();
+        self.macos_observers.take();
+        for &sid in self.surface_to_window.keys() {
+            self.host_services.remove_surface_scale(sid);
+        }
+        self.windows.clear();
+        self.headless_surfaces.clear();
+        self.surface_to_window.clear();
+        self.flyout_specs.clear();
+        self.primary_window_id = None;
+        self.primary_surface = None;
+    }
+
     /// Polls ready async tasks on `sw` and re-renders in a bounded loop until quiescent so
     /// newly spawned tasks start immediately and arm their host waker. Returns
     /// `(rendered_any, hit_pump_cap)`.
@@ -118,12 +137,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         match cmd {
             DesktopSceneCommand::SetPresence(_) => {}
             DesktopSceneCommand::RequestAppQuit => {
-                self.save_frame0_if_configured();
-                self.hot_reload.take();
-                self.macos_observers.take();
-                self.windows.clear();
-                self.headless_surfaces.clear();
-                self.surface_to_window.clear();
+                self.clear_for_exit();
                 event_loop.exit();
             }
             DesktopSceneCommand::OpenSurface {
@@ -176,7 +190,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let _ = session.notify_viewport_resize();
                 let _ = session.ingest_frame();
                 if matches!(presentation, SurfacePresentation::Headless) {
-                    self.headless_surfaces.insert(surface_id, session);
+                    self.insert_headless_surface(surface_id, session);
                     return;
                 }
                 if let Some(intrinsic) = Self::measure_intrinsic_flyout_bounds(

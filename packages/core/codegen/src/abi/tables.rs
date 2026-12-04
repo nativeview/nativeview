@@ -14,6 +14,18 @@ use nve_hash::Key64;
 use super::model::U64Split;
 use crate::error::CodegenError;
 
+/// 0-based event discriminants and listener bitmasks derived from `TableDesc::events`
+/// (`EventEnum::EVENT_SET`), where every `(name, bit)` has `bit == 1 << id`.
+#[derive(Debug)]
+pub struct EventEnumModel {
+    /// Event enum name, e.g. `TextInputEvent` (derived by stripping `"Set"` from `"TextInputEventSet"`).
+    pub name: String,
+    /// `SCREAMING_SNAKE` prefix, e.g. `TEXT_INPUT_EVENT`.
+    pub screaming: String,
+    /// `(variant_name, event_id, bit_mask)` in declaration order (`bit_mask == 1 << event_id`).
+    pub variants: Vec<(&'static str, u32, u32)>,
+}
+
 /// One word table, validated once so every host constructor accepts its field specs.
 #[derive(Debug)]
 pub struct TableModel<'a> {
@@ -25,6 +37,7 @@ pub struct TableModel<'a> {
     pub key: U64Split,
     pub schema: U64Split,
     pub fields: Vec<FieldModel<'a>>,
+    pub event_enum: Option<EventEnumModel>,
 }
 
 impl TableModel<'_> {
@@ -103,6 +116,7 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             .enumerate()
             .map(|(i, f)| field_model(desc, i, f, words))
             .collect::<Result<Vec<_>, _>>()?;
+        let event_enum = desc.events.map(|set| event_enum_model(desc, set)).transpose()?;
         out.push(TableModel {
             desc,
             screaming: short.replace('.', "_").to_ascii_uppercase(),
@@ -110,14 +124,77 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             key: U64Split::new(desc.key.0),
             schema: U64Split::new(desc.schema_hash),
             fields,
+            event_enum,
         });
     }
     Ok(out)
 }
 
+fn is_ident(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<EventEnumModel, CodegenError> {
+    if set.values.is_empty() {
+        return Err(table_error(desc, "the `EventSet` must have at least one variant"));
+    }
+    let stripped = set
+        .name
+        .strip_suffix("Set")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(set.name);
+    // Avoid `NveNveFooEvent` / `NVE_NVE_FOO_EVENT` when an `EventSet` already carries an `Nve` prefix.
+    let name = stripped
+        .strip_prefix("Nve")
+        .filter(|s| s.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+        .unwrap_or(stripped)
+        .to_owned();
+    if !is_ident(&name) {
+        return Err(table_error(desc, &format!("invalid `EventSet` enum name `{name}`")));
+    }
+    let mut variants = Vec::with_capacity(set.values.len());
+    let (mut seen_bits, mut seen_screaming, mut seen_swift, mut seen_dart) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for &(variant, bit) in set.values {
+        if !is_ident(variant) {
+            return Err(table_error(desc, &format!("invalid event variant name `{variant}`")));
+        }
+        if !bit.is_power_of_two() {
+            return Err(table_error(
+                desc,
+                &format!("event `{variant}` mask `{bit}` is not a single bit"),
+            ));
+        }
+        if !seen_bits.insert(bit) {
+            return Err(table_error(
+                desc,
+                &format!("duplicate event bit mask {bit} (`{variant}`)"),
+            ));
+        }
+        if !seen_screaming.insert(super::spell::screaming(variant)) {
+            return Err(table_error(
+                desc,
+                &format!("duplicate event variant name `{variant}`"),
+            ));
+        }
+        if !seen_swift.insert(super::spell::swift::variant(variant))
+            || !seen_dart.insert(super::spell::dart::variant(variant))
+        {
+            return Err(table_error(
+                desc,
+                &format!("event variant `{variant}` collides with another variant once escaped"),
+            ));
+        }
+        variants.push((variant, bit.trailing_zeros(), bit));
+    }
+    let screaming = super::spell::screaming(&name);
+    Ok(EventEnumModel { name, screaming, variants })
+}
+
 /// The hidden words (explicit mask, `EventSet`) agree with the table flags and stay field-free.
 fn check_table_words(desc: &TableDesc, words: usize) -> Result<(), CodegenError> {
-    let flag = |bit: u8| desc.flags & bit != 0;
+    let flag = |bit: u16| desc.flags & bit != 0;
     if flag(table_flags::INHERITED) != desc.inherited {
         return Err(table_error(desc, "`inherited` disagrees with `table_flags::INHERITED`"));
     }
@@ -192,26 +269,26 @@ pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc
     value_sets_with_core(tables, &[], true)
 }
 
-/// Like [`value_sets`], validating `tables` against already-emitted `core_sets` (core `NveTables`
-/// value sets when rendering capability-module mirrors).
+/// Like [`value_sets`], validating `tables` against already-emitted `shared_sets` (core
+/// `NveTables` value sets plus any registered cross-module shared value sets, e.g. `nve-media-fit`).
 ///
-/// Any value set whose name matches an entry in `core_sets` MUST have an identical definition
-/// (otherwise validation fails with `"defined twice differently"`). When `omit_core` is `true`
-/// (Swift, Dart, Java), core-shared sets are omitted from the returned list so they are defined
-/// once in core tables; when `false` (standalone C/C++ module headers using `#ifndef`), they are
-/// retained so standalone inclusion stays self-contained. Every field carrying a core-shared set
-/// is still checked for bit-width fit, and new module sets are checked for constant collisions
-/// against `core_sets`.
+/// Any value set whose name matches an entry in `shared_sets` MUST have an identical definition
+/// (otherwise validation fails with `"defined twice differently"`). When `omit_shared` is `true`
+/// (Swift, Dart, Java, TypeScript), shared sets are omitted from the returned list so they are
+/// defined once in their owning module/core; when `false` (standalone C/C++ module headers using
+/// `#ifndef`), they are retained so standalone inclusion stays self-contained. Every field
+/// carrying a shared set is still checked for bit-width fit, and new module sets are checked for
+/// constant collisions against `shared_sets`.
 pub fn value_sets_with_core(
     tables: &[TableModel<'_>],
-    core_sets: &[&'static ValueSetDesc],
-    omit_core: bool,
+    shared_sets: &[&'static ValueSetDesc],
+    omit_shared: bool,
 ) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     let mut out: Vec<&'static ValueSetDesc> = Vec::new();
     let mut constants = BTreeSet::new();
-    for core in core_sets {
-        let prefix = super::spell::screaming(core.name);
-        for &(name, _) in core.values {
+    for shared in shared_sets {
+        let prefix = super::spell::screaming(shared.name);
+        for &(name, _) in shared.values {
             constants.insert(format!("{prefix}_{}", super::spell::screaming(name)));
         }
     }
@@ -226,11 +303,11 @@ pub fn value_sets_with_core(
             {
                 return Err(fail(format!("value `{name}` exceeds field `{}`", f.name)));
             }
-            if let Some(core) = core_sets.iter().find(|s| s.name == set.name) {
-                if *core != set {
+            if let Some(shared) = shared_sets.iter().find(|s| s.name == set.name) {
+                if *shared != set {
                     return Err(fail("defined twice differently".into()));
                 }
-                if !omit_core && out.iter().all(|s| s.name != set.name) {
+                if !omit_shared && out.iter().all(|s| s.name != set.name) {
                     out.push(set);
                 }
                 continue;
@@ -248,6 +325,41 @@ pub fn value_sets_with_core(
     Ok(out)
 }
 
+/// Validates and deduplicates standalone shared value sets (such as `nve-media-fit`'s `ImageFit`
+/// and `ImageSampling`), rejecting empty/invalid names, duplicate constant spellings, or
+/// conflicting redefinitions.
+pub fn validate_shared_value_sets(
+    sets: &[&'static ValueSetDesc],
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    let mut out: Vec<&'static ValueSetDesc> = Vec::with_capacity(sets.len());
+    let mut constants = BTreeSet::new();
+    for &set in sets {
+        let fail = |why: String| CodegenError::validation(format!("shared value set `{}`: {why}", set.name));
+        if let Some(seen) = out.iter().find(|s| s.name == set.name) {
+            if *seen != set {
+                return Err(fail("defined twice differently".into()));
+            }
+            continue;
+        }
+        check_set(set, &mut constants).map_err(fail)?;
+        out.push(set);
+    }
+    Ok(out)
+}
+
+/// Merges core table value sets with registered cross-module shared value sets, allowing exact
+/// identical definitions during transitions and rejecting conflicting definitions or C constant
+/// collisions.
+pub fn merge_shared_value_sets(
+    core_sets: &[&'static ValueSetDesc],
+    extra_shared: &[&'static ValueSetDesc],
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    let mut merged: Vec<&'static ValueSetDesc> = Vec::with_capacity(core_sets.len() + extra_shared.len());
+    merged.extend_from_slice(core_sets);
+    merged.extend_from_slice(extra_shared);
+    validate_shared_value_sets(&merged)
+}
+
 /// `v` stored with `f`'s `Option` encoding fits `f.bits` (a wide value word holds any `u32`).
 fn fits(f: &FieldDesc, v: u32) -> bool {
     let stored = match f.opt_encoding {
@@ -263,12 +375,8 @@ fn fits(f: &FieldDesc, v: u32) -> bool {
 /// values are distinct (single bits for a flag set), and its `NVE_<SET>_<VALUE>` constants are
 /// new.
 fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(), String> {
-    let ident = |s: &str| {
-        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
     let prefix = super::spell::screaming(set.name);
-    if !ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
+    if !is_ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
         return Err("needs an identifier name outside `TABLE*` and at least one value".into());
     }
     // Per-set member spellings each host renders (keyword-escaped), and the values: a collision
@@ -277,7 +385,7 @@ fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(),
     let (mut swift, mut dart, mut values) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for &(name, value) in set.values {
         let constant = format!("{prefix}_{}", super::spell::screaming(name));
-        if !ident(name) || !constants.insert(constant.clone()) {
+        if !is_ident(name) || !constants.insert(constant.clone()) {
             return Err(format!("bad or duplicate name `{name}` (NVE_{constant})"));
         }
         if !swift.insert(super::spell::swift::variant(name)) || !dart.insert(super::spell::dart::variant(name)) {

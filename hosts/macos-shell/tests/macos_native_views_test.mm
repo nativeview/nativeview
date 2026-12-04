@@ -108,7 +108,7 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(videoSessionId != 0u);
     CHECK(!nve_video_apple_session_has_progress_observer(vidReg, videoSessionId));
 
-    // Frame 1: mount all 4 module tables BEFORE registering any TablePlugin -> plain NSViews.
+    // Frame 1: mount all 4 module tables BEFORE registering any NativeViewComponent -> plain NSViews.
     nve::host::Nve2Writer w;
     w.create(kRoot);
     w.create(kBlur);
@@ -750,7 +750,7 @@ void test_video_direct_ffi_background_end_and_background_audio() {
   }
 }
 
-class ReentrantTriggerPlugin final : public nve::apple::TablePlugin {
+class ReentrantTriggerPlugin final : public nve::apple::NativeViewComponent {
  public:
   explicit ReentrantTriggerPlugin(std::atomic<uint32_t> *triggers) : triggers_(triggers) {}
   uint64_t table_key() const noexcept override { return NVE_TABLE_BLUR_SURFACE_KEY; }

@@ -7,7 +7,7 @@ version = "0.1.0"
 
 android {
     namespace = "dev.nve.modules.gauge"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
@@ -42,9 +42,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    implementation("dev.nve:nve-host-java")
+    api("dev.nve:nve-host-java")
+    api("dev.nve:nve-backend-android")
 
     testImplementation(testFixtures("dev.nve:nve-host-java"))
+    testImplementation(testFixtures("dev.nve:nve-backend-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

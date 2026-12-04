@@ -38,7 +38,7 @@ pub mod wire;
 
 pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
-pub use id::{Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};
+pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};
 pub use inherited::{InheritedTable, ResolvedRow};
 pub use node::node_mut::{NodeMut, TempResources};
 pub use node::node_ref::NodeRef;

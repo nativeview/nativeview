@@ -13,7 +13,7 @@
 #include <string>
 #include <string_view>
 
-#include <nve/gauge/nve_gauge_tables.generated.h>
+#include <nve/gauge/paint_state.hpp>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
 
@@ -36,21 +36,10 @@ concept JsonSink = requires(S& s, std::string_view sv, int64_t i, double d, bool
   s.boolean(b);
 };
 
-/// Presentation style mirrored from `nve_gauge::GaugeStyle`.
-enum class GaugeStyle : uint8_t {
-  Circular = NVE_GAUGE_STYLE_CIRCULAR,
-  CircularCapacity = NVE_GAUGE_STYLE_CIRCULAR_CAPACITY,
-  Linear = NVE_GAUGE_STYLE_LINEAR,
-  LinearCapacity = NVE_GAUGE_STYLE_LINEAR_CAPACITY,
-};
-
-[[nodiscard]] constexpr bool is_circular(GaugeStyle s) noexcept {
-  return s == GaugeStyle::Circular || s == GaugeStyle::CircularCapacity;
-}
-
-[[nodiscard]] constexpr bool is_capacity(GaugeStyle s) noexcept {
-  return s == GaugeStyle::CircularCapacity || s == GaugeStyle::LinearCapacity;
-}
+using nve::gauge::GaugeStyle;
+using nve::gauge::is_capacity;
+using nve::gauge::is_circular;
+using nve::gauge::normalize_fraction;
 
 /// Decoded `nve.gauge` row.
 struct GaugeData {
@@ -89,20 +78,6 @@ class GaugeTable {
  private:
   host::BoundTable table_;
 };
-
-/// Normalizes `value` within `[min_value, max_value]` into `[0.0f, 1.0f]` using `double` span math
-/// (matching `nve_gauge::Gauge::normalize`: non-finite, `max <= min` -> `+0.0f`; `-0.0f` -> `+0.0f`).
-[[nodiscard]] inline float normalize_fraction(float value, float min_value, float max_value) noexcept {
-  if (!std::isfinite(value) || !std::isfinite(min_value) || !std::isfinite(max_value) || max_value <= min_value) {
-    return 0.0f;
-  }
-  const double span = static_cast<double>(max_value) - static_cast<double>(min_value);
-  if (!std::isfinite(span) || span <= 0.0) return 0.0f;
-  const double ratio = (static_cast<double>(value) - static_cast<double>(min_value)) / span;
-  const double clamped_d = ratio < 0.0 ? 0.0 : (ratio > 1.0 ? 1.0 : ratio);
-  const float clamped = static_cast<float>(clamped_d);
-  return clamped == 0.0f ? 0.0f : clamped;
-}
 
 /// Options controlling AC 1.5 `Gauge` fragment emission.
 struct GaugeEmitOptions {

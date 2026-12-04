@@ -130,7 +130,7 @@ int main() {
       NVE_CHECK(nve::apple::extract_camera_preview_props(bt.at(2u), props) == CameraPreviewError::InvalidEnum);
     }
 
-    // 2. TablePlugin lifecycle and slim presentation view updates.
+    // 2. NativeViewComponent lifecycle and slim presentation view updates.
     auto plugin = nve::apple::make_camera_table_plugin();
     NVE_CHECK(plugin->table_key() == NVE_TABLE_CAMERA_PREVIEW_KEY);
 

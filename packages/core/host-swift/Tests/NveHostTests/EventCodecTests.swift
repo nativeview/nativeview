@@ -37,9 +37,10 @@ final class EventCodecTests: XCTestCase {
         let pFlags = EventFlags.fromModifiers(ctrl: true, alt: true).withPointerButton(2).union(.capture)
         b.pushPointer(surface: 1, node: 14, timestamp: 107, event: .pointerMove, x: 5.5, y: 6.5, pointerId: 7, flags: pFlags, buttons: 0x0005, pointerType: 2)
         b.pushWheel(surface: 1, node: 14, timestamp: 108, deltaX: -1.5, deltaY: 12.0, flags: .modShift)
-        b.pushTextChange(surface: 1, node: 15, timestamp: 109, text: "hello 世界")
-        b.pushSubmit(surface: 1, node: 15, timestamp: 110, text: "done")
-        b.pushComposition(surface: 1, node: 15, timestamp: 111, event: .compositionUpdate, text: "にほ")
+        let sampleTable = Key64.of("nve.test.sample")
+        b.pushEventText(table: sampleTable, surface: 1, node: 15, timestamp: 109, event: 0, text: "hello 世界")
+        b.pushEventText(table: sampleTable, surface: 1, node: 15, timestamp: 110, event: 1, text: "done")
+        b.pushEventText(table: sampleTable, surface: 1, node: 15, timestamp: 111, event: 3, text: "にほ")
         b.pushScroll(surface: 1, node: 16, timestamp: 112, x: 0, y: 240, contentWidth: 320, contentHeight: 1200)
         b.pushLayout(surface: 1, node: 17, timestamp: 113, x: 10, y: 20, width: 300, height: 80)
         b.pushCustom(surface: 1, node: 18, timestamp: 114, name: "my.event", data: [0x00, 0xFF, 0xFE, 0x01])
@@ -89,11 +90,14 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(e7.flags.pointerButton, 2)
             XCTAssertTrue(e7.flags.isCapture && e7.flags.ctrl && e7.flags.alt && e7.flags.hasPrimaryModifier)
 
-            XCTAssertEqual(r.record(at: 9)?.textInput, .change)
+            XCTAssertEqual(r.record(at: 9)?.table, sampleTable)
+            XCTAssertEqual(r.record(at: 9)?.event, 0)
             XCTAssertEqual(r.text(at: 9), "hello 世界")
-            XCTAssertEqual(r.record(at: 10)?.textInput, .submit)
+            XCTAssertEqual(r.record(at: 10)?.table, sampleTable)
+            XCTAssertEqual(r.record(at: 10)?.event, 1)
             XCTAssertEqual(r.text(at: 10), "done")
-            XCTAssertEqual(r.record(at: 11)?.textInput, .compositionUpdate)
+            XCTAssertEqual(r.record(at: 11)?.table, sampleTable)
+            XCTAssertEqual(r.record(at: 11)?.event, 3)
             XCTAssertEqual(r.text(at: 11), "にほ")
 
             let e12 = try XCTUnwrap(r.record(at: 12))
@@ -263,7 +267,7 @@ final class EventCodecTests: XCTestCase {
             builder.clear()
             builder.pushPress(surface: 1, node: 2, timestamp: 10, x: 1, y: 2)
             builder.pushKeyDown(surface: 1, node: 2, timestamp: 11, key: "Enter", code: "Enter", flags: .modMeta, keyCode: 13)
-            builder.pushTextChange(surface: 1, node: 3, timestamp: 12, text: "steady é")
+            builder.pushEventText(table: Key64.of("nve.test.sample"), surface: 1, node: 3, timestamp: 12, event: 0, text: "steady é")
             builder.pushScroll(surface: 1, node: 4, timestamp: 13, x: 0, y: 50, contentWidth: 320, contentHeight: 900)
             builder.pushCustom(surface: 1, node: 5, timestamp: 14, name: "ping", data: customPayload)
             wire.removeAll(keepingCapacity: true)
@@ -284,5 +288,80 @@ final class EventCodecTests: XCTestCase {
         })
         XCTAssertGreaterThan(checksum, 0)
         XCTAssertEqual(count, 0, "warm EventBatchBuilder / NVEV v2 / C NveEventBatch path allocated \(count) times")
+    }
+
+    func testTableEventAndTableEventTextRoundTrip() throws {
+        let modKey = Key64.of("nve.test.media")
+        var b = EventBatchBuilder()
+        // Raw binary table event: internal framing flags stripped, 6 payload words + bytes preserved.
+        b.pushTableEvent(
+            table: modKey, surface: 2, node: 42, timestamp: 1234, event: 3,
+            flags: [.modShift, .utf8Bytes, .customNamed],
+            p0: 11, p1: 22, p2: 33, p3: 44, p4: 55, p5: 66,
+            data: [UInt8(0x01), 0xFF, 0xFE]
+        )
+        // UTF-8 text table event: UTF8_BYTES set, NO_BUBBLE preserved, 6 words + UTF-8 text preserved.
+        b.pushTableEventText(
+            table: modKey, surface: 2, node: 43, timestamp: 1235, event: 4,
+            flags: [.noBubble, .modCtrl, .customNamed],
+            p0: 101, p1: 202, p2: 303, p3: 404, p4: 505, p5: 606,
+            text: "status: café 🚀"
+        )
+        // Empty-string UTF-8 text table event: UTF8_BYTES set, bytesLen == 0, text == "".
+        b.pushTableEventText(
+            table: modKey, surface: 2, node: 44, timestamp: 1236, event: 5,
+            flags: .modAlt,
+            p0: 1, p1: 2, p2: 3, p3: 4, p4: 5, p5: 6,
+            text: ""
+        )
+        // Non-contiguous Collection exercises the `withContiguousStorageIfAvailable == nil` fallback.
+        struct NonContiguousBytes: Collection {
+            let items: [UInt8]
+            var startIndex: Int { 0 }
+            var endIndex: Int { items.count }
+            func index(after i: Int) -> Int { i + 1 }
+            subscript(position: Int) -> UInt8 { items[position] }
+        }
+        b.pushTableEvent(
+            table: modKey, surface: 2, node: 45, timestamp: 1237, event: 6,
+            flags: .modMeta,
+            p0: 7, p1: 8, p2: 9, p3: 10, p4: 11, p5: 12,
+            data: NonContiguousBytes(items: [0xDE, 0xAD, 0xBE, 0xEF])
+        )
+
+        let wire = b.toWireBytes()
+        try EventBatchReader.withValidatedWire(wire) { r in
+            XCTAssertEqual(r.count, 4)
+            let e0 = try XCTUnwrap(r.record(at: 0))
+            XCTAssertEqual(e0.table, modKey)
+            XCTAssertEqual(e0.event, 3)
+            XCTAssertEqual(e0.flags, .modShift)
+            XCTAssertEqual([e0.p0, e0.p1, e0.p2, e0.p3, e0.p4, e0.p5], [11, 22, 33, 44, 55, 66])
+            XCTAssertEqual(Array(r.bytes(at: 0)), [0x01, 0xFF, 0xFE])
+            XCTAssertNil(r.textBytes(at: 0))
+
+            let e1 = try XCTUnwrap(r.record(at: 1))
+            XCTAssertEqual(e1.table, modKey)
+            XCTAssertEqual(e1.event, 4)
+            XCTAssertEqual(e1.flags, [.noBubble, .modCtrl, .utf8Bytes])
+            XCTAssertEqual([e1.p0, e1.p1, e1.p2, e1.p3, e1.p4, e1.p5], [101, 202, 303, 404, 505, 606])
+            XCTAssertEqual(r.text(at: 1), "status: café 🚀")
+
+            let e2 = try XCTUnwrap(r.record(at: 2))
+            XCTAssertEqual(e2.table, modKey)
+            XCTAssertEqual(e2.event, 5)
+            XCTAssertEqual(e2.flags, [.modAlt, .utf8Bytes])
+            XCTAssertEqual(e2.bytesLen, 0)
+            XCTAssertEqual([e2.p0, e2.p1, e2.p2, e2.p3, e2.p4, e2.p5], [1, 2, 3, 4, 5, 6])
+            XCTAssertEqual(r.textBytes(at: 2)?.count, 0)
+            XCTAssertEqual(r.text(at: 2), "")
+
+            let e3 = try XCTUnwrap(r.record(at: 3))
+            XCTAssertEqual(e3.table, modKey)
+            XCTAssertEqual(e3.event, 6)
+            XCTAssertEqual(e3.flags, .modMeta)
+            XCTAssertEqual([e3.p0, e3.p1, e3.p2, e3.p3, e3.p4, e3.p5], [7, 8, 9, 10, 11, 12])
+            XCTAssertEqual(Array(r.bytes(at: 3)), [0xDE, 0xAD, 0xBE, 0xEF])
+        }
     }
 }

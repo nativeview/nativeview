@@ -3,8 +3,8 @@
 // `SceneTables` binds every core table a native view host renders (generated `NveTableDesc`s,
 // no hand-written layouts). `read_node` decodes one node into `NodeData`: kind (from
 // `NveNodeRow::primary_slot`), absolute and parent-relative rects, visual style, inherited
-// typography (via `#[nve_table(inherited)]` word 0 `explicit_bit` checks), text, image, text
-// input, scroll, interaction, accessibility, and link fields. String views borrow the scene and
+// typography (via `#[nve_table(inherited)]` word 0 `explicit_bit` checks), text,
+// scroll, interaction, and accessibility fields. String views borrow the scene and
 // are valid only while its `RuntimeSceneGuard` is held.
 //
 // Floats are sealed here, once, for every host: app-written NaN / Inf / negative extents become
@@ -24,22 +24,19 @@
 #include "../generated/nve_tables.generated.h"
 #include "bound_table.hpp"
 #include "runtime_session.hpp"
+#include "text_style.hpp"
 
 namespace nve::host {
 
 /// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`.
 /// Inline descendants inside a `Text` paragraph root have `NVE_NODE_ROW_FLAG_INLINE` set and are
 /// compiled into the parent's `NodeData::paragraph` instead of separate views.
-enum class NodeKind : uint8_t { View, Text, Image, TextInput, Scroll, Link };
+enum class NodeKind : uint8_t { View, Text, Scroll };
 
 /// Listener bit of one per-table event in its table's `EventSet` word (`1u << event_id`).
 [[nodiscard]] constexpr uint32_t event_set_bit(NveInteractionEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
   return id <= static_cast<uint32_t>(NVE_INTERACTION_EVENT_POINTER_CANCEL) ? (uint32_t{1} << id) : 0u;
-}
-[[nodiscard]] constexpr uint32_t event_set_bit(NveTextInputEvent ev) noexcept {
-  const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NVE_TEXT_INPUT_EVENT_COMPOSITION_END) ? (uint32_t{1} << id) : 0u;
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NveScrollEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
@@ -62,56 +59,6 @@ enum class NodeKind : uint8_t { View, Text, Image, TextInput, Scroll, Link };
   return NveLayoutRect{finite_or(r.x, 0.0f), finite_or(r.y, 0.0f), extent(r.width), extent(r.height)};
 }
 
-/// How a line breaker wraps text at the available width, from CSS `white-space`, `word-break`
-/// and `overflow-wrap` (matching CSS Text 3 and the runtime measurer's contract).
-enum class TextWrap : uint8_t {
-  None,       // `white-space: nowrap | pre`: lines break only at `\n`
-  Word,       // at word boundaries; an over-long word overflows (min-content = longest word)
-  BreakWord,  // `overflow-wrap: break-word`: emergency break on overflow (min-content = longest word)
-  Anywhere,   // `overflow-wrap: anywhere` / `word-break: break-word`: emergency break (min-content = 1 cluster)
-  BreakAll,   // `word-break: break-all`: between any two characters (paint & min-content)
-};
-
-[[nodiscard]] constexpr TextWrap text_wrap(uint32_t white_space, uint32_t word_break, uint32_t overflow_wrap) noexcept {
-  if (white_space == NVE_WHITE_SPACE_NO_WRAP || white_space == NVE_WHITE_SPACE_PRE) return TextWrap::None;
-  if (word_break == NVE_WORD_BREAK_BREAK_ALL) return TextWrap::BreakAll;
-  if (word_break == NVE_WORD_BREAK_BREAK_WORD || overflow_wrap == NVE_OVERFLOW_WRAP_ANYWHERE) {
-    return TextWrap::Anywhere;
-  }
-  if (overflow_wrap == NVE_OVERFLOW_WRAP_BREAK_WORD) return TextWrap::BreakWord;
-  return TextWrap::Word;
-}
-
-/// Effective wrap mode for a `max_width == 0` min-content probe (CSS Text 3 §5.5): soft wrap
-/// opportunities from `overflow-wrap: break-word` do not shrink min-content (longest word, like
-/// `Word`), whereas `Anywhere` and `BreakAll` allow breaking within words.
-[[nodiscard]] constexpr TextWrap min_content_wrap(TextWrap wrap) noexcept {
-  return wrap == TextWrap::BreakWord ? TextWrap::Word : wrap;
-}
-
-/// Fully resolved (inherited) text style.
-struct TextStyle {
-  uint32_t color = 0xFF000000u;
-  float font_size = 16.0f;
-  LengthValue line_height{NVE_LENGTH_AUTO, 0.0f};
-  float letter_spacing = 0.0f;
-  std::string_view font_family;
-  uint32_t max_lines = 0u;
-  uint16_t font_weight = 400u;
-  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
-  uint8_t white_space = NVE_WHITE_SPACE_NORMAL;
-  uint8_t word_break = NVE_WORD_BREAK_NORMAL;
-  uint8_t overflow_wrap = NVE_OVERFLOW_WRAP_NORMAL;
-  uint8_t text_align = NVE_TEXT_ALIGN_START;
-  uint8_t text_decoration = 0u;
-  uint8_t vertical_align = NVE_VERTICAL_ALIGN_BASELINE;
-  uint8_t user_select = NVE_USER_SELECT_AUTO;
-
-  [[nodiscard]] constexpr TextWrap wrap() const noexcept { return text_wrap(white_space, word_break, overflow_wrap); }
-
-  friend bool operator==(const TextStyle&, const TextStyle&) noexcept = default;
-};
-
 struct VisualStyle {
   uint32_t background = 0u;
   uint32_t border_color = 0u;
@@ -124,29 +71,6 @@ struct VisualStyle {
   uint8_t visibility = NVE_VISIBILITY_INHERIT;
   uint32_t box_shadows = 0u;      // `ResourceId` (`nve.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
-};
-
-struct ImageData {
-  uint32_t src = 0u;  // `ResourceId` (`nve.res.image_src`)
-  std::string_view alt;
-  uint8_t fit = NVE_IMAGE_FIT_COVER;
-  std::optional<uint32_t> tint;  // packed RGBA8888 when present
-  uint16_t intrinsic_width = 0u;
-  uint16_t intrinsic_height = 0u;
-};
-
-struct TextInputData {
-  uint32_t events = 0u;  // `NVE_TEXT_INPUT_EVENT_SET_*` bits
-  std::string_view value;
-  std::string_view placeholder;
-  bool multiline = false;
-  bool secure = false;
-  bool read_only = false;
-  bool required = false;
-  uint8_t input_kind = NVE_INPUT_KIND_TEXT;
-  uint8_t input_mode = NVE_INPUT_MODE_TEXT;
-  std::optional<uint8_t> autofill;
-  uint32_t max_length = 0u;
 };
 
 struct ScrollData {
@@ -169,6 +93,7 @@ struct InteractionData {
   bool disabled = false;
   bool focusable = false;
   std::optional<int16_t> tab_index;
+  bool captures_text_keys = false;
 };
 
 struct DragDropData {
@@ -223,7 +148,7 @@ struct NodeGeometry {
   NveLayoutRect rect{};   // absolute (not scroll-shifted)
   NveLayoutRect local{};  // relative to `parent`'s rect
   /// Content box (inside border and padding) relative to `rect`'s origin: where a host draws
-  /// text, images, inputs and canvases (layout rects are border boxes).
+  /// text, inputs, and component leaves (layout rects are border boxes).
   NveLayoutRect content{};
 };
 
@@ -235,24 +160,15 @@ struct NodeData : NodeGeometry {
   TextStyle text_style;
   std::string_view text;
   std::optional<NveTextParagraphView> paragraph;
-  ImageData image;
-  TextInputData input;
   ScrollData scroll;
   InteractionData interaction;
   DragDropData drag_drop;
   AccessibilityData a11y;
   DebugIdData debug_id;
-  std::string_view href;
-  /// `true` when `nve.text_input` is attached.
-  bool has_text_input = false;
-  /// `true` when `nve.image` is attached.
-  bool has_image = false;
   /// `true` when `nve.text` is attached.
   bool has_text = false;
   /// `true` when `nve.scroll` is attached (priority-0 container modifier).
   bool has_scroll = false;
-  /// `true` when `nve.link` is attached (priority-0 container modifier).
-  bool has_link = false;
   /// `is_display_none`: effectively `display: none` under the runtime's cascade.
   bool display_none = false;
 
@@ -262,9 +178,6 @@ struct NodeData : NodeGeometry {
   }
   [[nodiscard]] bool wants(NveInteractionEvent ev) const noexcept {
     return !interaction.disabled && (interaction.events & event_set_bit(ev)) != 0u;
-  }
-  [[nodiscard]] bool wants(NveTextInputEvent ev) const noexcept {
-    return !interaction.disabled && (input.events & event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool wants(NveScrollEvent ev) const noexcept {
     return !interaction.disabled && (scroll.events & event_set_bit(ev)) != 0u;
@@ -283,29 +196,24 @@ struct NodeData : NodeGeometry {
 
 /// `NVE_ARIA_ROLE_*` of `node`: its explicit `nve.accessibility.role`, else canonical precedence
 /// matching Rust `nve_tables::semantics::resolve_node_role`
-/// (`TextInput > Link > Image > Scroll > TextContent > Press(Button) > None`).
+/// (`Scroll > TextContent > Press(Button) > None`).
 [[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
   if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
-  if (node.has_text_input || node.kind == NodeKind::TextInput)
-    return static_cast<uint8_t>(node.input.input_kind == NVE_INPUT_KIND_SEARCH ? NVE_ARIA_ROLE_SEARCH_BOX : NVE_ARIA_ROLE_TEXT_BOX);
-  if (node.has_link || node.kind == NodeKind::Link) return static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
-  if (node.has_image || node.kind == NodeKind::Image) return static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
   if (node.has_scroll || node.kind == NodeKind::Scroll) return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
   if (node.has_text || node.kind == NodeKind::Text) return static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
   return node.wants(NVE_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON)) : std::nullopt;
 }
 
-/// Accessible name of `node`: its explicit label, else its text (Text / paragraph) or alt text (Image).
+/// Accessible name of `node`: its explicit label, else its text (Text / paragraph).
 [[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
   if (!node.a11y.label.empty()) return node.a11y.label;
   if (node.kind == NodeKind::Text || node.paragraph.has_value()) return node.text;
-  if (node.kind == NodeKind::Image) return node.image.alt;
   return {};
 }
 
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
-  BoundTable layout, visual, typography, text, image, text_input, scroll, accessibility, interaction, drag_drop, link,
+  BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop,
       debug_id, overlay;
 
   void bind(const SceneReader& scene) {
@@ -313,92 +221,39 @@ struct SceneTables {
     visual.bind(scene, NVE_TABLE_VISUAL_DESC);
     typography.bind(scene, NVE_TABLE_TYPOGRAPHY_DESC);
     text.bind(scene, NVE_TABLE_TEXT_DESC);
-    image.bind(scene, NVE_TABLE_IMAGE_DESC);
-    text_input.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
     scroll.bind(scene, NVE_TABLE_SCROLL_DESC);
     accessibility.bind(scene, NVE_TABLE_ACCESSIBILITY_DESC);
     interaction.bind(scene, NVE_TABLE_INTERACTION_DESC);
     drag_drop.bind(scene, NVE_TABLE_DRAG_DROP_DESC);
-    link.bind(scene, NVE_TABLE_LINK_DESC);
     debug_id.bind(scene, NVE_TABLE_DEBUG_ID_DESC);
     overlay.bind(scene, NVE_TABLE_OVERLAY_DESC);
   }
 
   [[nodiscard]] NodeKind kind_of(const NveNodeRow& row, uint32_t index) const noexcept {
     const auto is = [p = row.primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(p); };
-    if (is(image)) return NodeKind::Image;
-    if (is(text_input)) return NodeKind::TextInput;
     if (is(text)) return NodeKind::Text;
     if (row.primary_slot == NVE_PRIMARY_SLOT_NONE) {
       if (scroll.row_of(index, row)) return NodeKind::Scroll;
-      if (link.row_of(index, row)) return NodeKind::Link;
     }
     return NodeKind::View;
   }
 };
 
-/// `parent` with node `index`'s explicit typography (word 0 `explicit_bit` on `nve.typography`,
-/// matching Rust `ResolvedRow<Typography>`) applied.
+/// `parent` with node `index`'s explicit `nve.typography` applied.
 [[nodiscard]] inline TextStyle inherit_text_style(const TextStyle& parent, const SceneTables& t,
                                                   const SceneReader& scene, uint32_t index) noexcept {
-  const RowRef r = t.typography.at(index);
-  if (!r.present()) return parent;
-  TextStyle s = parent;
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) s.color = r.bits(NVE_TABLE_TYPOGRAPHY_COLOR);
-  // Invalid values keep the inherited one (as the runtime's `resolve_inherited_text`: a `0`
-  // size is valid, an explicit `auto` line height resets to `normal`).
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) {
-    const float size = r.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
-    if (std::isfinite(size) && size >= 0.0f) s.font_size = size;
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT)) {
-    const LengthValue lh = r.length(NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT);
-    if (lh.unit == NVE_LENGTH_AUTO) {
-      s.line_height = LengthValue{NVE_LENGTH_AUTO, 0.0f};
-    } else if (std::isfinite(lh.value) && lh.value >= 0.0f) {
-      s.line_height = lh;
-    }
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_LETTER_SPACING)) {
-    s.letter_spacing = finite_or(r.f32(NVE_TABLE_TYPOGRAPHY_LETTER_SPACING), s.letter_spacing);
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_FAMILY)) s.font_family = r.str(NVE_TABLE_TYPOGRAPHY_FONT_FAMILY, scene);
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_MAX_LINES)) {
-    s.max_lines = r.opt_u32(NVE_TABLE_TYPOGRAPHY_MAX_LINES).value_or(0u);
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
-    s.font_weight = static_cast<uint16_t>(r.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_STYLE)) {
-    s.font_style = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_FONT_STYLE));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE)) {
-    s.white_space = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_WORD_BREAK)) {
-    s.word_break = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_WORD_BREAK));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_OVERFLOW_WRAP)) {
-    s.overflow_wrap = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_OVERFLOW_WRAP));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) {
-    s.text_align = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_DECORATION)) {
-    s.text_decoration = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_TEXT_DECORATION));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)) {
-    s.vertical_align = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_USER_SELECT)) {
-    s.user_select = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_USER_SELECT));
-  }
-  return s;
+  return inherit_text_style(parent, t.typography, scene, index);
+}
+
+/// Zero-allocation bottom-up resolution of all inherited `nve.typography` fields for node `idx`.
+[[nodiscard]] inline TextStyle resolve_inherited_text_style(const SceneReader& scene, const SceneTables& t,
+                                                            uint32_t idx) noexcept {
+  return resolve_inherited_text_style(scene, t.typography, idx);
 }
 
 /// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
-/// cascade (`show_on`, `@media`, `@container`, state rules, a hidden `nve.text_input`, a closed
-/// `nve.overlay`); its hidden native view hides its subtree.
+/// cascade (`show_on`, `@media`, `@container`, state rules, a closed `nve.overlay`); its hidden
+/// native view hides its subtree.
 [[nodiscard]] inline bool is_display_none(const SceneReader& scene, uint32_t index) noexcept {
   return scene.box_kind(index) == NVE_BOX_KIND_NONE;
 }
@@ -490,7 +345,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
 }
 
 /// Decodes only the 5 chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`,
-/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/image/input/scroll.
+/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/input/scroll.
 [[nodiscard]] inline NodeData read_node_chrome(const SceneReader& scene, const SceneTables& t, uint32_t index) noexcept {
   NodeData n;
   const NveNodeRow* row = scene.row(index);
@@ -519,7 +374,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     static_cast<uint8_t>(r.bits(NVE_TABLE_INTERACTION_CURSOR)),
                                     r.boolean(NVE_TABLE_INTERACTION_DISABLED),
                                     r.boolean(NVE_TABLE_INTERACTION_FOCUSABLE),
-                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt};
+                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
+                                    r.boolean(NVE_TABLE_INTERACTION_CAPTURES_TEXT_KEYS)};
   }
   if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
     n.drag_drop = DragDropData{r.events(NVE_TABLE_DRAG_DROP_EVENTS_WORD),
@@ -554,7 +410,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.boolean(NVE_TABLE_ACCESSIBILITY_BUSY),
                                r.bits(NVE_TABLE_ACCESSIBILITY_RELATIONS)};
   }
-  n.has_link = t.link.has(index);
   return n;
 }
 
@@ -573,30 +428,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
-  if (const RowRef r = t.image.at(index, *row); r.present()) {
-    n.has_image = true;
-    const std::optional<Rgba> tint = r.opt_color(NVE_TABLE_IMAGE_TINT);
-    n.image = ImageData{r.bits(NVE_TABLE_IMAGE_SRC),
-                        r.str(NVE_TABLE_IMAGE_ALT, scene),
-                        static_cast<uint8_t>(r.bits(NVE_TABLE_IMAGE_FIT)),
-                        tint ? std::optional<uint32_t>(tint->packed) : std::nullopt,
-                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_WIDTH).value_or(0u)),
-                        static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_HEIGHT).value_or(0u))};
-  }
-  if (const RowRef r = t.text_input.at(index, *row); r.present()) {
-    n.has_text_input = true;
-    n.input = TextInputData{r.events(NVE_TABLE_TEXT_INPUT_EVENTS_WORD),
-                            r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene),
-                            r.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, scene),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_SECURE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_REQUIRED),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND)),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_MODE)),
-                            detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
-                            r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
-  }
   if (const RowRef r = t.scroll.at(index, *row); r.present()) {
     n.has_scroll = true;
     n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
@@ -615,11 +446,13 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
     n.debug_id = DebugIdData{r.str(NVE_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NVE_TABLE_DEBUG_ID_ID, scene),
                              r.str(NVE_TABLE_DEBUG_ID_SLOT, scene)};
   }
-  if (const RowRef r = t.link.at(index, *row); r.present()) {
-    n.has_link = true;
-    n.href = r.str(NVE_TABLE_LINK_HREF, scene);
-  }
   return n;
+}
+
+/// Zero-allocation lookup of the nearest inherited `nve.typography.color` along `idx`'s ancestors.
+[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t,
+                                                           uint32_t idx) noexcept {
+  return resolve_inherited_text_color(scene, t.typography, idx);
 }
 
 }  // namespace nve::host

@@ -225,10 +225,8 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.role = accessible_role(node);
   const host::AccessibilityData& a = node.a11y;
   s.label = qstr(host::accessible_label(node));
-  if (s.label.isEmpty() && node.kind == host::NodeKind::TextInput) s.label = qstr(node.input.placeholder);
   s.hint = qstr(a.hint);
   s.value_text = qstr(a.value_text);
-  s.placeholder = qstr(node.input.placeholder);
   s.level = a.level;
   s.checked = a.checked;
   s.selected = a.selected;
@@ -239,13 +237,9 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.value_max = a.value_max;
   s.disabled = node.interaction.disabled;
   s.hidden = a.hidden || node.visual.visibility == NVE_VISIBILITY_HIDDEN;
-  s.focusable = node.interaction.focusable || node.kind == host::NodeKind::TextInput;
-  s.activatable = node.wants(NVE_INTERACTION_EVENT_PRESS) || !node.href.empty();
-  s.secure = node.input.secure || node.input.input_kind == NVE_INPUT_KIND_PASSWORD;
-  s.multiline = node.input.multiline;
-  s.read_only = node.input.read_only;
-  s.search = node.input.input_kind == NVE_INPUT_KIND_SEARCH ||
-             (a.present && a.role == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX));
+  s.focusable = node.interaction.focusable;
+  s.activatable = node.wants(NVE_INTERACTION_EVENT_PRESS);
+  s.search = a.present && a.role == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX);
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;

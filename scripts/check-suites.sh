@@ -373,6 +373,8 @@ suite_python_tests() {
 native_modules() {
   echo camera/cxx
   echo charts/cxx
+  echo image/cxx
+  echo media-fit/cxx
   [ "$OS_NAME" != "Darwin" ] || echo camera/apple
 }
 
@@ -436,7 +438,14 @@ suite_macos_appkit() {
   fi
   NVE_TEST_KITCHEN_SINK_DYLIB="$KITCHEN_SINK_DYLIB" \
     NVE_TEST_STUDIO_DYLIB="$STUDIO_DYLIB" \
-    ctest --test-dir "$build_dir" --output-on-failure
+    ctest --test-dir "$build_dir" --output-on-failure || return 1
+  local empty_dir="$BUILD_ROOT/macos-shell-empty"
+  cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNVE_SKIP_CODEGEN=ON -DNVE_MODULES="" || return 1
+  cmake --build "$empty_dir" --target nve_macos_shell || return 1
+  if nm -U "$empty_dir/nve_macos_shell" | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+    echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+    return 1
+  fi
 }
 
 has_ios_sim_target() {
@@ -480,16 +489,20 @@ suite_ios_simulator_sdk() {
   cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
-    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
       echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+      return 1
+    fi
+    if nm -U "$base_dir/nve_ios_shell" | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
+      echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
       return 1
     fi
   else
     cmake --build "$base_dir" --target nve_backend_apple --parallel || return 1
   fi
 
-  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;camera;blur;video;webview"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;camera;blur;video;webview" || return 1
+  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
     otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {
@@ -500,8 +513,12 @@ suite_ios_simulator_sdk() {
       echo "error: full nve_ios_shell missing WebKit" >&2
       return 1
     }
+    otool -L "$all_dir/nve_ios_shell" | grep -q 'ImageIO' || {
+      echo "error: full nve_ios_shell missing ImageIO" >&2
+      return 1
+    }
   else
-    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
+    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_image_apple nve_text_input_apple nve_toggle_apple nve_gauge_apple nve_progress_apple nve_date_text_apple nve_charts_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
   fi
 
   # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).
@@ -547,7 +564,10 @@ run_desktop_host_ctest() {
 
 suite_windows_host() {
   cmake_build_host packages/backends/windows backend-windows-standalone -DNVE_MODULES="" || return 1
-  run_desktop_host_ctest windows-shell
+  run_desktop_host_ctest windows-shell || return 1
+  cmake_build_host hosts/windows-shell windows-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    ctest --test-dir "$BUILD_ROOT/windows-shell-nomod" --output-on-failure
 }
 
 # GCC `-Wall -Wextra -Werror` build of every Windows host target (Direct2D renderer, UIA, OS
@@ -558,23 +578,31 @@ suite_windows_mingw_cross() {
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
     -DNVE_MODULES="" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" || return 1
+  cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES="svg;canvas;camera"
+    -DNVE_MODULES=""
 }
 
 suite_qt6_host() {
   cmake_build_host packages/backends/qt backend-qt-standalone -DNVE_MODULES="" || return 1
   # `qt_shell_test` / `qt_quick_test` set their own offscreen platform.
-  run_desktop_host_ctest qt-shell
+  run_desktop_host_ctest qt-shell || return 1
+  cmake_build_host hosts/qt-shell qt-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    ctest --test-dir "$BUILD_ROOT/qt-shell-nomod" --output-on-failure
 }
 
 suite_gtk4_host() {
   cmake_build_host packages/backends/gtk backend-gtk-standalone -DNVE_MODULES="" || return 1
+  local prefix=()
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-    run_desktop_host_ctest gtk-shell xvfb-run -a
-  else
-    run_desktop_host_ctest gtk-shell
+    prefix=(xvfb-run -a)
   fi
+  run_desktop_host_ctest gtk-shell "${prefix[@]}" || return 1
+  cmake_build_host hosts/gtk-shell gtk-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    "${prefix[@]}" ctest --test-dir "$BUILD_ROOT/gtk-shell-nomod" --output-on-failure
 }
 
 suite_android_jni_host() {
@@ -593,16 +621,15 @@ suite_android_compose_kit() {
     "$REPO_ROOT/packages/backends/compose/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/svg/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/svg/compose" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/canvas/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/canvas/compose" testDebugUnitTest --no-daemon --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/modules/media-fit/android" testDebugUnitTest --no-daemon --console=plain
+  for cap in image svg canvas toggle gauge progress date-text charts text-input; do
+    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/android" testDebugUnitTest --no-daemon --console=plain
+    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/compose" testDebugUnitTest --no-daemon --console=plain
+  done
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$gradlew" -p "$REPO_ROOT/packages/packs/standard-android" testDebugUnitTest --no-daemon --console=plain
@@ -611,10 +638,10 @@ suite_android_compose_kit() {
     "$gradlew" -p "$REPO_ROOT/packages/modules/linking/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/modules/widgets/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --no-daemon --console=plain
+    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.
@@ -628,13 +655,15 @@ suite_swiftui_kit() {
     --package-path "$REPO_ROOT/packages/backends/swiftui" \
     --scratch-path "$BUILD_ROOT/backend-swiftui" \
     -Xswiftc -warnings-as-errors
+  for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts; do
+    swift test \
+      --package-path "$REPO_ROOT/packages/modules/$mod" \
+      --scratch-path "$BUILD_ROOT/${mod}-apple" \
+      -Xswiftc -warnings-as-errors || return 1
+  done
   swift test \
     --package-path "$REPO_ROOT/packages/packs/standard-swift" \
     --scratch-path "$BUILD_ROOT/pack-standard-swift" \
-    -Xswiftc -warnings-as-errors
-  swift test \
-    --package-path "$REPO_ROOT/packages/modules/charts" \
-    --scratch-path "$BUILD_ROOT/charts-apple" \
     -Xswiftc -warnings-as-errors
 }
 
@@ -665,13 +694,13 @@ suite_flutter_plugin() {
   fi
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap
-    for cap in camera canvas clipboard filesystem haptics linking secure-store svg system-env; do
+    for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle; do
       (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
     done
   fi
   if [ "$status" -eq 0 ]; then
     local fcap
-    for fcap in camera canvas svg; do
+    for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle; do
       (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
     done
   fi

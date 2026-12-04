@@ -149,7 +149,13 @@ fn multi_field_form_settles_without_loop_and_controller_swap_rebinds_cleanly() {
 
     let form_id = surface.store().get_by_test_id("multi-form").unwrap_or_else(|e| panic!("{e}"));
     let mut submit_ev = nve_abi::EventBatchBuf::new();
-    submit_ev.push_submit(SurfaceId::ROOT, form_id, nve_abi::TimestampUs::ZERO, "");
+    nve_text_input::TextInputEventBufExt::push_submit(
+        &mut submit_ev,
+        SurfaceId::ROOT,
+        form_id,
+        nve_abi::TimestampUs::ZERO,
+        "",
+    );
     assert!(surface.dispatch_events(submit_ev.as_validated()));
     let _ = render_once(&mut surface, &mut web, &mut frame);
     assert_eq!(*submitted.lock().unwrap(), vec!["first-a".to_owned()]);

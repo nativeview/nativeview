@@ -10,7 +10,7 @@
 
 use nve_abi::{slab_ptr, NodeId, NveSceneFact, SceneFact, SceneFactShape};
 use nve_layout::{DynLayoutEngine, LaidOutScene};
-use nve_store::{ChangeSet, NodeStore, NveTable};
+use nve_store::NodeStore;
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -19,7 +19,6 @@ const FACTS: usize = SceneFact::ALL.len();
 pub(crate) struct FactFrame<'a> {
     pub scene: &'a LaidOutScene<DynLayoutEngine>,
     pub store: &'a NodeStore,
-    pub changes: &'a ChangeSet,
     /// The delta's `box_kinds` column.
     pub box_kinds: &'a [u8],
 }
@@ -77,8 +76,6 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
-        SceneFact::ImageDestRect => FactSource::Derived(fill_image_dest_rect),
-        SceneFact::ValueGeneration => FactSource::Derived(fill_value_generation),
     }
 }
 
@@ -200,128 +197,4 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _res
     }
 }
 
-#[inline]
-fn bump_gen_slot(out: &mut [u8], index: usize) {
-    let base = index * 4;
-    let prev = u32::from_le_bytes([out[base], out[base + 1], out[base + 2], out[base + 3]]);
-    let next = prev.wrapping_add(1);
-    let next_gen = if next == 0 { 1 } else { next };
-    out[base..base + 4].copy_from_slice(&next_gen.to_le_bytes());
-}
 
-/// The `value_generation` fact over `capacity` slots (`u32`, 4 bytes per slot): maintains a
-/// monotonic non-zero `u32` counter (`1..=u32::MAX`, wrapping past `0` to `1`) for every live
-/// `nve.text_input` slot, bumped only on `TextInput::value` word mutations, newly attached/created
-/// `TextInput` rows, or scene epoch reset (`0` for non-`TextInput` / removed slots).
-fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, reset: bool) {
-    use nve_tables::tables::TextInput;
-
-    const VALUE_WORD_MASK: u32 = {
-        let w = TextInput::VALUE.word() as u32;
-        (1u32 << w) | (1u32 << (w + 1))
-    };
-
-    let byte_len = capacity.saturating_mul(4);
-    out.resize(byte_len, 0);
-    let store = frame.store;
-    if reset {
-        for index in 0..capacity {
-            let base = index * 4;
-            let is_text_input = store
-                .id_at(index)
-                .is_some_and(|id| store.try_row::<TextInput>(id).is_some());
-            if is_text_input {
-                bump_gen_slot(out, index);
-            } else {
-                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
-            }
-        }
-        return;
-    }
-
-    let slot = TextInput::slot();
-    for &id in &frame.changes.removed {
-        let index = id.index();
-        if index < capacity {
-            if !store
-                .id_at(index)
-                .is_some_and(|live| store.has_slot(live, slot))
-            {
-                let base = index * 4;
-                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
-            } else {
-                // Slot was removed and recycled into a fresh `TextInput` within one merged pump:
-                // force a generation bump even if the new `TextInput` only set non-value fields.
-                bump_gen_slot(out, index);
-            }
-        }
-    }
-
-    if let Some(tc) = frame.changes.table(slot) {
-        for &id in &tc.detached {
-            let index = id.index();
-            if index < capacity {
-                if !store
-                    .id_at(index)
-                    .is_some_and(|live| store.has_slot(live, slot))
-                {
-                    let base = index * 4;
-                    out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
-                } else {
-                    // Detached and re-attached within one merged pump: force a fresh generation.
-                    bump_gen_slot(out, index);
-                }
-            }
-        }
-        for (id, mask) in tc.iter() {
-            let index = id.index();
-            if index < capacity && store.is_live(id) && store.has_slot(id, slot) {
-                let base = index * 4;
-                let cur = u32::from_le_bytes([
-                    out[base],
-                    out[base + 1],
-                    out[base + 2],
-                    out[base + 3],
-                ]);
-                if cur == 0 || (mask & VALUE_WORD_MASK) != 0 {
-                    bump_gen_slot(out, index);
-                }
-            }
-        }
-    }
-}
-
-/// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
-/// per slot): iterates only the sparse `nve.image` owners (`O(images)`) and writes the unclipped
-/// destination rect relative to the node box (hosts clip to the node box, so `Cover` / oversized
-/// `None` never stretch; `[0.0; 4]` for non-image nodes or unknown intrinsic dims).
-fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
-    out.clear();
-    out.resize(capacity.saturating_mul(16), 0);
-    let store = frame.store;
-    for &id in store.row_owners::<nve_tables::tables::Image>() {
-        let index = id.index();
-        if index >= capacity {
-            continue;
-        }
-        let Some(img) = store.try_row::<nve_tables::tables::Image>(id) else { continue };
-        let (Some(iw), Some(ih)) = (img.intrinsic_width(), img.intrinsic_height()) else { continue };
-        if iw == 0 || ih == 0 {
-            continue;
-        }
-        let Some(rect) = frame.scene.layout_of(id) else { continue };
-        let Some(vals) = nve_layout::image_place::unclipped_image_dest_rect(
-            rect.width,
-            rect.height,
-            f32::from(iw),
-            f32::from(ih),
-            img.fit(),
-        ) else {
-            continue;
-        };
-        let base = index * 16;
-        for (i, v) in vals.into_iter().enumerate() {
-            out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-}

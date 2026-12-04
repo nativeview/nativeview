@@ -70,7 +70,7 @@ inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveIn
 
 inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveTextInputEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveTextInputEvent k : kinds) mask |= host::event_set_bit(k);
+  for (const NveTextInputEvent k : kinds) mask |= nve::text_input::event_set_bit(k);
   (void)w.set_events(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
 }
 

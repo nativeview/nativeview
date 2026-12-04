@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Display, Isolation, Overflow, Position, Scroll, TextContent, TextInput, is_closed_overlay,
+    Display, Interaction, Isolation, Overflow, Position, Scroll, TextContent, is_closed_overlay,
     is_translucent_opacity,
 };
 use nve_tables::transform::Transform2D;
@@ -289,7 +289,10 @@ impl StackingNodeRole {
             has_scroll_table,
             is_scrollable: has_scroll_table || style.is_scrollable(store, id),
             effective_hidden: style.visibility_hidden(store, id, parent_hidden),
-            has_text_split: store.has::<TextContent>(id) || store.has::<TextInput>(id),
+            has_text_split: store.has::<TextContent>(id)
+                || store
+                    .try_row::<Interaction>(id)
+                    .is_some_and(|i| i.captures_text_keys()),
         }
     }
 }

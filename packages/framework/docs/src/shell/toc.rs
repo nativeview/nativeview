@@ -102,17 +102,20 @@ pub fn DocsToc() -> Element {
                                     is_active,
                                 );
 
+                                let toc_table = TableAttr::chain(
+                                    nve_ui::link_href_attr(href),
+                                    crate::render::html_data_attrs(vec![(
+                                        "active".to_owned(),
+                                        if is_active { "true" } else { "false" }.to_owned(),
+                                    )]),
+                                );
                                 rsx! {
                                     pressable {
                                         key: "{heading.id}",
                                         test_id: "{tid}",
                                         accessibility_role: "link",
                                         aria_selected: if is_active { Some("true".to_owned()) } else { None },
-                                        "href": "{href}",
-                                        nve_table: crate::render::html_data_attrs(vec![(
-                                            "active".to_owned(),
-                                            if is_active { "true" } else { "false" }.to_owned(),
-                                        )]),
+                                        nve_table: toc_table,
                                         nve_style: item_style,
                                         onpress: move |_| {
                                             navigate_to_target(state, None, Some(anchor_id.clone()));
@@ -213,7 +216,7 @@ pub fn DocsTocMobile() -> Element {
                                     key: "mob-toc-{heading.id}",
                                     test_id: "{tid}",
                                     accessibility_role: "link",
-                                    "href": "{href}",
+                                    nve_table: nve_ui::link_href_attr(href),
                                     nve_style: item_style,
                                     onpress: move |_| {
                                         expanded.set(false);

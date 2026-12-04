@@ -8,6 +8,33 @@ import XCTest
 @testable import NveSwiftUI
 
 private let modalFlags = UInt16(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS)
+private let mockControlKey = Key64.of("nve.test.overlay_control")
+
+private final class MockOverlayControlComponent: NveSwiftUIOverlayComponent, @unchecked Sendable {
+    var tableKey: Key64 { mockControlKey }
+
+    func makeDescriptor(
+        tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+        nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
+    ) -> NveAnyOverlayDescriptor? {
+        let label = table.str(rowIndex, try! FieldSpec(word: 0, kind: .str)).flatMap { tables.scene.text($0) } ?? ""
+        return NveAnyOverlayDescriptor(
+            id: nodeId, tableKey: tableKey, frame: borderBox, visibleClip: visibleClip, opacity: opacity, payload: label
+        )
+    }
+
+    func accessibilityInfo(
+        tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
+    ) -> NveOverlayAccessibilityInfo? {
+        let label = table.str(rowIndex, try! FieldSpec(word: 0, kind: .str)).flatMap { tables.scene.text($0) } ?? ""
+        return NveOverlayAccessibilityInfo(role: .textField, label: label, value: label, isSecure: false)
+    }
+
+    @MainActor
+    func makeView(descriptor: NveAnyOverlayDescriptor, controller: NveSurfaceController) -> AnyView {
+        AnyView(EmptyView())
+    }
+}
 
 private func keyOf(_ event: NveSwiftUI.NveEvent?) -> String? {
     if case let .key(key, _, _, _, _)? = event?.payload { return key }
@@ -46,8 +73,9 @@ final class NveTopLayerPortalTests: XCTestCase {
         let clippedCard = b.node(parent: bgScroll, rect: CGRect(x: 10, y: 10, width: 100, height: 50))
         let bgInput = b.node(parent: clippedCard, rect: CGRect(x: 12, y: 12, width: 80, height: 30))
         let bgVal = b.str("bg")
-        b.sparse(NveTables.TextInput.key, words: NveTables.TextInput.words, defaults: NveTables.TextInput.defaults, bgInput) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, bgVal)
+        let strField = try! FieldSpec(word: 0, kind: .str)
+        b.sparse(mockControlKey, words: 2, defaults: [0, 0], bgInput, primary: true) {
+            SceneBuilder.put(&$0, strField, bgVal)
         }
         let overlay = b.node(parent: clippedCard, rect: CGRect(x: 10, y: 10, width: 200, height: 120))
         b.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, overlay) {
@@ -57,8 +85,8 @@ final class NveTopLayerPortalTests: XCTestCase {
         b.sparse(NveTables.Scroll.key, words: NveTables.Scroll.words, defaults: NveTables.Scroll.defaults, overlayScroll)
         let overlayInput = b.node(parent: overlayScroll, rect: CGRect(x: 20, y: 20, width: 160, height: 30))
         let ovVal = b.str("dialog-input")
-        b.sparse(NveTables.TextInput.key, words: NveTables.TextInput.words, defaults: NveTables.TextInput.defaults, overlayInput) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, ovVal)
+        b.sparse(mockControlKey, words: 2, defaults: [0, 0], overlayInput, primary: true) {
+            SceneBuilder.put(&$0, strField, ovVal)
         }
         b.setChildren(root, [bgScroll])
         b.setChildren(bgScroll, [clippedCard])
@@ -69,7 +97,10 @@ final class NveTopLayerPortalTests: XCTestCase {
                      backdropColor: backdropColor)
         b.focusable = [bgInput.raw, overlayInput.raw]
         MockRuntime.shared.scene = b
-        let controller = try! NveSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
+        let registry = NveSwiftUIComponentRegistry(overlays: [MockOverlayControlComponent()])
+        let controller = try! NveSurfaceController(
+            getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil, components: registry
+        )
         controller.store.sync()
         return (controller, bgInput, bgScroll, overlay, overlayInput, overlayScroll)
     }
@@ -78,20 +109,20 @@ final class NveTopLayerPortalTests: XCTestCase {
         let env = makeSceneWithOverlay(flags: modalFlags, layer: 2)
         let store = env.controller.store
 
-        // 1. The modal makes the background inert: none of its inputs / a11y elements are mounted.
-        let layered = store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: true)
+        // 1. The modal makes the background inert: none of its overlays / a11y elements are mounted.
+        let layered = store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: true)
         XCTAssertTrue(layered.hasModalOverlay)
         XCTAssertTrue(layered.capturesHits)
         XCTAssertEqual(layered.overlayCount, 1)
-        XCTAssertTrue(layered.backgroundInputs.isEmpty)
+        XCTAssertTrue(layered.backgroundOverlays.isEmpty)
         XCTAssertTrue(layered.backgroundAccessibility.isEmpty)
-        XCTAssertEqual(layered.topLayerInputs.map(\.id), [env.overlayInput])
-        XCTAssertEqual(layered.topLayerSkip.inputs, [env.overlayInput])
+        XCTAssertEqual(layered.topLayerOverlays.map(\.id), [env.overlayInput])
+        XCTAssertEqual(layered.topLayerSkip.overlays, [env.overlayInput])
         XCTAssertFalse(layered.topLayerAccessibilityLayer.contains { $0.id == env.overlayInput },
-                       "the native field exposes its own accessibility element")
-        // Overlay input frame is translated by `(ov.x - base.x, ov.y - base.y) = (90, 70)`.
-        XCTAssertEqual(layered.topLayerInputs.first?.frame.origin.x ?? -1, 110, accuracy: 0.5)
-        XCTAssertEqual(layered.topLayerInputs.first?.frame.origin.y ?? -1, 90, accuracy: 0.5)
+                       "the native overlay exposes its own accessibility element")
+        // Overlay control frame is translated by `(ov.x - base.x, ov.y - base.y) = (90, 70)`.
+        XCTAssertEqual(layered.topLayerOverlays.first?.frame.origin.x ?? -1, 110, accuracy: 0.5)
+        XCTAssertEqual(layered.topLayerOverlays.first?.frame.origin.y ?? -1, 90, accuracy: 0.5)
 
         // 2. Scroll outside modal is blocked; scroll inside modal targets overlayScroll.
         XCTAssertNil(store.scrollTarget(at: CGPoint(x: 15, y: 15)))
@@ -109,10 +140,10 @@ final class NveTopLayerPortalTests: XCTestCase {
 
         // 4. The layered sets are built once per frame and reused by every body evaluation.
         XCTAssertEqual(store.layeredCache?.key.frame, 1)
-        XCTAssertEqual(store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: true), layered)
-        XCTAssertNotEqual(store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false), layered,
+        XCTAssertEqual(store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: true), layered)
+        XCTAssertNotEqual(store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false), layered,
                           "other options rebuild")
-        XCTAssertEqual(store.layeredCache?.key.includeTextInputs, false)
+        XCTAssertEqual(store.layeredCache?.key.includeOverlays, false)
     }
 
     func testCloseKeysAreForwardedAsDownAndUpToTheFocusedNodeAndNeverCloseInTheHost() {
@@ -206,15 +237,33 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertNil(alertEnv.controller.store.scrollTarget(at: CGPoint(x: 5, y: 5)))
         XCTAssertNil(alertEnv.controller.store.closeRequestTarget)
 
-        // MANUAL toast: flags == 0 -> background inputs/scroll remain active, outside press passes through, Escape ignores.
+        // MANUAL toast: flags == 0 -> background overlays/scroll remain active, outside press passes through, Escape ignores.
         let toastEnv = makeSceneWithOverlay(flags: 0, layer: 3)
-        let toastLayered = toastEnv.controller.store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: false)
+        let toastLayered = toastEnv.controller.store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: false)
         XCTAssertFalse(toastLayered.hasModalOverlay)
         XCTAssertFalse(toastLayered.capturesHits, "a MANUAL toast never takes pointer input outside itself")
-        XCTAssertEqual(toastLayered.backgroundInputs.map(\.id), [toastEnv.bgInput])
-        XCTAssertEqual(toastLayered.topLayerInputs.map(\.id), [toastEnv.overlayInput])
+        XCTAssertEqual(toastLayered.backgroundOverlays.map(\.id), [toastEnv.bgInput])
+        XCTAssertEqual(toastLayered.topLayerOverlays.map(\.id), [toastEnv.overlayInput])
         XCTAssertEqual(toastEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)), .none)
         XCTAssertEqual(toastEnv.controller.store.scrollTarget(at: CGPoint(x: 15, y: 15)), toastEnv.bgScroll)
         XCTAssertFalse(toastEnv.controller.forwardCloseKey(CloseRequestKey.escape, down: true))
+    }
+
+    @MainActor
+    func testRequestComponentRepaintPreservesLayeredCacheAndComponentRevision() {
+        let env = makeSceneWithOverlay(flags: 0, layer: 1)
+        let store = env.controller.store
+        _ = store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false)
+        XCTAssertNotNil(store.layeredCache)
+        let compBefore = store.componentRevision
+        let paintBefore = store.paintRevision
+        store.requestComponentRepaint()
+        let deadline = Date().addingTimeInterval(1.0)
+        while store.paintRevision == paintBefore && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(store.paintRevision, paintBefore + 1)
+        XCTAssertEqual(store.componentRevision, compBefore)
+        XCTAssertNotNil(store.layeredCache, "paint-only repaint wake must preserve layeredCache")
     }
 }

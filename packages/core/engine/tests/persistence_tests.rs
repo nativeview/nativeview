@@ -713,18 +713,19 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
     );
 
     // Hostile padded ResourceId(400_000) (~22.4 MiB > 17 MiB) using a REAL registered codec
-    // (`ImageSrc`) on disk via `Frame0File::boot_into_replica` -> rejected by SessionBudget
+    // (`AriaRelations`) on disk via `Frame0File::boot_into_replica` -> rejected by SessionBudget
     // (non-vacuous: same codec/blob at ResourceId(1) succeeds!), slots stay 1, file deleted.
     use nve_store::FlatResource;
-    use nve_tables::tables::ImageSrc;
+    use nve_tables::tables::AriaRelations;
     let mut valid_words = Vec::new();
-    assert!(ImageSrc::Url("https://example.invalid/a.png".into()).write_words(&mut valid_words));
+    let sample_rel = AriaRelations { controls: "panel-1".into(), ..Default::default() };
+    assert!(sample_rel.write_words(&mut valid_words));
     let valid_blob = nve_store::words_as_le_bytes(&valid_words).to_vec();
     let build_res_nve2 = |rid: u32, with_pad: bool| {
         let mut def = Vec::new();
         def.extend_from_slice(&rid.to_le_bytes());
-        def.extend_from_slice(&ImageSrc::KIND.lo().to_le_bytes());
-        def.extend_from_slice(&ImageSrc::KIND.hi().to_le_bytes());
+        def.extend_from_slice(&AriaRelations::KIND.lo().to_le_bytes());
+        def.extend_from_slice(&AriaRelations::KIND.hi().to_le_bytes());
         def.extend_from_slice(&0u32.to_le_bytes());
         def.extend_from_slice(&0u32.to_le_bytes()); // child_count
         def.extend_from_slice(&(valid_blob.len() as u32).to_le_bytes());
@@ -748,10 +749,10 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
         nve2.extend_from_slice(&ops);
         nve2
     };
-    // Sanity check: identical registered ImageSrc payload at ResourceId(1) boots cleanly.
+    // Sanity check: identical registered AriaRelations payload at ResourceId(1) boots cleanly.
     let valid_res_frame0 = sign_frame0_payload(&build_res_nve2(1, false), 0, meta);
     Frame0File::boot_bytes_into_replica(&valid_res_frame0, meta, &mut replica)
-        .expect("registered ImageSrc payload at ResourceId(1) must decode cleanly");
+        .expect("registered AriaRelations payload at ResourceId(1) must decode cleanly");
 
     // Direct bare-NodeStore WireDecoder check BEFORE any StoreWireReplica::reset():
     // proves neither `nodes` nor `resources` slots grew on the rejected hostile payload.

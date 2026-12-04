@@ -9,7 +9,6 @@ use crate::hydrate::{
     collapse_ascii_whitespace, pair_ssr_dom, select_display_size_is_one, HydratedControlState,
     HydrationPass, HydrationReport, SsrDomTree,
 };
-use crate::input_attrs::{read_dom_control_value, write_dom_control_value};
 use crate::{StyleSheetCache, WebBackend};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
@@ -333,7 +332,7 @@ impl SsrDomTree for LiveDom {
             "select" => select_markup_value(el),
             _ => el.get_attribute("value").unwrap_or_default(),
         };
-        let local = read_dom_control_value(el).unwrap_or_else(|| base.clone());
+        let local = crate::read_dom_control_value(el).unwrap_or_else(|| base.clone());
         HydratedControlState { base, local }
     }
 }
@@ -383,15 +382,16 @@ impl WebBackend {
             }
             self.live_elements.insert(node, el);
         }
-        self.deferred_controls
+        self.renderer
+            .deferred_controls
             .extend(pairing.pass.controls.iter().map(|(n, _)| *n));
         Some(pairing.pass)
     }
 
     pub(crate) fn write_hydrated_control(&mut self, node: NodeId, value: &str) {
-        self.deferred_controls.remove(&node);
+        self.renderer.deferred_controls.remove(&node);
         if let Some(el) = self.live_elements.get(&node) {
-            write_dom_control_value(el, value);
+            crate::write_dom_control_value(el, value);
         }
     }
 }

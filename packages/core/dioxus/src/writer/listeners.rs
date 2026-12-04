@@ -1,13 +1,17 @@
 //! Typed per-table listener subscriptions (`EventSet` bits in each table's `events_word`) plus
 //! dense auxiliary flags for listeners without a table (`ontableevent`, custom named events).
 
-use dioxus_core::ElementId;
+use std::any::Any;
+
+use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue};
 use nve_abi::table::TableKey;
 use nve_abi::{
-    DragDropEvent, EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
+    DragDropEvent, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ScrollEvent,
 };
-use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, Shortcuts, TextInput};
-use nve_store::{HasEvents, NodeId, NveTable, TableStorage};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll};
+use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore, NveTable, TableSlot, Transaction};
+
+use crate::table_attr::{TableAttr, TableWriter};
 
 use super::{NveMutationWriter, StoreMutationTx};
 
@@ -65,21 +69,22 @@ impl NveMutationWriter {
         None
     }
 
-    /// Resolves the live node owning the sparse [`Shortcuts`] table that listens to
-    /// [`InteractionEvent::KeyDown`] (zero allocations; O(active ShortcutProviders)).
+    /// Resolves a live fallback global-key target (`Interaction::global_key_target`) listening to
+    /// [`InteractionEvent::KeyDown`] (zero allocations; O(1) single-branch fast path when no
+    /// `global_key_target` nodes exist).
     pub fn resolve_shortcuts_listener(&self) -> Option<ElementId> {
-        let TableStorage {
-            owners, row_count, ..
-        } = self.store.table_storage(Shortcuts::slot())?;
-        let slot = Interaction::slot();
         let bit = InteractionEvent::KeyDown.bit();
-        for &nid in owners.iter().take(row_count) {
-            if !nid.is_null()
-                && self.store.is_live(nid)
-                && (self.store.node_events_mask(slot, nid) & bit) != 0
-                && let Some(el_id) = self.element_id_of(nid)
-            {
-                return Some(el_id);
+        if !self.global_key_targets.is_empty() {
+            for &nid in &self.global_key_targets {
+                if self.store.is_live(nid)
+                    && self
+                        .store
+                        .try_row::<Interaction>(nid)
+                        .is_some_and(|i| i.global_key_target() && (i.listeners().raw() & bit) != 0)
+                    && let Some(el_id) = self.element_id_of(nid)
+                {
+                    return Some(el_id);
+                }
             }
         }
         None
@@ -218,17 +223,6 @@ impl StoreMutationTx<'_, '_> {
             "blur" | "onblur" => toggle!(Interaction, InteractionEvent::Blur),
             "keydown" | "onkeydown" => toggle!(Interaction, InteractionEvent::KeyDown),
             "keyup" | "onkeyup" => toggle!(Interaction, InteractionEvent::KeyUp),
-            "change" | "onchange" | "input" | "oninput" => toggle!(TextInput, TextInputEvent::Change),
-            "submit" | "onsubmit" => toggle!(TextInput, TextInputEvent::Submit),
-            "compositionstart" | "oncompositionstart" => {
-                toggle!(TextInput, TextInputEvent::CompositionStart)
-            }
-            "compositionupdate" | "oncompositionupdate" => {
-                toggle!(TextInput, TextInputEvent::CompositionUpdate)
-            }
-            "compositionend" | "oncompositionend" => {
-                toggle!(TextInput, TextInputEvent::CompositionEnd)
-            }
             "scroll" | "onscroll" => toggle!(Scroll, ScrollEvent::Scroll),
             "layout" | "onlayout" => toggle!(Layout, LayoutEvent::Layout),
             "dragstart" | "ondragstart" => toggle!(DragDrop, DragDropEvent::DragStart),
@@ -241,5 +235,234 @@ impl StoreMutationTx<'_, '_> {
             "tableevent" | "ontableevent" => self.set_aux_event_flag(node, AUX_TABLE_EVENT, listen),
             _ => self.set_aux_event_flag(node, AUX_CUSTOM_EVENT, listen),
         }
+    }
+}
+
+/// Generic [`TableWriter`] subscribing a node to a typed [`EventSet<T::Event>`] on any
+/// [`HasEvents`] table without adding per-table listener arms to `nve-dioxus`.
+///
+/// Pass directly to `nve_table` (implements [`IntoAttributeValue`]) or compose with sibling table
+/// writers via [`TableListenerAttr::into_attr`] + [`TableAttr::chain`] / [`TableAttr::chain_all`].
+/// Updates touch only `T::LISTENERS` (`events_word`) and removal unsubscribes only its own bits
+/// without detaching `T`, preserving sibling data fields on the same table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableListenerAttr<T: HasEvents> {
+    events: EventSet<T::Event>,
+    _table: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: HasEvents> TableListenerAttr<T> {
+    /// Subscribes to every event bit set in `events`.
+    #[inline]
+    pub const fn new(events: EventSet<T::Event>) -> Self {
+        Self {
+            events,
+            _table: core::marker::PhantomData,
+        }
+    }
+
+    /// Subscribes to a single typed table event.
+    #[inline]
+    pub fn one(event: T::Event) -> Self {
+        Self::new(EventSet::one(event))
+    }
+
+    /// Adds another event to this subscription set.
+    #[inline]
+    pub fn with(mut self, event: T::Event) -> Self {
+        self.events = EventSet::from_raw(self.events.raw() | event.bit());
+        self
+    }
+
+    /// Returns the subscribed [`EventSet`].
+    #[inline]
+    pub const fn events(self) -> EventSet<T::Event> {
+        self.events
+    }
+
+    /// Converts into a composable [`TableAttr`].
+    #[inline]
+    pub fn into_attr(self) -> TableAttr {
+        TableAttr::new(self)
+    }
+}
+
+impl<T: HasEvents> From<TableListenerAttr<T>> for TableAttr {
+    #[inline]
+    fn from(value: TableListenerAttr<T>) -> Self {
+        value.into_attr()
+    }
+}
+
+impl<T: HasEvents> IntoAttributeValue for TableListenerAttr<T> {
+    #[inline]
+    fn into_value(self) -> AttributeValue {
+        self.into_attr().into_value()
+    }
+}
+
+/// Incrementally syncs [`NveMutationWriter::global_key_targets`] from the committed `ChangeSet`.
+pub(super) fn sync_global_key_targets(
+    store: &NodeStore,
+    changes: &ChangeSet,
+    targets: &mut Vec<NodeId>,
+) {
+    if !targets.is_empty() && !changes.removed.is_empty() {
+        targets.retain(|&nid| store.is_live(nid));
+    }
+    let Some(td) = changes.table(Interaction::slot()) else {
+        return;
+    };
+    let word_bit = 1u32 << Interaction::GLOBAL_KEY_TARGET.word();
+    for (&nid, &mask) in td.nodes.iter().zip(&td.masks) {
+        if (mask & word_bit) == 0 {
+            continue;
+        }
+        let is_target = store
+            .try_row::<Interaction>(nid)
+            .is_some_and(|i| i.global_key_target());
+        if is_target {
+            if !targets.contains(&nid) {
+                targets.push(nid);
+            }
+        } else if !targets.is_empty() {
+            targets.retain(|&n| n != nid);
+        }
+    }
+    if !targets.is_empty() {
+        for &nid in &td.detached {
+            targets.retain(|&n| n != nid);
+        }
+    }
+}
+
+impl<T: HasEvents> TableWriter for TableListenerAttr<T> {
+    #[inline]
+    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if self.events.is_empty() {
+            return;
+        }
+        let current = tx.store().node_events_mask(T::slot(), node);
+        let merged = current | self.events.raw();
+        if merged != current || !tx.store().has::<T>(node) {
+            tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(merged));
+        }
+    }
+
+    #[inline]
+    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if self.events.is_empty() || !tx.store().has::<T>(node) {
+            return;
+        }
+        let current = tx.store().node_events_mask(T::slot(), node);
+        let remaining = current & !self.events.raw();
+        if remaining != current {
+            tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(remaining));
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "type-erased Dioxus attribute diff: one downcast per changed `nve_table` attribute, after the writer TypeIds matched (never per node)"
+    )]
+    fn writes_same(&self, other: &dyn TableWriter) -> bool {
+        (other as &dyn Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|o| o.events == self.events)
+    }
+
+    #[inline]
+    fn target_table(&self) -> Option<TableSlot> {
+        Some(T::slot())
+    }
+
+    #[inline]
+    fn is_additive(&self) -> bool {
+        true
+    }
+}
+
+/// Convenience constructor producing a composable [`TableAttr`] that subscribes `node` to `events`
+/// on any [`HasEvents`] table `T`.
+#[inline]
+pub fn table_listener_attr<T: HasEvents>(events: EventSet<T::Event>) -> TableAttr {
+    TableListenerAttr::<T>::new(events).into_attr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_abi::SurfaceId;
+
+    #[test]
+    fn global_key_targets_track_o1_empty_skip_and_lifecycle() {
+        let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+        let mut regular = Vec::new();
+        let mut t1 = NodeId::NULL;
+        let mut t2 = NodeId::NULL;
+
+        writer.with_transaction(|mtx| {
+            for i in 0..64u32 {
+                let n = mtx.tx.create();
+                mtx.tx
+                    .edit::<Interaction>(n)
+                    .focusable(true)
+                    .listen(InteractionEvent::Press)
+                    .listen(InteractionEvent::KeyDown);
+                mtx.bind_element(ElementId(100 + i as usize), n);
+                regular.push(n);
+            }
+            mtx.tx.set_children(NodeId::ROOT, &regular);
+        });
+        assert_eq!(writer.global_key_target_count(), 0);
+        assert_eq!(writer.resolve_shortcuts_listener(), None);
+
+        writer.with_transaction(|mtx| {
+            t1 = mtx.tx.create();
+            t2 = mtx.tx.create();
+            mtx.tx.edit::<Interaction>(t1).global_key_target(true);
+            mtx.tx
+                .edit::<Interaction>(t2)
+                .global_key_target(true)
+                .listen(InteractionEvent::KeyDown);
+            mtx.bind_element(ElementId(501), t1);
+            mtx.bind_element(ElementId(502), t2);
+            let mut kids = regular.clone();
+            kids.push(t1);
+            kids.push(t2);
+            mtx.tx.set_children(NodeId::ROOT, &kids);
+        });
+        assert_eq!(writer.global_key_target_count(), 2);
+        assert_eq!(writer.resolve_shortcuts_listener(), Some(ElementId(502)));
+
+        writer.with_transaction(|mtx| {
+            mtx.tx.edit::<Interaction>(t1).listen(InteractionEvent::KeyDown);
+        });
+        assert_eq!(writer.resolve_shortcuts_listener(), Some(ElementId(501)));
+
+        writer.with_transaction(|mtx| {
+            mtx.tx.edit::<Interaction>(t1).global_key_target(false);
+        });
+        assert_eq!(writer.global_key_target_count(), 1);
+        assert_eq!(writer.resolve_shortcuts_listener(), Some(ElementId(502)));
+
+        writer.with_transaction(|mtx| {
+            mtx.tx.detach::<Interaction>(t2);
+        });
+        assert_eq!(writer.global_key_target_count(), 0);
+        assert_eq!(writer.resolve_shortcuts_listener(), None);
+
+        writer.with_transaction(|mtx| {
+            mtx.tx
+                .edit::<Interaction>(t1)
+                .global_key_target(true)
+                .listen(InteractionEvent::KeyDown);
+        });
+        assert_eq!(writer.global_key_target_count(), 1);
+        writer.with_transaction(|mtx| {
+            mtx.remove_subtree(t1);
+        });
+        assert_eq!(writer.global_key_target_count(), 0);
+        assert_eq!(writer.resolve_shortcuts_listener(), None);
     }
 }

@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
+set(NVE_MODULES "image;text-input;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
 
 option(NVE_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nve_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
@@ -157,6 +157,14 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nve_windows_shell>"
     COMMENT "Staging nve_accessibility_windows.dll next to nve_windows_shell"
   )
+  if(TARGET nve::image_cache_cabi)
+    add_custom_command(TARGET nve_windows_shell POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:nve::image_cache_cabi>"
+        "$<TARGET_FILE_DIR:nve_windows_shell>"
+      COMMENT "Staging nve_image.dll next to nve_windows_shell"
+    )
+  endif()
 endif()
 
 enable_testing()
@@ -167,6 +175,7 @@ add_executable(nve_windows_shell_test
   tests/windows_shell_media_test.cpp
   tests/windows_shell_canvas_scroll_test.cpp
   tests/windows_shell_svg_test.cpp
+  tests/windows_shell_components_test.cpp
   tests/windows_shell_parity_test.cpp
   tests/windows_top_layer_test.cpp
   tests/windows_direct_modules_test.cpp
@@ -174,7 +183,11 @@ add_executable(nve_windows_shell_test
 )
 target_include_directories(nve_windows_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
-  target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp tests/windows_shell_d2d_svg_test.cpp)
+  target_sources(nve_windows_shell_test PRIVATE
+    tests/windows_shell_d2d_test.cpp
+    tests/windows_shell_d2d_svg_test.cpp
+    tests/windows_shell_window_hooks_test.cpp
+  )
   target_link_libraries(nve_windows_shell_test PRIVATE uiautomationcore nve_accessibility_windows)
   add_custom_command(TARGET nve_windows_shell_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -182,12 +195,28 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nve_windows_shell_test>"
     COMMENT "Staging nve_accessibility_windows.dll next to nve_windows_shell_test"
   )
+  if(TARGET nve::image_cache_cabi)
+    add_custom_command(TARGET nve_windows_shell_test POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:nve::image_cache_cabi>"
+        "$<TARGET_FILE_DIR:nve_windows_shell_test>"
+      COMMENT "Staging nve_image.dll next to nve_windows_shell_test"
+    )
+  endif()
 endif()
 nve_set_desktop_warnings(nve_windows_shell_test)
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)
 nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
+if(NOT TARGET nve::image_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx" "${CMAKE_BINARY_DIR}/nve_image_cxx")
+endif()
+if(NOT TARGET nve::text_input_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nve_text_input_cxx")
+endif()
 target_link_libraries(nve_windows_shell_test PRIVATE
   nve::backend_windows
+  nve::image_cxx
+  nve::text_input_cxx
   nve::canvas_cxx
   nve::svg_cxx
   nve::host_test_support

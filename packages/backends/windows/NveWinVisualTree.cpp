@@ -59,15 +59,6 @@ TextPaint TextPaint::from(const NveTextParagraphView& para, const NveTextRun& ru
   return from(t);
 }
 
-WinImageSource WinImageSource::from(const host::ImageSource& src) {
-  if (src.url.empty() && src.encoded.empty()) return WinImageSource{};
-  WinImageSource out;
-  out.url.assign(src.url);
-  out.encoded.assign(src.encoded.begin(), src.encoded.end());
-  out.key = host::image_cache_key(src);
-  return out;
-}
-
 PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept {
   PaintFrame f;
   f.rect = Rect{rect.x + node.local.x - sx, rect.y + node.local.y - sy, node.local.width, node.local.height};
@@ -84,33 +75,6 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
                                               : visible;
   f.opacity = opacity * node.visual.opacity;
   return f;
-}
-
-std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw, float ih) noexcept {
-  if (dst.empty() || !(iw > 0.0f) || !(ih > 0.0f) || !std::isfinite(iw) || !std::isfinite(ih)) return std::nullopt;
-  const Rect full{0.0f, 0.0f, iw, ih};
-  const auto centered = [&](float w, float h) {
-    return Rect{dst.x + (dst.width - w) * 0.5f, dst.y + (dst.height - h) * 0.5f, w, h};
-  };
-  const auto natural = [&] {  // unscaled, centered, cropped to `dst`
-    const float w = std::min(dst.width, iw), h = std::min(dst.height, ih);
-    return ImagePlacement{centered(w, h), Rect{(iw - w) * 0.5f, (ih - h) * 0.5f, w, h}};
-  };
-  const auto contain = [&] {
-    const float s = std::min(dst.width / iw, dst.height / ih);
-    return ImagePlacement{centered(iw * s, ih * s), full};
-  };
-  switch (fit) {
-    case NVE_IMAGE_FIT_FILL: return ImagePlacement{dst, full};
-    case NVE_IMAGE_FIT_CONTAIN: return contain();
-    case NVE_IMAGE_FIT_NONE: return natural();
-    case NVE_IMAGE_FIT_SCALE_DOWN: return iw <= dst.width && ih <= dst.height ? natural() : contain();
-    default: {  // cover: fill `dst`, crop the centred source
-      const float s = std::max(dst.width / iw, dst.height / ih);
-      const float w = std::min(iw, dst.width / s), h = std::min(ih, dst.height / s);
-      return ImagePlacement{dst, Rect{(iw - w) * 0.5f, (ih - h) * 0.5f, w, h}};
-    }
-  }
 }
 
 // --- NveWinVisualTree ------------------------------------------------------------------------
@@ -135,9 +99,22 @@ void NveWinVisualTree::invalidate_node_paint(uint32_t node_id) noexcept {
   ++revision_;
 }
 
+bool NveWinVisualTree::tick_live_paint() noexcept {
+  if (!components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<NveWinVisualTree*>(ctx)->invalidate_node_paint(nid); }, this};
+  components_.invalidate_live_nodes(inv);
+  settle_damage();
+  return components_.has_live_paint();
+}
+
 size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
   scene_ = &scene;
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
+  if (const uint32_t nc = scene.reader().node_capacity(); n > 0u || focusable_facts_.size() != nc) {
+    focusable_facts_.resize(nc);
+    for (uint32_t i = 0u; i < nc; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  }
   apply_scroll_offsets(scene.reader());
   scene_ = nullptr;
   for (const uint32_t parent : resort_) {
@@ -155,11 +132,12 @@ size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
 void NveWinVisualTree::clear() {
   tree_.clear(adapter_);
   components_.clear_plugins();
+  components_.reset_binding();
   root_children_.clear();
   root_paint_order_.clear();
   open_top_layers_.clear();
-  text_inputs_.clear();
   scrolled_.clear();
+  focusable_facts_.clear();
   touched_.clear();
   ++touch_pass_;
   resort_.clear();
@@ -338,8 +316,60 @@ std::pair<float, float> NveWinVisualTree::content_size(const WinNodeVisual& node
 
 // --- RetainedTree adapter --------------------------------------------------------------------
 
-void NveWinVisualTree::Adapter::begin_sync(const host::SceneReader& scene, bool) {
-  tree->components_.bind(scene);
+void NveWinVisualTree::sync_native_children(float scale) {
+  native_ctx_.scale = scale;
+  components_.for_each_native([&](WinNativeViewComponent& c) {
+    if (auto* hook = dynamic_cast<WinNativeChildHook*>(&c)) hook->sync_native_children(native_ctx_, *this);
+  });
+}
+
+void NveWinVisualTree::detach_native_children() noexcept {
+  native_ctx_.parent_hwnd = nullptr;
+  native_ctx_.on_tab = nullptr;
+  native_ctx_.on_focus = nullptr;
+  native_ctx_.window_user = nullptr;
+  components_.for_each_native([&](WinNativeViewComponent& c) {
+    if (auto* hook = dynamic_cast<WinNativeChildHook*>(&c)) hook->detach_native_children();
+  });
+  tree_.for_each_view([](Adapter::Handle& v) { if (v) v->native_view = {}; });
+}
+
+bool NveWinVisualTree::handle_parent_message(uint32_t msg, uintptr_t wparam, intptr_t lparam, intptr_t* out_result) {
+  bool handled = false;
+  components_.for_each_native([&](WinNativeViewComponent& c) {
+    if (handled) return;
+    if (auto* hook = dynamic_cast<WinNativeChildHook*>(&c)) {
+      handled = hook->handle_parent_message(native_ctx_, msg, wparam, lparam, out_result);
+    }
+  });
+  return handled;
+}
+
+bool NveWinVisualTree::handle_native_a11y_action(uint32_t node_id, const WinNativeA11yAction& action) {
+  WinNodeVisual* v = find_mut(node_id);
+  if (v == nullptr) return false;
+  if (auto* native = components_.native_for_slot(v->primary_slot)) {
+    if (auto* hook = dynamic_cast<WinNativeChildHook*>(native)) {
+      return hook->handle_a11y_action(native_ctx_, node_id, action);
+    }
+  }
+  return false;
+}
+
+bool NveWinVisualTree::focus_native_node(uint32_t node_id) {
+  WinNodeVisual* v = find_mut(node_id);
+  if (v == nullptr) return false;
+  return components_.focus_native(v->primary_slot, native_ctx_, v->native_view);
+}
+
+void NveWinVisualTree::blur_native_node(uint32_t node_id) {
+  WinNodeVisual* v = find_mut(node_id);
+  if (v == nullptr) return;
+  components_.blur_native(v->primary_slot, native_ctx_, v->native_view);
+}
+
+bool NveWinVisualTree::captures_text_keys(const WinNodeVisual& v) const noexcept {
+  return v.interaction.captures_text_keys || components_.captures_text_keys(v.primary_slot, v.native_view);
 }
 
 uint16_t NveWinVisualTree::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
@@ -350,106 +380,41 @@ uint16_t NveWinVisualTree::Adapter::subtag(const host::SceneReader& scene, const
       return native->subtag(scene, tables, index);
     }
   }
-  return tables.text_input.has(index) ? 1u : 0u;
+  return 0u;
 }
 
-bool NveWinVisualTree::Adapter::recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept {
-  return tree->components_.recreates_on_tag_change(old_tag, new_tag);
+NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::adopt_mounted(uint32_t id, uint8_t primary_slot,
+                                                                           WinNativeViewHandle native_handle,
+                                                                           WinNativeViewComponent*) {
+  auto v = std::make_unique<WinNodeVisual>();
+  v->id = id;
+  v->primary_slot = primary_slot;
+  v->native_view = native_handle;
+  ++tree->created_;
+  return v;
 }
 
-bool NveWinVisualTree::Adapter::handles_slot_batch(uint8_t primary_slot) const noexcept {
-  return tree->components_.handles_slot_batch(primary_slot);
-}
-
-void NveWinVisualTree::Adapter::mount_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                            uint8_t primary_slot, std::span<host::MountItem<Handle>> items) {
-  auto* native = tree->components_.native_for_slot(primary_slot);
-  if (native == nullptr || items.empty()) return;
-  std::vector<WinNativeViewHandle> handles(items.size());
-  std::vector<host::MountItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (size_t i = 0u; i < items.size(); ++i) {
-    sub.push_back(host::MountItem<WinNativeViewHandle>{items[i].id, items[i].index, items[i].tag, &handles[i]});
+WinNativeViewHandle NveWinVisualTree::Adapter::detach_unmounted(uint32_t id, Handle& view) {
+  WinNativeViewHandle nh{};
+  if (view != nullptr) {
+    nh = view->native_view;
+    destroy(id, view);
   }
-  WinNativeSyncContext ctx{};
-  native->mount_batch(ctx, scene, tables, sub);
-  for (size_t i = 0u; i < items.size(); ++i) {
-    auto v = std::make_unique<WinNodeVisual>();
-    v->id = items[i].id;
-    v->primary_slot = primary_slot;
-    v->native_view = handles[i];
-    ++tree->created_;
-    *items[i].handle = std::move(v);
-    sync_node_chrome(scene, tables, *items[i].handle, items[i].index);
-  }
-}
-
-void NveWinVisualTree::Adapter::unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items) {
-  auto* native = tree->components_.native_for_slot(primary_slot);
-  std::vector<host::UnmountItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (auto& it : items) {
-    if (it.handle == nullptr) continue;
-    sub.push_back(host::UnmountItem<WinNativeViewHandle>{it.id, it.index, it.tag, it.handle->native_view});
-    destroy(it.id, it.handle);
-  }
-  if (native != nullptr && !sub.empty()) {
-    WinNativeSyncContext ctx{};
-    native->unmount_batch(ctx, sub);
-  }
+  return nh;
 }
 
 void NveWinVisualTree::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
                                                  Handle& view, uint32_t index) {
   if (!view) return;
-  const host::NodeData node = host::read_node(scene, tables, index, {});
+  const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, index);
+  const host::NodeData node = host::read_node(scene, tables, index, ts);
   update(view, node);
-}
-
-bool NveWinVisualTree::Adapter::wants_table_prepare(uint8_t slot) const noexcept {
-  return tree->components_.wants_table_prepare(slot);
-}
-
-void NveWinVisualTree::Adapter::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                              const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                                              std::span<const uint32_t> detached_owners,
-                                              std::span<const uint32_t> resource_dirty_owners,
-                                              host::ResourceBinder& binder) {
-  const host::ResourceLookup resources = host::ResourceLookup::from_guard(tree->scene_);
-  const host::PaintInvalidator inv{
-      [](void* ctx, uint32_t nid) noexcept { static_cast<NveWinVisualTree*>(ctx)->invalidate_node_paint(nid); },
-      tree,
-  };
-  tree->components_.prepare_table(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
-                                  resources, inv);
-}
-
-bool NveWinVisualTree::Adapter::wants_table_sync(uint8_t slot) const noexcept {
-  return tree->components_.wants_table_sync(slot);
-}
-
-void NveWinVisualTree::Adapter::sync_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                           const host::TableReader& table,
-                                           std::span<const host::SyncItem<Handle>> items,
-                                           std::span<const uint32_t> detached_owners) {
-  auto* native = tree->components_.native_for_slot(static_cast<uint8_t>(table.slot()));
-  if (native == nullptr) return;
-  std::vector<host::SyncItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (const auto& it : items) {
-    if (it.handle != nullptr && *it.handle != nullptr) {
-      sub.push_back(host::SyncItem<WinNativeViewHandle>{it.id, it.index, it.tag, &(*it.handle)->native_view});
-    }
-  }
-  WinNativeSyncContext ctx{};
-  native->sync_batch(ctx, scene, tables, table, sub, detached_owners);
 }
 
 NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::create(const host::NodeData& node) {
   auto v = std::make_unique<WinNodeVisual>();
   v->id = node.id;
   v->kind = node.kind;
-  if (v->kind == host::NodeKind::TextInput) tree->text_inputs_.push_back(node.id);
   ++tree->created_;
   return v;
 }
@@ -505,27 +470,8 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
     v.primary_slot = row->primary_slot;
     v.active_paint = tree->components_.active_paint_mask(*row);
   } else {
-    v.primary_slot = 0u;
+    v.primary_slot = NVE_PRIMARY_SLOT_NONE;
     v.active_paint = {};
-  }
-  if (v.kind == host::NodeKind::Image) {
-    v.image_fit = node.image.fit;
-    if (tree->reread(v, v.image_res, node.image.src)) {
-      v.image_res = node.image.src;
-      const auto src = host::decode_image_src(tree->resource(node.image.src, host::kImageSrcKind));
-      v.image = src ? WinImageSource::from(*src) : WinImageSource{};
-    }
-  }
-  if (v.kind == host::NodeKind::TextInput) {
-    const bool secure = node.input.secure || node.input.input_kind == NVE_INPUT_KIND_PASSWORD;
-    v.input = WinTextInput{node.input.events,
-                           std::string(node.input.value),
-                           std::string(node.input.placeholder),
-                           node.input.multiline && !secure,  // a password field is single-line
-                           secure,
-                           node.input.read_only,
-                           node.input.input_kind,
-                           node.input.max_length};
   }
   v.has_scroll = node.has_scroll;
   v.scroll = node.scroll;
@@ -535,7 +481,6 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.layout_events = node.layout_events;
-  v.href.assign(node.href);
   v.synced = true;
 }
 
@@ -557,9 +502,8 @@ void NveWinVisualTree::Adapter::update_root(const host::NodeData& node) {
   ++tree->revision_;
 }
 
-void NveWinVisualTree::Adapter::destroy(uint32_t id, Handle& handle) {
+void NveWinVisualTree::Adapter::destroy(uint32_t, Handle& handle) {
   if (handle != nullptr) {
-    if (handle->kind == host::NodeKind::TextInput) std::erase(tree->text_inputs_, id);
     tree->damage_ = tree->damage_.unite(handle->bounds);
   }
   handle.reset();

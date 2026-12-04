@@ -37,7 +37,7 @@ pub(crate) mod renderer_cache;
 pub mod select;
 pub(crate) mod shadow_geometry;
 pub mod skia;
-pub(crate) use skia::{graphics as skia_graphics, image as skia_image};
+pub(crate) use skia::graphics as skia_graphics;
 pub use skia::{primitives as skia_primitives, renderer as skia_renderer};
 pub mod surface;
 pub(crate) mod text_blob;

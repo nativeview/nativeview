@@ -128,6 +128,14 @@ concept PaintInvalidationAdapter = requires(Adapter& a, uint32_t id, typename Ad
   a.invalidate_paint(id, handle, table_slot);
 };
 
+template <class Adapter>
+concept TableWatchAdapter = requires(const Adapter& a, const NveNodeRow& row) {
+  { a.has_children_watchers() } -> std::convertible_to<bool>;
+  { a.has_typography_watchers() } -> std::convertible_to<bool>;
+  a.for_each_children_watcher(row, [](uint8_t) {});
+  a.for_each_typography_watcher(row, [](uint8_t) {});
+};
+
 /// Zero-alloc steady-state flat counting-sort bucketer keyed by `primary_slot` (`0..127` or NONE).
 template <class T>
 class SlotBuckets {
@@ -259,13 +267,13 @@ template <class Handle>
 struct BatchSyncState {
   SlotBuckets<UnmountItem<Handle>> unmounts;
   SlotBuckets<MountItem<Handle>> mounts;
-  TableSlotIds res_dirty, removed_by_slot;
+  TableSlotIds res_dirty, removed_by_slot, extra_dirty;
   std::vector<uint32_t> mounted_nodes, moved_nodes, table_dirty, table_detached, slot_res_dirty;
   std::vector<SyncItem<Handle>> table_sync;
   uint32_t batch_epoch = 0u;
 
   void clear() noexcept {
-    unmounts.clear(); mounts.clear(); res_dirty.clear(); removed_by_slot.clear();
+    unmounts.clear(); mounts.clear(); res_dirty.clear(); removed_by_slot.clear(); extra_dirty.clear();
     mounted_nodes.clear(); moved_nodes.clear(); table_dirty.clear();
     table_detached.clear(); slot_res_dirty.clear(); table_sync.clear();
   }
@@ -330,12 +338,17 @@ struct BatchSyncState {
         top_layers_dirty = top_layers_dirty || tables.overlay.has(i);
       } else {
         e.tag = new_tag;
-        if constexpr (BatchChromeAdapter<Adapter>) adapter.sync_node_chrome(scene, tables, e.handle, i);
+        if constexpr (BatchChromeAdapter<Adapter>) {
+          adapter.sync_node_chrome(scene, tables, e.handle, i);
+          if (adapter_wants_sync(adapter, row.primary_slot) || adapter_wants_prep(adapter, row.primary_slot)) extra_dirty.push(row.primary_slot, id);
+        }
         if (from_move) moved_nodes.push_back(id);
       }
       if constexpr (BatchChromeAdapter<Adapter>) bind_chrome_resources(tables, i, row, users);
       copy_entry_table_set<Adapter>(e, &row);
-      if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i)) on_style(was_live);
+      bool watch_typo = false;
+      if constexpr (TableWatchAdapter<Adapter>) watch_typo = adapter.has_typography_watchers();
+      if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i) || watch_typo) on_style(was_live);
       return true;
     }
     return false;
@@ -444,6 +457,7 @@ struct BatchSyncState {
           }
         } else {
           for (const uint32_t nid : t.dirty_owners()) add_dirty(nid);
+          for (const uint32_t nid : extra_dirty.of(slot)) add_dirty(nid);
           for (const uint32_t nid : mounted_nodes) {
             if (scene.has_table(node_index(nid), slot)) add_dirty(nid);
           }
@@ -451,7 +465,7 @@ struct BatchSyncState {
 
         const bool prep_work = !table_dirty.empty() || !detached.empty() || !slot_res_dirty.empty();
         if constexpr (TablePrepareAdapter<Adapter>) {
-          if (want_prep && prep_work) {
+          if (want_prep && (prep_work || full)) {
             ResourceBinder binder(users, slot);
             adapter.prepare_batch(scene, tables, t, table_dirty, detached, slot_res_dirty, binder);
           }

@@ -56,6 +56,9 @@ impl NodeStore {
                 if (desc.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                     self.non_inline_context_slots.insert(slot);
                 }
+                if (desc.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+                    self.inherits_typography_slots.insert(slot);
+                }
                 let priority = desc.realization_priority;
                 let key = desc.key;
                 self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
@@ -180,6 +183,44 @@ impl NodeStore {
             if hit {
                 f(owner);
             }
+        }
+    }
+
+    /// Visits every `(slot, owner)` across `slots` whose row references a resource in
+    /// `changes.resources_defined` or `changes.resources_released`, automatically switching from
+    /// linear scan (`<= 4` changed resources) to a `FastBuildHasher` set (`> 4`).
+    pub fn for_each_slot_owner_referencing_changed_resources(
+        &self,
+        slots: &[TableSlot],
+        changes: &crate::ChangeSet,
+        mut f: impl FnMut(TableSlot, NodeId),
+    ) {
+        let total = changes.resources_defined.len() + changes.resources_released.len();
+        if total == 0 || slots.is_empty() {
+            return;
+        }
+        let changed_set = (total > 4).then(|| {
+            let mut set = std::collections::HashSet::with_capacity_and_hasher(
+                total,
+                crate::lru::FastBuildHasher,
+            );
+            set.extend(changes.resources_defined.iter().copied());
+            set.extend(changes.resources_released.iter().copied());
+            set
+        });
+        for &slot in slots {
+            self.for_each_owner_referencing_resources(
+                slot,
+                |rid| {
+                    if let Some(ref set) = changed_set {
+                        set.contains(&rid)
+                    } else {
+                        changes.resources_defined.contains(&rid)
+                            || changes.resources_released.contains(&rid)
+                    }
+                },
+                |owner| f(slot, owner),
+            );
         }
     }
 

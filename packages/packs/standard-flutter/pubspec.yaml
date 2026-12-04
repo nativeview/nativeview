@@ -1,9 +1,10 @@
 name: nve_standard_flutter
 description: >-
   Native View Engine (NVE) standard Flutter pack: composes package:nve_flutter with the
-  standard component painter leaves (canvas, svg), the 6 Direct-FFI OS module leaves
-  (clipboard, filesystem, haptics, linking, secure-store, system-env), Flutter platform
-  adapters, and optional libnve_os_modules native C-ABI loader.
+  standard component painter leaves (canvas, svg, toggle, gauge, progress, date-text, charts,
+  blur), the 6 Direct-FFI OS module leaves (clipboard, filesystem, haptics, linking,
+  secure-store, system-env), Flutter platform adapters, and optional libnve_os_modules native
+  C-ABI loader.
 version: 0.1.0
 publish_to: none
 
@@ -14,26 +15,42 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  nve_blur_flutter:
+    path: ../../modules/blur/flutter
   nve_canvas_flutter:
     path: ../../modules/canvas/flutter
+  nve_charts_flutter:
+    path: ../../modules/charts/flutter
   nve_clipboard_dart:
     path: ../../modules/clipboard/dart
+  nve_date_text_flutter:
+    path: ../../modules/date-text/flutter
   nve_filesystem_dart:
     path: ../../modules/filesystem/dart
   nve_flutter:
     path: ../../backends/flutter
+  nve_gauge_flutter:
+    path: ../../modules/gauge/flutter
   nve_haptics_dart:
     path: ../../modules/haptics/dart
   nve_host:
     path: ../../core/host-dart
+  nve_image_flutter:
+    path: ../../modules/image/flutter
   nve_linking_dart:
     path: ../../modules/linking/dart
+  nve_progress_flutter:
+    path: ../../modules/progress/flutter
   nve_secure_store_dart:
     path: ../../modules/secure-store/dart
   nve_svg_flutter:
     path: ../../modules/svg/flutter
   nve_system_env_dart:
     path: ../../modules/system-env/dart
+  nve_text_input_flutter:
+    path: ../../modules/text-input/flutter
+  nve_toggle_flutter:
+    path: ../../modules/toggle/flutter
 
 dev_dependencies:
   flutter_test:

@@ -56,51 +56,6 @@ class NveQtOverscrollFilter final : public QObject {
   QtNodeView* view_;
 };
 
-/// Non-negative px for a style sheet (inputs are sealed by `read_node`).
-qreal css_px(qreal v) noexcept { return std::max(0.0, v); }
-
-QString css_color(const QColor& c) {
-  return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha());
-}
-
-/// Style sheet of a text input: the node's box visuals, padding (content insets) and text color.
-QString input_style_sheet(const BoxVisual& v, const host::NodeGeometry& node, const QColor& text) {
-  const qreal bw = v.has_border() ? css_px(v.border_width) : 0.0;
-  const qreal top = css_px(node.content.y - bw);
-  const qreal left = css_px(node.content.x - bw);
-  const qreal right = css_px(node.rect.width - node.content.x - node.content.width - bw);
-  const qreal bottom = css_px(node.rect.height - node.content.y - node.content.height - bw);
-  QString css = QStringLiteral("background-color: %1; border-radius: %2px; padding: %3px %4px %5px %6px; color: %7;")
-                    .arg(css_color(v.background))
-                    .arg(css_px(v.radius))
-                    .arg(top)
-                    .arg(right)
-                    .arg(bottom)
-                    .arg(left)
-                    .arg(css_color(text));
-  css += bw > 0.0 ? QStringLiteral(" border: %1px solid %2;").arg(bw).arg(css_color(v.border_color))
-                  : QStringLiteral(" border: none;");
-  return css;
-}
-
-std::string editable_text(const QtNodeView& v) {
-  const QString text = v.line != nullptr ? v.line->text() : v.text_edit->toPlainText();
-  return text.toStdString();
-}
-
-void set_editable_text(QtNodeView& v, std::string_view text) {
-  const auto write = v.text.host_write();
-  if (v.line != nullptr) {
-    v.line->setText(scene_string(text));
-  } else {
-    v.text_edit->setPlainText(scene_string(text, true));
-  }
-}
-
-bool composing(const QtNodeView& v) noexcept {
-  return (v.line != nullptr && v.line->composing()) || (v.text_edit != nullptr && v.text_edit->composing());
-}
-
 }  // namespace
 
 // --- Hooks from the node widgets ---------------------------------------------------------------
@@ -109,8 +64,7 @@ void view_activate(QtNodeView* view, QPointF pos) {
   if (view == nullptr || view->sem.disabled) return;
   const uint32_t id = view->id;
   const bool wants_press = view->wants_press;
-  const std::string href = view->href;
-  (void)view->host->activate(id, wants_press, href, static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+  (void)view->host->activate(id, wants_press, static_cast<float>(pos.x()), static_cast<float>(pos.y()));
 }
 
 void view_hover(QtNodeView* view, NveInteractionEvent kind, QPointF pos) {
@@ -156,28 +110,32 @@ void view_key(QtNodeView* view, NveInteractionEvent kind, const QKeyEvent& event
   (void)view->host->dispatch_key(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
 }
 
-void NveQtWidget::Impl::on_text_edited(QtNodeView& v) {
-  std::string current = editable_text(v);
-  if (v.text_edit != nullptr && v.max_length > 0u) {
-    const QString q = QString::fromStdString(current);
-    if (static_cast<uint32_t>(q.size()) > v.max_length) {  // `QPlainTextEdit` has no max length
-      current = q.left(static_cast<qsizetype>(v.max_length)).toStdString();
-      set_editable_text(v, current);
-      v.text_edit->moveCursor(QTextCursor::End);
-    }
+void NveQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
+  QtNodeView* v = find(node_id);
+  if (v == nullptr || !fn) return;
+  const NodeSemantics before = v->sem;
+  fn(v->sem);
+  if (v->sem == before) return;
+  if (v->synced) notify_semantics_change(v->widget, before, v->sem);
+  v->widget->setEnabled(!v->sem.disabled);
+  if (v->frame == nullptr) {
+    v->widget->setAccessibleName(v->sem.label);
+    v->widget->setAccessibleDescription(v->sem.hint);
   }
-  // May destroy `v` (the app can remove the input in response): touch nothing afterwards.
-  edit_text<QtNodeView>(
-      v.text, current, v.id,
-      [this](uint32_t id) -> host::ControlledAnswer<QtNodeView> {
-        QtNodeView* field = find(id);
-        if (field == nullptr || (field->line == nullptr && field->text_edit == nullptr)) return {};
-        return {field, &field->text, field->text.app_value()};
-      },
-      set_editable_text);
 }
 
-void NveQtWidget::Impl::on_submit(QtNodeView& v) { (void)dispatch_submit(v.id, editable_text(v)); }
+void NveQtWidget::Impl::forward_native_hover(uint32_t node_id, NveInteractionEvent kind, QPointF pos) {
+  if (QtNodeView* v = find(node_id)) view_hover(v, kind, pos);
+}
+
+void NveQtWidget::Impl::forward_native_focus(uint32_t node_id, bool focused) {
+  if (QtNodeView* v = find(node_id)) view_focus(v, focused);
+}
+
+void NveQtWidget::Impl::forward_native_key(uint32_t node_id, NveInteractionEvent kind, const QKeyEvent& event,
+                                           bool composing) {
+  if (QtNodeView* v = find(node_id)) view_key(v, kind, event, composing);
+}
 
 void NveQtWidget::Impl::on_native_scroll(QtNodeView& v) {
   if (syncing() || v.scrolling_programmatically) return;
@@ -221,14 +179,6 @@ QtNodeView* NveQtWidget::Impl::Adapter::create(const host::NodeData& node) {
       host->scroll_dirty_.insert(v);
       break;
     }
-    case NativeKind::LineEdit:
-      v->line = new NveQtLineEdit(v, nullptr);
-      v->widget = v->content = v->line;
-      break;
-    case NativeKind::TextEdit:
-      v->text_edit = new NveQtTextEdit(v, nullptr);
-      v->widget = v->content = v->text_edit;
-      break;
     case NativeKind::NativeComponent: break;
   }
   v->widget->setProperty(kNodeIdProperty, QVariant::fromValue<qulonglong>(node.id));
@@ -240,7 +190,6 @@ void NveQtWidget::Impl::Adapter::update(QtNodeView*& v, const host::NodeData& no
   host->update_geometry(*v, node);
   host->update_visual(*v, node);
   if (v->frame != nullptr) host->update_content(*v, node);
-  if (v->line != nullptr || v->text_edit != nullptr) host->update_text_input(*v, node);
   if (v->scroll != nullptr) host->update_scroll(*v, node);
   v->dom_id.assign(node.debug_id.id);
   host->update_interaction(*v, node);
@@ -254,7 +203,7 @@ void NveQtWidget::Impl::Adapter::move(QtNodeView*& v, const host::NodeGeometry& 
   host->apply_box(*v, node);
   if (v->kind == NativeKind::NativeComponent) {
     if (auto* native = host->native_components_.native_for_slot(v->primary_slot)) {
-      QtWidgetSyncContext ctx{host->content_root_};
+      QtWidgetSyncContext ctx{host->content_root_, host};
       native->move(ctx, v->widget, node);
     }
   }
@@ -340,9 +289,6 @@ void NveQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node)
   if (v.frame != nullptr) {
     v.frame->set_visual(v.visual, QRectF(node.content.x, node.content.y, node.content.width, node.content.height),
                         v.clips);
-  } else if (v.line != nullptr || v.text_edit != nullptr) {
-    const QString css = input_style_sheet(v.visual, node, v.text_color);
-    if (v.widget->styleSheet() != css) v.widget->setStyleSheet(css);
   }
   if (v.shadow != nullptr) {
     v.shadow->set_shadow(v.visual, QRectF(node.local.x, node.local.y, node.local.width, node.local.height));
@@ -374,7 +320,6 @@ void NveQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& nod
 void NveQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) {
   v.visual = resolve_visual(node, v.applied, v.visual);
   v.clips = node.visual.overflow_x != NVE_OVERFLOW_VISIBLE || node.visual.overflow_y != NVE_OVERFLOW_VISIBLE;
-  if (v.frame == nullptr) v.text_color = text_style(node.text_style).color;
   QWidget* parent = v.widget->parentWidget();
   if (!v.visual.has_outer_shadow()) {
     delete v.shadow;
@@ -400,44 +345,31 @@ void NveQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node)
   }
 }
 
-void NveQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
-  if (resolve_content(v.frame->edit_paint(), v.applied, node)) {
-    v.frame->update();
+// Modifier `PaintComponent`s draw on `NveQtNodeWidget` frames (`NativeKind::Node` / `Scroll`);
+// `NativeComponent` leaf widgets have `v.frame == nullptr` — wrap them in a container view when
+// attaching a modifier painter.
+void NveQtWidget::Impl::sync_foreground_overlay(QtNodeView& v) {
+  const bool want_fg =
+      v.frame != nullptr && (v.frame->paint().active_paint & paint_components().paint_foreground_mask()).any();
+  if (want_fg && v.foreground == nullptr) {
+    v.foreground = new NveQtForegroundWidget(&v, v.frame);
+    v.foreground->setGeometry(v.frame->rect());
+    v.foreground->setVisible(true);
+    v.foreground->raise();
+  } else if (!want_fg && v.foreground != nullptr) {
+    v.foreground->detach();
+    delete v.foreground;
+    v.foreground = nullptr;
   }
 }
 
-void NveQtWidget::Impl::update_text_input(QtNodeView& v, const host::NodeData& node) {
-  const NodeSemantics sem = node_semantics(node);
-  const QtTextStyle style = text_style(node.text_style);
-  const QString placeholder = scene_string(node.input.placeholder);
-  v.max_length = node.input.max_length;
-  QPalette pal = v.widget->palette();
-  QColor dim = style.color;
-  dim.setAlpha(style.color.alpha() / 2);
-  pal.setColor(QPalette::PlaceholderText, dim);
-  v.widget->setPalette(pal);
-  if (v.widget->font() != style.font) v.widget->setFont(style.font);
-  if (v.line != nullptr) {
-    QLineEdit& e = *v.line;
-    if (e.placeholderText() != placeholder) e.setPlaceholderText(placeholder);
-    // Setters only on change: `setMaxLength` re-sets the text (moving the caret to the end).
-    const QLineEdit::EchoMode echo = sem.secure ? QLineEdit::Password : QLineEdit::Normal;
-    if (e.echoMode() != echo) e.setEchoMode(echo);
-    constexpr uint32_t kQtMaxLength = 32767u;  // QLineEdit's default and upper bound
-    const int max_length = static_cast<int>(node.input.max_length > 0u ? std::min(node.input.max_length, kQtMaxLength)
-                                                                        : kQtMaxLength);
-    if (e.maxLength() != max_length) e.setMaxLength(max_length);
-    if (e.isReadOnly() != node.input.read_only) e.setReadOnly(node.input.read_only);
-    const Qt::Alignment align = (style.justify ? Qt::AlignLeft : style.align) | Qt::AlignVCenter;
-    if (e.alignment() != align) e.setAlignment(align);
-  } else {
-    QPlainTextEdit& e = *v.text_edit;
-    if (e.placeholderText() != placeholder) e.setPlaceholderText(placeholder);
-    if (e.isReadOnly() != node.input.read_only) e.setReadOnly(node.input.read_only);
+void NveQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
+  const bool changed = resolve_content(v.frame->edit_paint(), v.applied, node);
+  sync_foreground_overlay(v);
+  if (changed) {
+    v.frame->update();
+    if (v.foreground != nullptr) v.foreground->update();
   }
-  if (composing(v)) return;  // never clobber a live IME composition
-  // Controlled value: adopt the app's value unless it merely echoes what the user is typing.
-  if (v.text.app_published(node.input.value, editable_text(v))) set_editable_text(v, node.input.value);
 }
 
 void NveQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) {
@@ -473,8 +405,7 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.wants_press = node.wants(NVE_INTERACTION_EVENT_PRESS);
-  v.href.assign(node.href);
-  const bool activatable = !node.interaction.disabled && (v.wants_press || !v.href.empty());
+  const bool activatable = !node.interaction.disabled && v.wants_press;
   if (node.interaction.cursor != NVE_CURSOR_KIND_AUTO) {
     v.widget->setCursor(qt_cursor_shape(node.interaction.cursor));
   } else if (activatable) {
@@ -483,7 +414,9 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
     v.widget->unsetCursor();
   }
   if (v.frame != nullptr) {
-    v.frame->setFocusPolicy(node.interaction.focusable && !node.interaction.disabled ? Qt::StrongFocus : Qt::NoFocus);
+    const bool can_focus = !node.interaction.disabled && (node.interaction.focusable ||
+        (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u));
+    v.frame->setFocusPolicy(can_focus ? Qt::StrongFocus : Qt::NoFocus);
     v.frame->setMouseTracking(node.wants(NVE_INTERACTION_EVENT_POINTER_MOVE));
     const bool wants_drop = !node.interaction.disabled && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);
@@ -493,17 +426,16 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
 
 void NveQtWidget::Impl::apply_semantics(QtNodeView& v, const host::NodeData& node) {
   std::optional<host::AriaRelations> rels;
-  if (node.a11y.relations != 0u) {
-    rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
-  }
+  if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
+  if (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u) sem.focusable = true;
   const bool was_synced = v.synced;
   if (was_synced && sem == v.sem) return;
   const NodeSemantics before = std::move(v.sem);
   v.sem = std::move(sem);
   if (was_synced) notify_semantics_change(v.widget, before, v.sem);
   v.widget->setEnabled(!v.sem.disabled);
-  if (v.frame == nullptr) {  // inputs keep Qt's own accessible text interface
+  if (v.frame == nullptr) {  // native components keep Qt's own accessible interface
     v.widget->setAccessibleName(v.sem.label);
     v.widget->setAccessibleDescription(v.sem.hint);
   }
@@ -523,6 +455,13 @@ void NveQtWidget::Impl::restack(QWidget* container) {
   for (QtNodeView* v : kids) {
     if (v->shadow != nullptr) v->shadow->raise();
     v->widget->raise();
+  }
+  // Keep any `PaintLayer::Foreground` overlay child strictly above all node children.
+  if (const QVariant id = container->property(kNodeIdProperty); id.isValid()) {
+    if (QtNodeView* owner = find(static_cast<uint32_t>(id.toULongLong()));
+        owner != nullptr && owner->foreground != nullptr) {
+      owner->foreground->raise();
+    }
   }
 }
 

@@ -82,6 +82,7 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 void NveQtWidget::Impl::clear_views() {
   tree_.clear(adapter_);  // hands `set_top_layers` an empty list: scrims and inertness drop
   native_components_.clear_plugins();
+  native_components_.reset_binding();
   modal_focus_.clear();
   restack_.clear();
   scroll_dirty_.clear();
@@ -93,6 +94,7 @@ void NveQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
   if (v == nullptr) return;
   ++v->redraw_count;
   if (v->frame != nullptr) v->frame->update();
+  if (v->foreground != nullptr) v->foreground->update();
 }
 
 void NveQtWidget::Impl::on_frame0_booted() {
@@ -191,6 +193,12 @@ std::optional<NodeSemantics> NveQtWidget::accessibilityInfoForNodeId(uint32_t no
   if (host::node_index(nodeId) == host::kRootIndex) return impl_->root_sem_;
   const QtNodeView* v = impl_->find(nodeId);
   return v != nullptr ? std::optional<NodeSemantics>(v->sem) : std::nullopt;
+}
+
+bool NveQtWidget::isComposingNode(uint32_t nodeId) const noexcept {
+  const QtNodeView* v = impl_->find(nodeId);
+  return v != nullptr && v->kind == NativeKind::NativeComponent &&
+         impl_->native_components_.is_composing(v->primary_slot, v->widget);
 }
 
 uint64_t NveQtWidget::componentRedrawCountForNodeId(uint32_t nodeId) const {
@@ -339,9 +347,8 @@ QWidget* NveQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
       w->setParent(nullptr);
     }
   }
+  if (v->foreground != nullptr) v->foreground->detach();
   if (v->frame != nullptr) v->frame->detach();
-  if (v->line != nullptr) { v->line->detach(); v->line->disconnect(v->line); }
-  if (v->text_edit != nullptr) { v->text_edit->detach(); v->text_edit->disconnect(v->text_edit); }
   if (v->scroll != nullptr) {
     v->scroll->horizontalScrollBar()->disconnect(v->scroll);
     v->scroll->verticalScrollBar()->disconnect(v->scroll);
@@ -357,7 +364,9 @@ QWidget* NveQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
 
 void NveQtWidget::Impl::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
                                                   QtNodeView*& v, uint32_t index) {
-  if (v != nullptr) update(v, host::read_node(scene, tables, index, {}));
+  if (v == nullptr) return;
+  const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, index);
+  update(v, host::read_node(scene, tables, index, ts));
 }
 
 }  // namespace nve::qt

@@ -263,7 +263,7 @@ pub(crate) fn format_kit_runtime_plan(
         min_ios,
     );
 
-    out.push_str("[3/3] Android JNI runtime (libnve_android_shell.so)\n");
+    out.push_str("[3/3] Android JNI runtime (libnve_android_shell.so + libnve_image.so)\n");
     if platforms.android_abis.is_empty() {
         out.push_str("  skip (Android not selected in --platforms)\n");
     } else {
@@ -271,6 +271,7 @@ pub(crate) fn format_kit_runtime_plan(
         for &abi in &platforms.android_abis {
             let build_dir = android_host_cache_dir(target_dir, abi, release, &modules);
             let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnve_runtime.a");
+            let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnve_image.so");
             let cfg = android_cmake_configure_args(
                 &sdk_root.path().join("hosts/android-shell"),
                 &build_dir,
@@ -280,12 +281,18 @@ pub(crate) fn format_kit_runtime_plan(
                 release,
                 &modules,
                 &rt_lib,
+                &img_lib,
                 true,
             );
             out.push_str(&format!("  abi  {} ({})\n", abi.jni_dir(), abi.rust_triple()));
             out.push_str(&format!("  cmd  cmake {}\n", cfg.join(" ")));
             out.push_str(&format!(
                 "  out  {}/android/src/main/jniLibs/{}/libnve_android_shell.so\n",
+                kit_dir.display(),
+                abi.jni_dir()
+            ));
+            out.push_str(&format!(
+                "  out  {}/android/src/main/jniLibs/{}/libnve_image.so\n",
                 kit_dir.display(),
                 abi.jni_dir()
             ));
@@ -409,4 +416,29 @@ fn stage_kit_android_host(sdk_root: &Path, kit_dir: &Path) -> Result<(), String>
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use crate::build::export_pkg::native_libs::stage_kit_android_jni_libs;
+
+    #[test]
+    fn kit_android_jni_staging_copies_both_shell_and_image_so() {
+        let tmp = std::env::temp_dir().join(format!("nve-kit-jni-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let fake_shell = tmp.join("src-shell.so");
+        let fake_img = tmp.join("src-img.so");
+        fs::write(&fake_shell, b"\x7fELFshell").unwrap();
+        fs::write(&fake_img, b"\x7fELFimg").unwrap();
+        let jni_abi = tmp.join("kit/android/src/main/jniLibs/arm64-v8a");
+        let staged_shell =
+            stage_kit_android_jni_libs(&fake_shell, &fake_img, &jni_abi).expect("stage jni libs");
+        assert_eq!(staged_shell, jni_abi.join("libnve_android_shell.so"));
+        assert_eq!(fs::read(&staged_shell).unwrap(), b"\x7fELFshell");
+        assert_eq!(fs::read(jni_abi.join("libnve_image.so")).unwrap(), b"\x7fELFimg");
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

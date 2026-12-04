@@ -44,11 +44,31 @@ final class DateTextModelTest {
         assertEquals("0000-01-01", fmt(0, -62_167_219_200L, DateTextModel.Mode.DATE, "", 0));
         assertEquals("-0001-12-31", fmt(0, -62_167_219_201L, DateTextModel.Mode.DATE, "", 0));
 
-        // Extreme i64 values never overflow or throw.
-        assertFalse(fmt(Long.MIN_VALUE, Long.MAX_VALUE, DateTextModel.Mode.TIMER, "", 0).isEmpty());
+        // Extreme i64 values never overflow or throw, matching u64 unsigned distance exactly.
+        assertEquals("5124095576030431:00:15", fmt(Long.MIN_VALUE, Long.MAX_VALUE, DateTextModel.Mode.TIMER, "", Long.MIN_VALUE));
+        assertEquals("5124095576030431:00:15", fmt(Long.MIN_VALUE, Long.MAX_VALUE, DateTextModel.Mode.BOUNDED_COUNTDOWN, "", Long.MIN_VALUE));
         assertEquals("0:00", fmt(Long.MIN_VALUE, Long.MAX_VALUE, DateTextModel.Mode.BOUNDED_COUNTDOWN, "", Long.MAX_VALUE));
-        assertTrue(fmt(0, Long.MAX_VALUE, DateTextModel.Mode.OFFSET, "", Long.MIN_VALUE).startsWith("+"));
-        assertTrue(fmt(0, Long.MIN_VALUE, DateTextModel.Mode.OFFSET, "", Long.MAX_VALUE).startsWith("-"));
+        assertEquals("+213503982334601d 7h", fmt(0, Long.MAX_VALUE, DateTextModel.Mode.OFFSET, "", Long.MIN_VALUE));
+        assertEquals("-213503982334601d 7h", fmt(0, Long.MIN_VALUE, DateTextModel.Mode.OFFSET, "", Long.MAX_VALUE));
+        assertEquals("213503982334601d 7h", fmt(0, Long.MAX_VALUE, DateTextModel.Mode.RELATIVE, "", Long.MIN_VALUE));
+        assertEquals("23:59", fmt(0, -1L, DateTextModel.Mode.TIME, "", 0));
+        assertEquals("1969-12-31", fmt(0, -1L, DateTextModel.Mode.DATE, "", 0));
+        assertTrue(fmt(0, Long.MIN_VALUE, DateTextModel.Mode.DATE, "", 0).startsWith("-"));
+        assertEquals(5, fmt(0, Long.MIN_VALUE, DateTextModel.Mode.TIME, "", 0).length());
+
+        // isTimeVarying parity across all 6 modes + fallbacks.
+        assertTrue(DateTextModel.isTimeVarying(0, 100, DateTextModel.Mode.TIMER, ""));
+        assertTrue(DateTextModel.isTimeVarying(100, 0, DateTextModel.Mode.TIMER, ""));
+        assertFalse(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.TIMER, "Idle"));
+        assertTrue(DateTextModel.isTimeVarying(0, 100, DateTextModel.Mode.BOUNDED_COUNTDOWN, ""));
+        assertFalse(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.BOUNDED_COUNTDOWN, "Done"));
+        assertTrue(DateTextModel.isTimeVarying(0, 100, DateTextModel.Mode.RELATIVE, ""));
+        assertTrue(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.RELATIVE, ""));
+        assertFalse(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.RELATIVE, "N/A"));
+        assertTrue(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.OFFSET, ""));
+        assertFalse(DateTextModel.isTimeVarying(0, 0, DateTextModel.Mode.OFFSET, "N/A"));
+        assertFalse(DateTextModel.isTimeVarying(0, 100, DateTextModel.Mode.TIME, ""));
+        assertFalse(DateTextModel.isTimeVarying(0, 100, DateTextModel.Mode.DATE, ""));
     }
 
     @Test

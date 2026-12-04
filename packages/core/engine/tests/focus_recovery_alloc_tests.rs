@@ -9,7 +9,7 @@ use nve_store::{ChangeSet, NodeStore};
 use nve_tables::interaction::{FocusModality, InteractionState};
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaRole, Display, Interaction, Layout as LayoutTable,
-    Overlay, OverlayFlags, OverlayLayer, TextInput,
+    Overlay, OverlayFlags, OverlayLayer,
 };
 
 use nve_test_support::count_allocs;
@@ -112,8 +112,10 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         let modal_btn = tx.create();
         tx.edit::<Interaction>(modal_btn).focusable(true);
         let modal_input = tx.create();
-        tx.edit::<TextInput>(modal_input).value("");
-        tx.edit::<Interaction>(modal_input).focusable(true).autofocus(true);
+        tx.edit::<Interaction>(modal_input)
+            .focusable(true)
+            .autofocus(true)
+            .captures_text_keys(true);
         tx.set_children(modal, &[modal_btn, modal_input]);
         tx.set_children(NodeId::ROOT, &[list]);
         tx.commit_into(&mut changes);

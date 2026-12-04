@@ -2,7 +2,7 @@
 
 use nve_tables::TestIdExt;
 
-use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
+use nve_abi::{EventBatchBuf, EventFlags, EventId, FrameId, Key64, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
 use nve_test_support::count_allocs;
 
@@ -30,10 +30,10 @@ fn ZeroAllocEventApp() -> Element {
             onkeydown: move |ev| {
                 std::hint::black_box(ev.key.len());
             },
-            textinput {
-                test_id: "input-box",
-                onchange: move |ev| {
-                    std::hint::black_box(ev.value.len());
+            view {
+                test_id: "table-box",
+                ontableevent: move |ev| {
+                    std::hint::black_box(ev.payload.len());
                 },
             }
         }
@@ -47,10 +47,11 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     surface.reconcile(FrameId(1));
 
     let root = surface.store().find_by_test_id("root-box").expect("root-box mounted");
-    let input = surface.store().find_by_test_id("input-box").expect("input-box mounted");
+    let table_box = surface.store().find_by_test_id("table-box").expect("table-box mounted");
+    let test_table = Key64::of("test.zero_alloc_table");
 
     let mut batch = EventBatchBuf::with_capacity(8, 256);
-    // Warm EventSlots buffers (String capacities + Rc boxes) once.
+    // Warm EventSlots buffers (String/Vec capacities + Rc boxes) once.
     batch.push_press(SurfaceId::ROOT, root, TimestampUs(10), 12.0, 24.0);
     batch.push_key_down(
         SurfaceId::ROOT,
@@ -61,7 +62,16 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
         EventFlags::MOD_SHIFT,
         39,
     );
-    batch.push_text_change(SurfaceId::ROOT, input, TimestampUs(30), "hello steady state");
+    batch.push_table_event_text(
+        test_table,
+        SurfaceId::ROOT,
+        table_box,
+        TimestampUs(30),
+        EventId(0),
+        EventFlags::EMPTY,
+        [0; 6],
+        "hello steady state",
+    );
     assert!(surface.dispatch_events(batch.as_validated()));
 
     // Upstream dioxus-core 0.7.10 allocates exactly 2 boxes per bubbling event that NVE cannot
@@ -73,7 +83,16 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
         batch.clear();
         batch.push_press(SurfaceId::ROOT, root, TimestampUs(100), 1.0, 2.0);
         batch.push_key_down(SurfaceId::ROOT, root, TimestampUs(110), key, key, EventFlags::EMPTY, 13);
-        batch.push_text_change(SurfaceId::ROOT, input, TimestampUs(120), text);
+        batch.push_table_event_text(
+            test_table,
+            SurfaceId::ROOT,
+            table_box,
+            TimestampUs(120),
+            EventId(0),
+            EventFlags::EMPTY,
+            [0; 6],
+            text,
+        );
         surface.dispatch_events(batch.as_validated())
     };
 

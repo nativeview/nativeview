@@ -53,7 +53,8 @@ use nve_sync_server::{
     SyncLiveHttpService, SyncWireServer, SyncWireServerConfig, SyncWsUpgradePolicy,
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
 };
-use nve_tables::tables::{Accessibility, AriaRole, StreamBoundary, StreamSlotRole, TextContent};
+use nve_tables::tables::{Accessibility, AriaRole, TextContent};
+use nve_web_html::{StreamBoundary, StreamSlotRole};
 use nve_wire::{
     NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame, NveWireKind, NveWireServer,
     NveWireServerConfig, NveWireServerEvent, NveWireTransportError, NveWireTransportKind,

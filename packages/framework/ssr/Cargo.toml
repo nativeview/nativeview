@@ -29,7 +29,7 @@ minicbor = { workspace = true }
 nve-tables = { workspace = true }
 nve-rpc = { workspace = true }
 nve-server = { workspace = true }
-nve-web-html = { workspace = true }
+nve-web-html = { workspace = true, features = ["dioxus"] }
 nve-web-html-web = { workspace = true }
 
 [[bench]]

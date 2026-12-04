@@ -1,7 +1,7 @@
 //! Native-first `dioxus_elements` schema for Dioxus 0.7 `rsx!{}` without `dioxus-html` bloat.
 //!
-//! Supports both native names (`view`, `text`, `pressable`, `scrollview`, `image`, `textinput`)
-//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `a`, `input`, `form`, `dialog`,
+//! Supports both native names (`view`, `text`, `pressable`, `scrollview`)
+//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `form`, `dialog`,
 //! `details`, `summary`), plus uniform extensible `nve_table` attachment for capability modules.
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
@@ -9,7 +9,7 @@
 use core::marker::PhantomData;
 
 use dioxus_core::{Attribute, AttributeValue, Event};
-use nve_abi::table::TableKey;
+use nve_abi::table::{TableKey, Word};
 use nve_abi::{
     DragPayload, DragSessionId, DragSourceKind, EventFlags, EventId, EventSet, NveEvent,
     SurfaceId, TimestampUs,
@@ -66,11 +66,6 @@ pub struct PointerEventData {
     pub norm_y: Option<f32>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct TextEventData {
-    pub value: String,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollEventData {
     pub x: f32,
@@ -98,16 +93,6 @@ pub struct KeyEventData {
     pub in_text_input: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SubmitEventData {
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CompositionEventData {
-    pub text: String,
-}
-
 /// Unified internal and external OS drag-and-drop event payload (`ondragstart`, `ondragmove`,
 /// `ondragend`, `ondragenter`, `ondragover`, `ondragleave`, `ondrop`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -133,7 +118,33 @@ pub struct DragEventData {
 pub struct TableEventData {
     pub table_key: TableKey,
     pub event_id: EventId,
+    pub flags: EventFlags,
+    pub words: [Word; 6],
     pub payload: Vec<u8>,
+}
+
+impl TableEventData {
+    /// Returns the UTF-8 text payload when `flags` carries `UTF8_BYTES` and `payload` is valid
+    /// UTF-8, or `None` for binary / non-UTF-8 table events.
+    #[inline]
+    pub fn text(&self) -> Option<&str> {
+        if self.flags.has_utf8_text() {
+            core::str::from_utf8(&self.payload).ok()
+        } else {
+            None
+        }
+    }
+
+    /// Interprets inline payload word `index` (`0..6`) as a little-endian `f32`, or `0.0` out of
+    /// range.
+    #[inline]
+    pub const fn word_f32(&self, index: usize) -> f32 {
+        if index < 6 {
+            f32::from_bits(self.words[index])
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Generic 64-byte [`NveEvent`] payload carrying the fixed POD header plus a reusable byte buffer.
@@ -218,12 +229,9 @@ impl<'a, T: HasEvents> ComponentView<'a, T> {
 
 pub type PressEvent = Event<PressEventData>;
 pub type PointerEvent = Event<PointerEventData>;
-pub type TextEvent = Event<TextEventData>;
 pub type ScrollEvent = Event<ScrollEventData>;
 pub type FocusEvent = Event<FocusEventData>;
 pub type KeyEvent = Event<KeyEventData>;
-pub type SubmitEvent = Event<SubmitEventData>;
-pub type CompositionEvent = Event<CompositionEventData>;
 pub type DragEvent = Event<DragEventData>;
 pub type TableEvent = Event<TableEventData>;
 pub type RawNveEvent = Event<NveEventData>;
@@ -339,11 +347,6 @@ pub mod elements {
     define_element!(sup, "sup");
     define_element!(sub, "sub");
     define_element!(br, "br");
-    define_element!(a, "a", {
-        href => "href",
-        target => "target",
-        rel => "rel",
-    });
     define_element!(pressable, "pressable", {
         r#type => "type",
         button_type => "type",
@@ -365,46 +368,6 @@ pub mod elements {
         overscroll_behavior_y => "overscrollBehaviorY",
         overflow_anchor => "overflowAnchor",
     });
-    define_element!(image, "image", {
-        src => "src",
-        alt => "alt",
-        resize_mode => "resizeMode",
-    });
-    define_element!(textinput, "textinput", {
-        name => "name",
-        r#type => "type",
-        input_type => "type",
-        placeholder => "placeholder",
-        value => "value",
-        multiline => "multiline",
-        secure_text_entry => "secureTextEntry",
-        read_only => "readOnly",
-        required => "required",
-        minlength => "minlength",
-        maxlength => "maxlength",
-        pattern => "pattern",
-        autocomplete => "autocomplete",
-        input_mode => "inputmode",
-        inputmode => "inputmode",
-    });
-    define_element!(input, "input", {
-        name => "name",
-        r#type => "type",
-        input_type => "type",
-        placeholder => "placeholder",
-        value => "value",
-        multiline => "multiline",
-        secure_text_entry => "secureTextEntry",
-        read_only => "readOnly",
-        required => "required",
-        minlength => "minlength",
-        maxlength => "maxlength",
-        pattern => "pattern",
-        autocomplete => "autocomplete",
-        input_mode => "inputmode",
-        inputmode => "inputmode",
-    });
-
     pub mod completions {
         pub mod CompleteWithBraces {}
     }
@@ -446,16 +409,11 @@ rsx_events! {
     onpointerenter => ("onpointerenter", PointerEvent),
     onpointerleave => ("onpointerleave", PointerEvent),
     onwheel => ("onwheel", ScrollEvent),
-    onchange => ("onchange", TextEvent),
     onscroll => ("onscroll", ScrollEvent),
     onfocus => ("onfocus", FocusEvent),
     onblur => ("onblur", FocusEvent),
     onkeydown => ("onkeydown", KeyEvent),
     onkeyup => ("onkeyup", KeyEvent),
-    onsubmit => ("onsubmit", SubmitEvent),
-    oncompositionstart => ("oncompositionstart", CompositionEvent),
-    oncompositionupdate => ("oncompositionupdate", CompositionEvent),
-    oncompositionend => ("oncompositionend", CompositionEvent),
     ondragstart => ("ondragstart", DragEvent),
     ondragmove => ("ondragmove", DragEvent),
     ondragend => ("ondragend", DragEvent),

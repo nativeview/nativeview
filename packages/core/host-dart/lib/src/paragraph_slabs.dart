@@ -1,10 +1,7 @@
 /// Decoded compiled-paragraph descriptors (`NveParagraphSpan`, `NveTextRun`) for [SceneReader].
 library;
 
-/// `NveTextRun.run_flags`: run has an inline `Link` ancestor inside its paragraph.
-const int textRunFlagLink = 1 << 0;
-
-/// `NveTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules`.
+/// `NveTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role.
 const int textRunFlagInteractive = 1 << 1;
 
 /// `NveTextRun.run_flags`: run has `white_space` = `NoWrap` or `Pre`.

@@ -147,10 +147,63 @@ fn write_or_check_generated(
 //     overlay `<out>` on top of the checkout at runtime so scaffold probes work without rebuilding.
 include!(concat!(env!("OUT_DIR"), "/module_registry.generated.rs"));
 
+/// Cross-module shared value sets (e.g. `nve-media-fit`: `ImageFit`, `ImageSampling`) emitted
+/// once per owning module across C/C++, Swift, Java, Dart, and TypeScript.
+fn shared_value_set_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+    let mut out = Vec::with_capacity(REGISTERED_SHARED_VALUE_SETS.len() * 5);
+    for s in REGISTERED_SHARED_VALUE_SETS {
+        out.push(nve_codegen::generate_shared_value_sets_c(
+            s.stem,
+            s.sets,
+            format!(
+                "packages/modules/{}/cxx/include/nve/{}/nve_{}_values.generated.h",
+                s.cap_dir, s.stem, s.stem
+            ),
+        )?);
+        if let Some(swift_target) = s.swift_target {
+            out.push(nve_codegen::generate_shared_value_sets_swift(
+                s.sets,
+                format!(
+                    "packages/modules/{}/apple/Sources/{}/Nve{}Values.generated.swift",
+                    s.cap_dir, swift_target, s.pascal
+                ),
+            )?);
+        }
+        if let Some(java_pkg) = s.java_package {
+            let pkg_path = java_pkg.replace('.', "/");
+            out.push(nve_codegen::generate_shared_value_sets_java(
+                &format!("{java_pkg}.generated"),
+                &format!("Nve{}Values", s.pascal),
+                s.sets,
+                format!(
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Values.java",
+                    s.cap_dir, s.pascal
+                ),
+            )?);
+        }
+        out.push(nve_codegen::generate_shared_value_sets_dart(
+            s.sets,
+            format!(
+                "packages/modules/{}/dart/lib/src/nve_{}_values.generated.dart",
+                s.cap_dir, s.stem
+            ),
+        )?);
+        out.push(nve_codegen::generate_shared_value_sets_ts(
+            s.sets,
+            format!(
+                "packages/modules/{}/ts/nve_{}_values.generated.ts",
+                s.cap_dir, s.stem
+            ),
+        )?);
+    }
+    Ok(out)
+}
+
 /// Capability-module table mirrors (C++, Swift, Java, Dart, TypeScript) emitted into each module's
 /// own language leaves.
 fn module_table_files(
     core_tables: &[&nve_store::TableDesc],
+    shared_sets: &[&'static nve_abi::table::ValueSetDesc],
 ) -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
     let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5);
     for m in REGISTERED_MODULE_TABLES {
@@ -159,6 +212,7 @@ fn module_table_files(
             m.stem,
             m.tables,
             core_tables,
+            shared_sets,
             format!("packages/modules/{}/cxx/include/nve/{}/nve_{}_tables.generated.h", m.cap_dir, m.stem, m.stem),
         )?);
         // Swift per-module table mirror (for modules with a Swift target linking `NveHost`).
@@ -167,6 +221,7 @@ fn module_table_files(
                 &format!("Nve{}Tables", m.pascal),
                 m.tables,
                 core_tables,
+                shared_sets,
                 format!(
                     "packages/modules/{}/apple/Sources/{}/Nve{}Tables.generated.swift",
                     m.cap_dir, swift_target, m.pascal
@@ -181,6 +236,7 @@ fn module_table_files(
                 &format!("Nve{}Tables", m.pascal),
                 m.tables,
                 core_tables,
+                shared_sets,
                 format!(
                     "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Tables.java",
                     m.cap_dir, m.pascal
@@ -193,6 +249,7 @@ fn module_table_files(
             &format!("nve{}Tables", m.pascal),
             m.tables,
             core_tables,
+            shared_sets,
             format!("packages/modules/{}/dart/lib/src/nve_{}_tables.generated.dart", m.cap_dir, m.stem),
         )?);
         // TypeScript per-module table mirror.
@@ -200,6 +257,7 @@ fn module_table_files(
             &format!("NVE_{}_TABLES", m.stem.to_ascii_uppercase()),
             m.tables,
             core_tables,
+            shared_sets,
             format!("packages/modules/{}/ts/nve_{}_tables.generated.ts", m.cap_dir, m.stem),
         )?);
     }
@@ -225,11 +283,50 @@ fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, Str
     nve_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
 }
 
+fn discovered_module_layouts(
+    out_root: &Path,
+    specs: &[nve_codegen::DirectSpec],
+) -> Result<Vec<nve_codegen::ModuleLayout>, String> {
+    let checkout = nve_checkout(out_root)?;
+    let roots = discovery_roots(out_root, checkout.as_path());
+    nve_codegen::discover_module_layouts_in(&roots, specs)
+        .map_err(|e| format!("module layout discovery failed: {e}"))
+}
+
 fn discovered_catalog(out_root: &Path) -> Result<nve_codegen::ModuleCatalog, String> {
     let checkout = nve_checkout(out_root)?;
     let roots = discovery_roots(out_root, checkout.as_path());
     nve_codegen::discover_module_catalog_in(&roots)
         .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
+}
+
+/// Standalone C11/C++20 (and Java when `java_package` is set) module ABI files generated from
+/// `#[derive(NveAbi)]` descriptors declared under `[package.metadata.nve.c_abi_headers]`.
+fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+    let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len() * 2);
+    for entry in REGISTERED_MODULE_C_ABI {
+        out.push(nve_codegen::generate_module_c_abi_header(
+            entry.desc,
+            entry.header_stem,
+            format!(
+                "packages/modules/{}/cxx/include/nve/{}/nve_{}_abi.generated.h",
+                entry.cap_dir, entry.mod_stem, entry.header_stem
+            ),
+        )?);
+        if let Some(java_pkg) = entry.java_package {
+            let pkg_path = java_pkg.replace('.', "/");
+            out.push(nve_codegen::generate_module_java_abi_file(
+                &format!("{java_pkg}.generated"),
+                &format!("Nve{}Abi", entry.header_pascal),
+                entry.desc,
+                format!(
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Abi.java",
+                    entry.cap_dir, entry.header_pascal
+                ),
+            )?);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
@@ -269,9 +366,23 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
+    let all_shared_sets: Vec<&'static nve_abi::table::ValueSetDesc> = REGISTERED_SHARED_VALUE_SETS
+        .iter()
+        .flat_map(|s| s.sets.iter().copied())
+        .collect();
+    nve_codegen::validate_merged_shared_value_sets(CORE_TABLE_DESCS, &all_shared_sets)
+        .map_err(|e| format!("shared value-set validation failed: {e}"))?;
     files.extend(
-        module_table_files(CORE_TABLE_DESCS)
+        shared_value_set_files()
+            .map_err(|e| format!("shared value-set codegen failed: {e}"))?,
+    );
+    files.extend(
+        module_table_files(CORE_TABLE_DESCS, &all_shared_sets)
             .map_err(|e| format!("module table codegen failed: {e}"))?,
+    );
+    files.extend(
+        module_c_abi_files()
+            .map_err(|e| format!("module C ABI codegen failed: {e}"))?,
     );
     files.extend(
         nve_codegen::generate_java_host_files()
@@ -293,8 +404,9 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
     );
     let specs = discovered_specs(out_root)?;
+    let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
-        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &specs)
+        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &module_layouts)
             .map_err(|e| format!("nve_policy codegen failed: {e}"))?,
     );
     files.extend(

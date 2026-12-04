@@ -67,7 +67,7 @@ pub fn BentoArchitectureGrid() -> Element {
                 pressable {
                     test_id: "landing-bento-bench-link",
                     accessibility_role: "link",
-                    "href": "{bench_href}",
+                    nve_table: nve_ui::link_href_attr(bench_href),
                     nve_style: with_pressable_states(
                         TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
                         &theme,
@@ -299,7 +299,7 @@ pub fn LiveExamplesStrip() -> Element {
                 pressable {
                     test_id: "landing-examples-all-link",
                     accessibility_role: "link",
-                    "href": "{examples_href}",
+                    nve_table: nve_ui::link_href_attr(examples_href),
                     nve_style: with_pressable_states(
                         TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
                         &theme,
@@ -343,15 +343,17 @@ pub fn LiveExamplesStrip() -> Element {
                     pressable {
                         test_id: "showcase-launch-studio",
                         accessibility_role: "link",
-                        "href": "{studio_href}",
-                        nve_table: nve_dioxus::table_attr_fn(|tx, node| {
-                            tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                                nve_web_html::DataAttrList::from_pairs(vec![(
-                                    "data-nve-hard-nav".to_owned(),
-                                    "true".to_owned(),
-                                )]),
-                            ));
-                        }),
+                        nve_table: nve_dioxus::TableAttr::chain(
+                            nve_ui::link_href_attr(studio_href),
+                            nve_dioxus::table_attr_fn(|tx, node| {
+                                tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
+                                    nve_web_html::DataAttrList::from_pairs(vec![(
+                                        "data-nve-hard-nav".to_owned(),
+                                        "true".to_owned(),
+                                    )]),
+                                ));
+                            }),
+                        ),
                         nve_style: with_pressable_states(
                             TypedStyle::new()
                                 .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
@@ -392,15 +394,17 @@ pub fn LiveExamplesStrip() -> Element {
                     pressable {
                         test_id: "showcase-launch-kitchen-sink",
                         accessibility_role: "link",
-                        "href": "{kitchen_sink_href}",
-                        nve_table: nve_dioxus::table_attr_fn(|tx, node| {
-                            tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                                nve_web_html::DataAttrList::from_pairs(vec![(
-                                    "data-nve-hard-nav".to_owned(),
-                                    "true".to_owned(),
-                                )]),
-                            ));
-                        }),
+                        nve_table: nve_dioxus::TableAttr::chain(
+                            nve_ui::link_href_attr(kitchen_sink_href),
+                            nve_dioxus::table_attr_fn(|tx, node| {
+                                tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
+                                    nve_web_html::DataAttrList::from_pairs(vec![(
+                                        "data-nve-hard-nav".to_owned(),
+                                        "true".to_owned(),
+                                    )]),
+                                ));
+                            }),
+                        ),
                         nve_style: with_pressable_states(
                             TypedStyle::new()
                                 .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
@@ -447,7 +451,7 @@ pub fn LiveExamplesStrip() -> Element {
                                     pressable {
                                         key: "showcase-pg-{route}",
                                         accessibility_role: "link",
-                                        "href": "{href}",
+                                        nve_table: nve_ui::link_href_attr(href),
                                         nve_style: with_subtle_nav_states(
                                             TypedStyle::new().padding_xy(9.0, 5.0).radius(6.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
                                             &theme,

@@ -46,13 +46,14 @@ struct TablePluginContext {
   NveAppleComponentHost *_Nullable host{nil};
   NveAppleResourceProvider _Nullable resources{nil};
   uint32_t node_id{0u}, node_index{0u};
+  const nve::host::SceneTables *_Nullable tables{nullptr};
 };
 
 /// Common base for opt-in Apple component plugins (`PaintComponent` and `NativeViewComponent`).
 ///
 /// Implementations live inside `packages/modules/<cap>/apple/` and bind their own generated table
 /// headers via `nve::host::BoundTable`. `packages/backends/apple` never imports or links optional
-/// module frameworks (`WebKit`, `AVFoundation`, `CoreMedia`, `nve::svg_cxx`, `nve::canvas_cxx`).
+/// module frameworks (`WebKit`, `AVFoundation`, `CoreMedia`, `ImageIO`, `nve::svg_cxx`, `nve::canvas_cxx`).
 class ComponentPlugin {
  public:
   virtual ~ComponentPlugin() = default;
@@ -67,6 +68,12 @@ class ComponentPlugin {
 
   /// Rebinds the component's `BoundTable` handles to `scene` at the start of every sync pass.
   virtual void bind(const nve::host::SceneReader &scene) noexcept = 0;
+
+  /// Clears retained plugin caches/state when the host tears down or resets mounted views.
+  virtual void clear() noexcept {}
+
+  /// Notifies the plugin of OS memory pressure or backgrounding so it can trim caches.
+  virtual void on_memory_pressure(NveMemoryPressureLevel level) noexcept { (void)level; }
 };
 
 using nve::host::for_each_unique_owner;
@@ -94,6 +101,8 @@ class PaintComponent : public ComponentPlugin {
  public:
   [[nodiscard]] ComponentKind kind() const noexcept final { return ComponentKind::Paint; }
   [[nodiscard]] virtual PaintPhase phase() const noexcept { return PaintPhase::BeforeBorders; }
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
+  [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
   virtual void prepare_batch(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
                              const nve::host::TableReader &table, std::span<const uint32_t> dirty_owners,
                              std::span<const uint32_t> detached_owners, std::span<const uint32_t> resource_dirty_owners,
@@ -101,7 +110,6 @@ class PaintComponent : public ComponentPlugin {
                              NveAppleInvalidateNode _Nullable invalidate_node, bool full) = 0;
   virtual void prune_inactive(const nve::host::SceneReader &scene) noexcept { (void)scene; }
   virtual void paint(const PaintContext &paint) const noexcept = 0;
-  virtual void clear() noexcept {}
   [[nodiscard]] virtual bool has_payload(uint32_t node_id) const noexcept { (void)node_id; return false; }
   [[nodiscard]] virtual size_t payload_byte_length(uint32_t node_id) const noexcept { (void)node_id; return 0u; }
 };
@@ -117,10 +125,13 @@ class NativeViewComponent : public ComponentPlugin {
   virtual void update_view(NvePlatformView *_Nonnull view, const TablePluginContext &ctx) = 0;
   [[nodiscard]] virtual NvePlatformView *_Nullable child_container(NvePlatformView *_Nonnull view) const { return view; }
   virtual void destroy_view(NvePlatformView *_Nonnull view, uint32_t node_id) { (void)view; (void)node_id; }
+  /// Requests platform focus on `view`; returns `true` when handled.
+  virtual bool focus_view(NvePlatformView *_Nonnull view) { (void)view; return false; }
+  /// Releases platform focus from `view`; returns `true` when handled.
+  virtual bool blur_view(NvePlatformView *_Nonnull view) { (void)view; return false; }
+  /// Returns `true` when `view` currently holds platform focus.
+  [[nodiscard]] virtual bool is_view_focused(NvePlatformView *_Nonnull view) const { (void)view; return false; }
 };
-
-/// Existing Apple native-view plugin alias (`NativeViewComponent`).
-using TablePlugin = NativeViewComponent;
 
 }  // namespace nve::apple
 #endif

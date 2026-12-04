@@ -11,12 +11,12 @@
 
 mod support;
 
-use nve_abi::{EventBatchBuf, InteractionEvent, TextInputEvent};
+use nve_abi::{EventBatchBuf, InteractionEvent};
 use nve_backend_web::{
     CapturedPreHydrationEvent, PendingStreamSlot, StreamSlotState, StreamingDocumentOptions, StreamingSsrSession,
     WebBackend,
 };
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent, TextInput};
+use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
 use nve_engine::StoreBackend;
 use nve_store::{NodeId, NodeStore, Transaction};
 
@@ -320,99 +320,67 @@ fn tag_mismatch_replaces_only_the_diverging_subtree() {
 }
 
 #[test]
-fn shifted_node_ids_preserve_dirty_input_and_remap_pre_hydration_click_replay() {
-    let build_tree = |tx: &mut Transaction<'_>, offset: u32, input_val: &str| {
-        let inp = node(tx, offset + 2);
-        tx.edit::<TextInput>(inp)
-            .value(input_val)
-            .listen(TextInputEvent::Change);
-        let btn = node(tx, offset + 3);
+fn shifted_node_ids_remap_pre_hydration_click_replay() {
+    let build_tree = |tx: &mut Transaction<'_>, offset: u32| {
+        let btn = node(tx, offset + 2);
         tx.edit::<Accessibility>(btn).role(Some(AriaRole::Button));
         tx.edit::<Interaction>(btn).listen(InteractionEvent::Press);
-        let lbl = text(tx, offset + 4, "Submit");
+        let lbl = text(tx, offset + 3, "Submit");
         tx.set_children(btn, &[lbl]);
-        tx.set_children(NodeId::ROOT, &[inp, btn]);
+        tx.set_children(NodeId::ROOT, &[btn]);
     };
 
     let mut server = web();
     let mut store = NodeStore::new();
-    commit(&mut server, &mut store, |tx| build_tree(tx, 0, "draft"));
+    commit(&mut server, &mut store, |tx| build_tree(tx, 0));
     let ssr = server.render_ssr(&store);
-    assert!(ssr.html.contains("value=\"draft\""), "{}", ssr.html);
 
     let mut client = WebBackend::hydrate_from_ssr(&ssr);
-    let before: Vec<u64> = [2, 3, 4]
+    let before: Vec<u64> = [2, 3]
         .iter()
         .map(|&id| client.native_dom_instance_id(nid(id)).unwrap())
         .collect();
 
-    // User types into SSR input #2 and clicks SSR text label #4 before WASM boots!
-    client.set_hydrated_dom_control_value(nid(2), "user-edited-query");
-    assert_eq!(
-        client.native_dom_control_value(nid(2)),
-        Some("user-edited-query")
-    );
+    // User clicks SSR text label #3 before WASM boots!
     client.queue_pre_hydration_events(vec![
         CapturedPreHydrationEvent::Press {
-            node_id: nid(4),
+            node_id: nid(3),
             x: 15.0,
             y: 25.0,
             age_ms: 40,
         },
         // Event targeting a non-existent SSR ID must be dropped (never misrouted).
         CapturedPreHydrationEvent::Press {
-            node_id: nid(503),
+            node_id: nid(502),
             x: 1.0,
             y: 1.0,
             age_ms: 10,
         },
     ]);
 
-    // Client Frame 0 shifts ALL NodeIds by +500 (inp=502, btn=503, lbl=504)!
+    // Client Frame 0 shifts ALL NodeIds by +500 (btn=502, lbl=503)!
     let mut client_store = NodeStore::new();
-    commit(&mut client, &mut client_store, |tx| {
-        build_tree(tx, 500, "server-incoming")
-    });
+    commit(&mut client, &mut client_store, |tx| build_tree(tx, 500));
 
     let rep = client.hydration_report();
     assert!(rep.mismatches.is_empty(), "{:?}", rep.mismatches);
     assert_eq!(rep.replaced_nodes, 0);
-    assert_eq!(rep.adopted_nodes, 4);
-    assert_eq!(rep.reconciled_dirty_controls, 1);
+    assert_eq!(rep.adopted_nodes, 3);
     assert_eq!(rep.replayed_events, 1);
 
     // Exact DOM instances adopted under shifted IDs!
-    for (client_id, instance) in [502, 503, 504].into_iter().zip(&before) {
+    for (client_id, instance) in [502, 503].into_iter().zip(&before) {
         assert_eq!(client.native_dom_instance_id(nid(client_id)), Some(*instance));
     }
-    // Dirty local input preserved via PreferLocal under shifted ID 502!
-    assert_eq!(
-        client.native_dom_control_value(nid(502)),
-        Some("user-edited-query")
-    );
 
-    // Reconciled TextChange (on 502) followed by remapped+bubbled Press (4 -> 504 -> 503)!
+    // Remapped+bubbled Press (3 -> 503 -> 502)!
     let events = drain(&mut client);
     let validated = events.as_validated();
-    assert_eq!(validated.len(), 2);
-    let ev0 = validated.get(0).unwrap();
-    assert_eq!(ev0.node(), nid(502));
-    assert_eq!(ev0.text_input(), Some(TextInputEvent::Change));
-    assert_eq!(ev0.text(), "user-edited-query");
-    let ev1 = validated.get(1).unwrap();
-    assert_eq!(ev1.node(), nid(503));
-    assert_eq!(ev1.interaction(), Some(InteractionEvent::Press));
-    assert_eq!((ev1.x(), ev1.y()), (15.0, 25.0));
-
-    // Clean (untouched) control adopts the incoming client value without emitting events.
-    let mut clean = WebBackend::hydrate_from_ssr(&ssr);
-    let mut clean_store = NodeStore::new();
-    commit(&mut clean, &mut clean_store, |tx| {
-        build_tree(tx, 500, "server-incoming")
-    });
-    assert_eq!(clean.hydration_report().reconciled_dirty_controls, 0);
-    assert_eq!(clean.native_dom_control_value(nid(502)), Some("server-incoming"));
-    assert!(drain(&mut clean).is_empty());
+    assert_eq!(validated.len(), 1);
+    let ev = validated.get(0).unwrap();
+    assert_eq!(ev.node(), nid(502));
+    assert_eq!(ev.interaction(), Some(InteractionEvent::Press));
+    assert_eq!((ev.x(), ev.y()), (15.0, 25.0));
 }
 
 #[test]

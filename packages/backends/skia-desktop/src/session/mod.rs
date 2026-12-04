@@ -3,7 +3,7 @@
 //! keyboard/IME dispatch methods live in [`crate::input`].
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nve_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
@@ -95,15 +95,10 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) cursor_logical: (f32, f32),
     pub(crate) pointer_buttons: u16,
     pub(crate) modifiers: winit::keyboard::ModifiersState,
-    pub(crate) dragging_text_node: Option<NodeId>,
     pub(crate) latched_scroll_target: Option<NodeId>,
     pub(crate) drag: crate::drag::DragSession,
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
     pub(crate) picker_suppress_up: bool,
-    pub(crate) last_click_time: Option<Instant>,
-    pub(crate) last_click_pos: (f32, f32),
-    pub(crate) last_click_node: Option<NodeId>,
-    pub(crate) last_click_count: u8,
     pub(crate) text_exchange: Box<dyn TextExchange>,
     pub(crate) status_banner: Option<String>,
     pub(crate) show_hud: bool,
@@ -244,15 +239,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             cursor_logical: (0.0, 0.0),
             pointer_buttons: 0,
             modifiers: winit::keyboard::ModifiersState::empty(),
-            dragging_text_node: None,
             latched_scroll_target: None,
             drag: crate::drag::DragSession::default(),
             debug_overlay: Box::new(NoopDebugOverlay),
             picker_suppress_up: false,
-            last_click_time: None,
-            last_click_pos: (0.0, 0.0),
-            last_click_node: None,
-            last_click_count: 0,
             text_exchange: default_text_exchange(),
             status_banner: None,
             show_hud,
@@ -376,13 +366,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        let id = self.replica.backend().focused_node()?;
-        let (s, e) = self.replica.backend().focus_state().selection_range()?;
-        let val = self
-            .replica
+        self.replica
             .backend()
-            .text_input_value(self.replica.store(), id)?;
-        val.get(s..e).map(str::to_owned)
+            .focused_selected_text(self.replica.store())
     }
 
     /// Logical viewport rectangle of the live caret or active IME preedit span.

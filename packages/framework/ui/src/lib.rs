@@ -57,18 +57,22 @@ pub use components::{
     DropZone,
     ErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField,
     FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge, GaugeStyle,
-    IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption,
+    external_link_listeners, link_href_attr, link_table_attr, open_external_url,
+    provide_linking_backend, IconButton, Image, ImageFit, ImageSampling, ImageSrc, Input,
+    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkRow, LinkTarget,
+    LinkingBackend,
+    ListOption,
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
     TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
-    TableHeaderScope, TableRow, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError,
-    UiErrorReport, ZStack,
+    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+    TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nve_tables::tables::TableSortDirection;
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
-pub use nve_dioxus::{AutofillHint, InputMode};
+pub use components::{AutofillHint, InputKind, InputMode};
 pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
@@ -98,7 +102,10 @@ pub use shortcuts::{
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
 pub use nve_dioxus::TypedStyle;
-pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+pub use surface::{
+    AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
+    SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+};
 #[cfg(feature = "overlays")]
 pub use components::roles::toast_tone;
 pub use components::roles::{
@@ -147,16 +154,20 @@ pub mod prelude {
         CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
         ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form,
         FormField, FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge,
-        GaugeStyle, IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets,
-        ListOption, Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider,
+        external_link_listeners, link_href_attr, link_table_attr, open_external_url,
+        provide_linking_backend, GaugeStyle, IconButton, Image, ImageFit, ImageSampling,
+        ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel,
+        LinkRow, LinkTarget, ListOption, Progress, RadioGroup, RangeSlider, Row, ScaledRow,
+        Separator, Slider,
         SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList,
         TabPanel, TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead,
-        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TooltipTrigger,
-        TooltipTriggerContext, UiError, UiErrorReport, ZStack,
+        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent,
+        TextInputRow, TextInputTable, TooltipTrigger, TooltipTriggerContext, UiError,
+        UiErrorReport, ZStack,
     };
     pub use nve_tables::tables::TableSortDirection;
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
-    pub use nve_dioxus::{AutofillHint, InputMode};
+    pub use crate::components::{AutofillHint, InputKind, InputMode};
     pub use crate::focus::{
         use_focus_scope, FocusScope, FocusScopeProvider, FocusTrap, FocusTrapAction,
         FocusableEntry, Orientation, RovingFocus,
@@ -182,7 +193,10 @@ pub mod prelude {
     };
     #[cfg(feature = "spatial-focus")]
     pub use crate::spatial_focus::*;
-    pub use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+    pub use crate::surface::{
+        AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
+        SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+    };
     pub use crate::theme::{
         use_theme, use_theme_signal, Accent, AppBrand, Appearance, ChartPalette, ColorHex, Theme,
         ThemeConfig, ThemeMode, ThemeProvider,

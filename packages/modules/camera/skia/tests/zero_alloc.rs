@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use nve_backend_skia::{SkiaTableRegistry, SkiaTableSystem};
+use nve_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTableSystem};
 use nve_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
+use nve_engine::LayoutRect;
 use nve_camera_skia::{
     camera_session_texture_id, register_camera_skia, CameraFrameHub, CameraSkiaSystem,
 };
@@ -67,7 +68,11 @@ fn camera_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contr
     assert!(hub.publish_session(3, make_bgra_lease(11)));
 
     let sys = CameraSkiaSystem::new();
-    let (binding, bind_allocs) = count_allocs(|| sys.external_texture(&store, node));
+    let rect = LayoutRect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 };
+    let (binding, bind_allocs) = count_allocs(|| {
+        let mut q = ExternalTextureQuery::new(registry.external_frames());
+        sys.external_texture(&store, node, rect, &mut q)
+    });
     assert_eq!(bind_allocs, 0, "CameraSkiaSystem::external_texture must be 0-alloc");
     let binding = binding.expect("camera binding");
     assert_eq!(binding.texture_id, camera_session_texture_id(3));

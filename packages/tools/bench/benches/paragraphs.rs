@@ -20,7 +20,8 @@ use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 use nve_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::tables::{
-    Interaction, Layout, Link, StateRules, TextContent, TextDecoration, Typography,
+    Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
+    Typography,
 };
 
 fn build_paragraphs_store(count: usize, runs_per_para: usize) -> (NodeStore, ChangeSet, NodeId, NodeId) {
@@ -49,7 +50,8 @@ fn build_paragraphs_store(count: usize, runs_per_para: usize) -> (NodeStore, Cha
                 if r % 3 == 1 {
                     tx.edit::<Typography>(c).font_weight(700);
                 } else if r % 3 == 2 {
-                    tx.edit::<Link>(c).href("/doc");
+                    tx.edit::<Accessibility>(c).role(Some(AriaRole::Link));
+                    tx.edit::<Interaction>(c).cursor(CursorKind::Pointer).focusable(true);
                     tx.edit::<Typography>(c).color(Rgba::rgb(37, 99, 235));
                 }
                 tx.edit::<TextContent>(c).text("word ");
@@ -146,9 +148,10 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
             for r in 0..6usize {
                 let child = tx.create();
                 if r == 3 {
-                    tx.edit::<Link>(child).href("/docs");
+                    tx.edit::<Accessibility>(child).role(Some(AriaRole::Link));
                     tx.edit::<Interaction>(child)
                         .cursor(CursorKind::Pointer)
+                        .focusable(true)
                         .state_rules(Some(rules.clone()));
                     tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                     tx.edit::<TextContent>(child).text("docs-link ");
@@ -207,7 +210,8 @@ fn bench_paragraph_bidi_hit_test(c: &mut Criterion) {
             let mut kids = Vec::with_capacity(chunks.len());
             for &txt in chunks {
                 let c = tx.create();
-                tx.edit::<Link>(c).href("/x");
+                tx.edit::<Accessibility>(c).role(Some(AriaRole::Link));
+                tx.edit::<Interaction>(c).cursor(CursorKind::Pointer).focusable(true);
                 tx.edit::<TextContent>(c).text(txt);
                 kids.push(c);
             }

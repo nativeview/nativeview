@@ -11,7 +11,7 @@ use nve_store::{
     ValidatedWords,
 };
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::{ImageFit, ImageSampling, Layout};
+use nve_tables::tables::Layout;
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::*;
@@ -495,14 +495,6 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: 0.0,
                 color: ColorRgba::rgb(255, 255, 0),
             },
-            PaintOp::DrawImage {
-                rect: nan_rect,
-                radius: f32::NAN,
-                src: "nve-test://missing".to_owned(),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Auto,
-                resolved: None,
-            },
             PaintOp::DrawText {
                 rect: nan_rect,
                 text: "NaN guard".to_owned(),
@@ -532,24 +524,6 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
         .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
         .expect("fontless non-finite ops must not panic");
 
-    // Exercise NaN caret geometry snapping (must return finite zero rect without panicking).
-    let caret = crate::text_input::compute_ime_cursor_rect(
-        &fontless,
-        "Hello",
-        2,
-        None,
-        14.0,
-        400,
-        false,
-        all_nan_rect,
-        f32::NAN,
-    );
-    assert!(
-        caret.x.is_finite()
-            && caret.y.is_finite()
-            && caret.width.is_finite()
-            && caret.height.is_finite()
-    );
     let snapped = crate::retained::replay::snap_world_rect(
         all_nan_rect,
         f32::NAN,

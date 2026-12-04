@@ -1,30 +1,31 @@
 //! Per-presenter `!Send` bounded `SlabLru` caches for Skia GPU/CPU rendering:
 //! zero-copy mmap base + inline variable-`wght` `Typeface` cache, `SkiaTextBlobCache`,
-//! slot-keyed `SkiaImageCache` (in-place overwrite on URI swap, zero `Arc` pinning, zero per-frame
-//! mutex/URI hashing), the plugin picture cache ([`super::plugin_pictures`]), and `MaskFilter`
-//! blur cache.
+//! direct-paint plugin caches ([`DirectPluginCache`]), the plugin picture cache
+//! ([`super::plugin_pictures`]), and `MaskFilter` blur cache.
 
+use std::any::TypeId;
 use std::sync::Arc;
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-use skia_safe::gpu::{self, DirectContext, DirectContextId};
+use skia_safe::gpu::{DirectContext, DirectContextId};
 use skia_safe::{
-    images, surfaces, AlphaType, BlurStyle, Color, ColorType, Data, FontMgr, Image, ImageInfo,
-    MaskFilter, Paint, PaintStyle, RRect, Rect, TextBlob,
+    surfaces, BlurStyle, Color, FontMgr, Image, ImageInfo, MaskFilter, Paint, PaintStyle, RRect,
+    Rect, TextBlob,
 };
 #[cfg(test)]
 use skia_safe::Typeface;
 
 use super::external_texture::ExternalTextureCache;
 use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
+use super::plugin::direct::DirectPluginCache;
+use super::plugin_pictures::PluginPictureCache;
 use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
 };
-use super::plugin_pictures::PluginPictureCache;
-use crate::image_cache::{DecodedImage, ImageSlot};
 use nve_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
+use nve_store::TableSlot;
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_paragraph::SkiaShapedParagraph;
 
@@ -34,8 +35,6 @@ pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
 pub(crate) const MAX_COPIED_TYPEFACE_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BLOBS: usize = 2048;
 pub(crate) const MAX_TEXT_BLOB_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const MAX_SKIA_IMAGES: usize = 256;
-pub(crate) const MAX_SKIA_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_SKIA_PLUGINS: usize = 8192;
 pub(crate) const MAX_SKIA_PLUGIN_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_MASK_FILTERS: usize = 64;
@@ -43,18 +42,13 @@ pub(crate) const MAX_MASK_FILTER_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_SHADOW_TILES: usize = 128;
 pub(crate) const MAX_SHADOW_TILE_BYTES: usize = 2 * 1024 * 1024;
 
-/// Live hit/miss/upload/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
+/// Live hit/miss/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RendererCacheStats {
     pub text_blob_hits: u64,
     pub text_blob_misses: u64,
     pub typeface_hits: u64,
     pub typeface_misses: u64,
-    pub image_hits: u64,
-    /// Subset of `image_hits` satisfied via the lock-free per-slot [`ImageSlotHandle`] fast path.
-    pub image_fast_hits: u64,
-    pub image_misses: u64,
-    pub image_uploads: u64,
     /// Plugin pictures replayed from the cache.
     pub plugin_hits: u64,
     /// Plugin pictures recorded (every cache miss records once; replays never record).
@@ -69,33 +63,15 @@ pub struct RendererCacheStats {
     pub typeface_mmap_entries: usize,
     pub typeface_copied_entries: usize,
     pub typeface_variant_entries: usize,
-    pub image_entries: usize,
     pub plugin_entries: usize,
     pub mask_filter_entries: usize,
     pub shadow_tile_entries: usize,
     pub typeface_bytes: usize,
     pub text_blob_bytes: usize,
-    pub image_bytes: usize,
     pub plugin_bytes: usize,
     pub mask_filter_bytes: usize,
     pub shadow_tile_bytes: usize,
     pub live_bytes: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct SkiaImageKey {
-    slot: ImageSlot,
-    context_tag: u32,
-}
-
-pub(super) struct CachedSkiaImage {
-    decoded_id: u64,
-    width: u32,
-    height: u32,
-    natural_width: u32,
-    natural_height: u32,
-    image: Image,
-    gpu_backed: bool,
 }
 
 /// All per-presenter Skia caches and reusable scratch buffers. Owned inside a `RefCell` on
@@ -104,7 +80,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
-    pub(super) images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
+    pub(crate) direct_caches: Vec<(TableSlot, TypeId, Box<dyn DirectPluginCache>)>,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
@@ -133,9 +109,7 @@ impl SkiaRendererCaches {
             paragraph_blobs: SlabLru::with_initial_capacity_and_hasher(
                 MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES, 16, IdentityU64BuildHasher,
             ),
-            images: SlabLru::with_initial_capacity_and_hasher(
-                MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, 32, FastBuildHasher,
-            ),
+            direct_caches: Vec::new(),
             external_textures: ExternalTextureCache::new(),
             plugins: PluginPictureCache::new(),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(
@@ -175,7 +149,6 @@ impl SkiaRendererCaches {
         s.typeface_mmap_entries = mmap_count;
         s.typeface_copied_entries = copied_count;
         s.typeface_variant_entries = variant_count;
-        s.image_entries = self.images.len();
         (s.plugin_hits, s.plugin_recordings) = self.plugins.counters();
         s.plugin_entries = self.plugins.len();
         s.mask_filter_entries = self.mask_filters.len();
@@ -184,20 +157,17 @@ impl SkiaRendererCaches {
             .base_typefaces
             .evictions()
             .saturating_add(self.text_blobs.evictions())
-            .saturating_add(self.images.evictions())
             .saturating_add(self.plugins.evictions())
             .saturating_add(self.mask_filters.evictions())
             .saturating_add(self.shadow_tiles.evictions());
         s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
-        s.image_bytes = self.images.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
         s.shadow_tile_bytes = self.shadow_tiles.live_bytes();
         s.live_bytes = s
             .typeface_bytes
             .saturating_add(s.text_blob_bytes)
-            .saturating_add(s.image_bytes)
             .saturating_add(s.plugin_bytes)
             .saturating_add(s.mask_filter_bytes)
             .saturating_add(s.shadow_tile_bytes);
@@ -209,20 +179,49 @@ impl SkiaRendererCaches {
         self.plugins.reset_counters();
     }
 
-    /// Drops every GPU-backed `skia_safe::Image` and any unreachable non-zero `context_tag`
-    /// fallback/negative entries immediately. MUST be called before dropping or abandoning the
-    /// associated Ganesh `DirectContext` / native GPU device.
-    pub(crate) fn evict_gpu_entries(&mut self) {
+    #[expect(clippy::disallowed_methods, reason = "type-erased per-presenter DirectPluginCache slot boundary")]
+    pub(crate) fn inspect_direct_cache<T: DirectPluginCache, R>(
+        &self,
+        slot: TableSlot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let tid = TypeId::of::<T>();
+        self.direct_caches
+            .iter()
+            .find(|(s, t, _)| *s == slot && *t == tid)
+            .and_then(|(_, _, c)| c.as_any().downcast_ref::<T>())
+            .map(f)
+    }
+
+    pub(crate) fn inspect_direct_cache_mut<T: DirectPluginCache, R>(
+        &mut self,
+        slot: TableSlot,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let tid = TypeId::of::<T>();
+        self.direct_caches
+            .iter_mut()
+            .find(|(s, t, _)| *s == slot && *t == tid)
+            .and_then(|(_, _, c)| c.as_any_mut().downcast_mut::<T>())
+            .map(f)
+    }
+
+    pub(crate) fn evict_gpu_context_and_external_textures(&mut self) {
         self.external_textures.evict_gpu();
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
-            self.images.retain(|k, v| !v.gpu_backed && k.context_tag == 0);
             self.active_context_id = None;
             self.active_context_tag = 0;
         }
-        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        {
-            self.images.retain(|_, v| !v.gpu_backed);
+    }
+
+    /// Drops every GPU-backed texture (external textures + direct-paint plugin caches) immediately.
+    /// MUST be called before dropping or abandoning the associated Ganesh `DirectContext` / native
+    /// GPU device.
+    pub(crate) fn evict_gpu_entries(&mut self) {
+        self.evict_gpu_context_and_external_textures();
+        for (_, _, c) in &mut self.direct_caches {
+            c.evict_gpu();
         }
     }
 
@@ -230,11 +229,18 @@ impl SkiaRendererCaches {
         super::memory_pressure::trim_renderer_caches(self, level);
     }
 
+    pub(crate) fn forget_removed_nodes(&mut self, log: &crate::table_system::RemovedNodeLog) {
+        self.plugins.forget_removed_nodes(log);
+        for (_, _, c) in &mut self.direct_caches { c.forget_removed_nodes(log); }
+    }
+
     pub(crate) fn clear_all(&mut self) {
         self.base_typefaces.clear();
         self.text_blobs.clear();
         self.paragraph_blobs.clear();
-        self.images.clear();
+        for (_, _, c) in &mut self.direct_caches {
+            c.clear();
+        }
         self.external_textures.clear();
         self.plugins.clear();
         self.mask_filters.clear();
@@ -360,107 +366,6 @@ impl SkiaRendererCaches {
         self.shadow_tiles.get_mut(&plan.key).map(|img| &*img)
     }
 
-    /// Lock-free, zero-URI-hashing warm lookup by `(ImageSlot, decoded_id, context_tag)`.
-    #[inline]
-    pub(crate) fn get_cached_image_by_slot(
-        &mut self,
-        slot: ImageSlot,
-        decoded_id: u64,
-        context_tag: u32,
-    ) -> Option<(Image, u32, u32, u32, u32)> {
-        let key = SkiaImageKey { slot, context_tag };
-        let entry = self.images.get_mut(&key)?;
-        if entry.decoded_id != decoded_id {
-            return None;
-        }
-        self.stats.image_hits = self.stats.image_hits.saturating_add(1);
-        self.stats.image_fast_hits = self.stats.image_fast_hits.saturating_add(1);
-        Some((
-            entry.image.clone(),
-            entry.width,
-            entry.height,
-            entry.natural_width,
-            entry.natural_height,
-        ))
-    }
-
-    /// Looks up or uploads `decoded` into `SkiaImageCache` keyed by `(ImageSlot, context_tag)`,
-    /// overwriting any prior `decoded_id` for that slot in-place (zero stale texture pileup on
-    /// repeated URI swaps). Oversized uncached images (`slot == None`) bypass cache insertion.
-    pub(crate) fn get_or_upload_image_for_slot(
-        &mut self,
-        slot: Option<ImageSlot>,
-        decoded: &DecodedImage,
-        context_tag: u32,
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        direct_context: Option<&mut DirectContext>,
-    ) -> Option<Image> {
-        let decoded_id = decoded.id();
-        if let Some(slot) = slot {
-            let key = SkiaImageKey { slot, context_tag };
-            if let Some(entry) = self.images.get_mut(&key)
-                && entry.decoded_id == decoded_id
-            {
-                self.stats.image_hits = self.stats.image_hits.saturating_add(1);
-                return Some(entry.image.clone());
-            }
-        }
-        self.stats.image_misses = self.stats.image_misses.saturating_add(1);
-
-        let info = ImageInfo::new(
-            (decoded.width() as i32, decoded.height() as i32),
-            ColorType::RGBA8888,
-            AlphaType::Unpremul,
-            None,
-        );
-        let row_bytes = (decoded.width() as usize) * 4;
-        let raster = images::raster_from_data(&info, Data::new_copy(decoded.rgba()), row_bytes)?;
-
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        let (final_img, gpu_backed) = if context_tag != 0
-            && let Some(dc) = direct_context
-            && !dc.abandoned()
-        {
-            let mipmapped = if !decoded.is_natural_size()
-                || decoded.width().max(decoded.height()) > 64
-            {
-                gpu::Mipmapped::Yes
-            } else {
-                gpu::Mipmapped::No
-            };
-            if let Some(tex) =
-                gpu::images::texture_from_image(dc, &raster, mipmapped, gpu::Budgeted::Yes)
-            {
-                self.stats.image_uploads = self.stats.image_uploads.saturating_add(1);
-                (tex, true)
-            } else {
-                (raster, false)
-            }
-        } else {
-            (raster, false)
-        };
-        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        let (final_img, gpu_backed) = (raster, false);
-
-        if let Some(slot) = slot {
-            let key = SkiaImageKey { slot, context_tag };
-            let bytes = decoded.rgba().len().max(64);
-            self.images.insert(
-                key,
-                CachedSkiaImage {
-                    decoded_id,
-                    width: decoded.width(),
-                    height: decoded.height(),
-                    natural_width: decoded.natural_width(),
-                    natural_height: decoded.natural_height(),
-                    image: final_img.clone(),
-                    gpu_backed,
-                },
-                bytes,
-            );
-        }
-        Some(final_img)
-    }
 
     #[cfg(test)]
     pub(crate) fn resolve_typeface_for_test(

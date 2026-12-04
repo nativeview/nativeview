@@ -27,9 +27,16 @@ final class Key64 implements Comparable<Key64> {
   factory Key64.of(String name) => constId(name);
 
   static const Key64 zero = Key64(0, 0);
+  static final BigInt _two64 = BigInt.one << 64;
 
   final int lo;
   final int hi;
+
+  /// The exact two's-complement signed 64-bit value (Rust `i64`) as a [BigInt] on both VM and web.
+  BigInt toSignedBigInt() {
+    final unsigned = (BigInt.from(hi) << 32) | BigInt.from(lo);
+    return hi >= 0x80000000 ? unsigned - _two64 : unsigned;
+  }
 
   /// The unsigned value as an `int` when it is exact on this platform (always below 2^63 on the
   /// VM, below 2^53 on the web); otherwise throws [StateError].

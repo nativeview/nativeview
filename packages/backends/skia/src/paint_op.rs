@@ -7,9 +7,7 @@ use nve_abi::{ColorRgba, NodeId};
 use nve_engine::LayoutRect;
 use nve_store::Rgba;
 use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::{ImageFit, ImageSampling};
 
-use crate::image_cache::ImageSlotHandle;
 use crate::retained;
 use crate::text::TextAlign;
 
@@ -64,14 +62,6 @@ pub enum PaintOp {
     DrawParagraph {
         rect: LayoutRect,
         paragraph: Arc<retained::SceneParagraph>,
-    },
-    DrawImage {
-        rect: LayoutRect,
-        radius: f32,
-        src: String,
-        fit: ImageFit,
-        sampling: ImageSampling,
-        resolved: Option<ImageSlotHandle>,
     },
     PluginBeforeBorders {
         node_id: NodeId,

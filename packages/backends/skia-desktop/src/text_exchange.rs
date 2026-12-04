@@ -32,6 +32,18 @@ impl TextExchange for InMemoryTextExchange {
     }
 }
 
+impl nve_backend_skia::EditTextExchange for Box<dyn TextExchange> {
+    #[inline]
+    fn get_text(&mut self) -> Option<String> {
+        (**self).get_text()
+    }
+
+    #[inline]
+    fn set_text(&mut self, text: &str) -> bool {
+        (**self).set_text(text)
+    }
+}
+
 pub fn default_text_exchange() -> Box<dyn TextExchange> {
     Box::new(InMemoryTextExchange::new())
 }

@@ -19,10 +19,11 @@ fn semantic_query_a11y_parity_is_single_sourced_in_nve_tables() {
         role_src.contains("semantics::resolve_node_role"),
         "[INV:semantic-query-a11y-parity] packages/modules/accessibility/src/role.rs must delegate directly to nve_tables::semantics::resolve_node_role"
     );
+    // Core table role lookups remain single-sourced in `nve_tables::semantics::resolve_node_role`;
+    // `TextInput` lives in `packages/modules/text-input` (core cannot depend on modules).
     for forbidden_dup in [
         "store.has::<",
         "try_row::<Accessibility>",
-        "try_row::<TextInput>",
         "try_row::<Interaction>",
     ] {
         assert!(

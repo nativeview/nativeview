@@ -1,0 +1,244 @@
+//! Shared mock `DesktopApp` + `TextInputSkiaSystem` test session harness.
+
+use std::path::Path;
+
+use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nve_engine::Viewport;
+use nve_store::wire::WireEncoder;
+use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nve_tables::tables::{
+    register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
+};
+use nve_text_input::{text_input_event, TextInput, TextInputEvent};
+use nve_text_input_skia::TextInputSkiaSystem;
+
+pub fn format_keydown_shorthand(
+    key: &str,
+    meta: bool,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> String {
+    let mut out = String::with_capacity(key.len() + 24);
+    if meta {
+        out.push_str("Cmd+");
+    }
+    if ctrl {
+        out.push_str("Ctrl+");
+    }
+    if shift {
+        out.push_str("Shift+");
+    }
+    if alt {
+        out.push_str("Alt+");
+    }
+    out.push_str(key);
+    out
+}
+
+pub struct MockTextInputApp {
+    pub title_value: String,
+    pub password_value: String,
+    pub has_custom_listener: bool,
+    pub focus_log: Vec<(NodeId, &'static str)>,
+    pub text_changes: Vec<(NodeId, String)>,
+    pub submits: Vec<(NodeId, String)>,
+    pub keydowns: Vec<(NodeId, String)>,
+    store: NodeStore,
+    encoder: WireEncoder,
+    changes: ChangeSet,
+    initialized: bool,
+    frame_buf: Vec<u8>,
+}
+
+impl MockTextInputApp {
+    pub fn new(has_custom_listener: bool) -> Self {
+        register_core_tables();
+        Self {
+            title_value: String::new(),
+            password_value: "pw".to_string(),
+            has_custom_listener,
+            focus_log: Vec::new(),
+            text_changes: Vec::new(),
+            submits: Vec::new(),
+            keydowns: Vec::new(),
+            store: NodeStore::new(),
+            encoder: WireEncoder::default(),
+            changes: ChangeSet::default(),
+            initialized: false,
+            frame_buf: Vec::new(),
+        }
+    }
+}
+
+impl DesktopApp for MockTextInputApp {
+    fn generation(&self) -> u64 {
+        1
+    }
+
+    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
+        let mut tx = self.store.tx();
+        if !self.initialized {
+            for id in [1u32, 2, 10, 11, 12] {
+                let _ = tx.create_at(NodeId::new(id, 0));
+            }
+            tx.set(NodeId::new(2, 0), Layout::WIDTH, Length::percent(100.0));
+            tx.set(NodeId::new(2, 0), Layout::HEIGHT, Length::percent(100.0));
+            let p12 = Length::points(12.0);
+            tx.set(NodeId::new(2, 0), Layout::PADDING_TOP, p12);
+            tx.set(NodeId::new(2, 0), Layout::PADDING_RIGHT, p12);
+            tx.set(NodeId::new(2, 0), Layout::PADDING_BOTTOM, p12);
+            tx.set(NodeId::new(2, 0), Layout::PADDING_LEFT, p12);
+            tx.set(NodeId::new(2, 0), Layout::ROW_GAP, Length::points(10.0));
+            tx.set(NodeId::new(2, 0), Layout::COLUMN_GAP, Length::points(10.0));
+            tx.set(
+                NodeId::new(2, 0),
+                Layout::FLEX_DIRECTION,
+                FlexDirection::Column,
+            );
+            tx.set(NodeId::new(2, 0), Visual::BACKGROUND, Rgba::rgb(15, 23, 42));
+            if self.has_custom_listener {
+                tx.edit::<Interaction>(NodeId::new(2, 0))
+                    .listeners(EventSet::one(InteractionEvent::KeyDown));
+            }
+
+            for id in [10u32, 11, 12] {
+                let nid = NodeId::new(id, 0);
+                tx.attach::<TextInput>(nid);
+                tx.edit::<Interaction>(nid)
+                    .focusable(true)
+                    .captures_text_keys(true);
+                tx.set(nid, Layout::WIDTH, Length::points(260.0));
+                tx.set(nid, Layout::HEIGHT, Length::points(36.0));
+                tx.set(nid, Layout::PADDING_LEFT, Length::points(10.0));
+                tx.set(nid, Layout::PADDING_RIGHT, Length::points(10.0));
+                tx.set(nid, Visual::BACKGROUND, Rgba::rgb(30, 41, 59));
+                tx.set(nid, Typography::COLOR, Rgba::rgb(241, 245, 249));
+                tx.set(nid, Typography::FONT_SIZE, 14.0);
+            }
+            tx.set(
+                NodeId::new(10, 0),
+                Visual::BORDER_COLOR,
+                Rgba::rgb(71, 85, 105),
+            );
+            tx.set(NodeId::new(10, 0), Visual::BORDER_WIDTH, 1.0);
+            tx.set(NodeId::new(10, 0), Visual::BORDER_RADIUS, 6.0);
+            tx.set_str(NodeId::new(10, 0), TextInput::PLACEHOLDER, "Search...");
+            tx.edit::<Interaction>(NodeId::new(10, 0)).listeners(
+                EventSet::one(InteractionEvent::Focus)
+                    .with(InteractionEvent::Blur)
+                    .with(InteractionEvent::KeyDown),
+            );
+            tx.edit::<TextInput>(NodeId::new(10, 0)).listeners(
+                EventSet::one(TextInputEvent::Change).with(TextInputEvent::Submit),
+            );
+
+            tx.set(NodeId::new(11, 0), Visual::BORDER_RADIUS, 6.0);
+            tx.set(NodeId::new(11, 0), TextInput::SECURE, true);
+            tx.edit::<Interaction>(NodeId::new(11, 0))
+                .listeners(EventSet::one(InteractionEvent::Focus).with(InteractionEvent::Blur));
+            tx.edit::<TextInput>(NodeId::new(11, 0))
+                .listeners(EventSet::one(TextInputEvent::Change));
+
+            tx.set_children(
+                NodeId::new(2, 0),
+                &[NodeId::new(10, 0), NodeId::new(11, 0), NodeId::new(12, 0)],
+            );
+            tx.set_children(NodeId::ROOT, &[NodeId::new(2, 0)]);
+            self.initialized = true;
+        }
+        tx.set_str(NodeId::new(10, 0), TextInput::VALUE, &self.title_value);
+        tx.set_str(NodeId::new(11, 0), TextInput::VALUE, &self.password_value);
+        tx.commit_into(&mut self.changes);
+        self.frame_buf.clear();
+        self.encoder
+            .encode(&self.store, &self.changes, &mut self.frame_buf);
+        &self.frame_buf
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        let mut handled = false;
+        for ev in events.iter() {
+            if let Some(ie) = ev.interaction() {
+                match ie {
+                    InteractionEvent::Focus => {
+                        self.focus_log.push((ev.node(), "focus"));
+                        handled = true;
+                    }
+                    InteractionEvent::Blur => {
+                        self.focus_log.push((ev.node(), "blur"));
+                        handled = true;
+                    }
+                    InteractionEvent::KeyDown => {
+                        let shorthand = format_keydown_shorthand(
+                            ev.key(),
+                            ev.meta(),
+                            ev.ctrl(),
+                            ev.shift(),
+                            ev.alt(),
+                        );
+                        self.keydowns.push((ev.node(), shorthand));
+                        handled = true;
+                    }
+                    _ => {}
+                }
+            } else if let Some(te) = text_input_event(&ev) {
+                match te {
+                    TextInputEvent::Change => {
+                        let text = ev.text().to_owned();
+                        if ev.node() == NodeId::new(10, 0) {
+                            self.title_value = text.clone();
+                            handled = true;
+                        } else if ev.node() == NodeId::new(11, 0) {
+                            self.password_value = text.clone();
+                            handled = true;
+                        }
+                        self.text_changes.push((ev.node(), text));
+                    }
+                    TextInputEvent::Submit => {
+                        self.submits.push((ev.node(), ev.text().to_owned()));
+                        handled = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        handled
+    }
+
+    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
+        false
+    }
+
+    fn reload(
+        &mut self,
+        _new_dylib_path: &Path,
+        _surface_id: SurfaceId,
+    ) -> Result<u64, DesktopHostError> {
+        Ok(1)
+    }
+}
+
+pub fn new_text_session(
+    has_custom_listener: bool,
+) -> (DesktopSession<MockTextInputApp>, TextInputSkiaSystem) {
+    let viewport = Viewport {
+        width: 320.0,
+        height: 220.0,
+        scale_factor: 1.0,
+    };
+    let ti = TextInputSkiaSystem::new();
+    let mut session = DesktopSession::new(
+        MockTextInputApp::new(has_custom_listener),
+        SurfaceId::ROOT,
+        viewport,
+        ColorRgba::BLACK,
+        false,
+    )
+    .with_text_exchange(Box::new(InMemoryTextExchange::new()));
+    session.backend_mut().register_table_system(ti.clone());
+    session.render_and_rasterize().expect("initial desktop render");
+    (session, ti)
+}

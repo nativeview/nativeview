@@ -26,7 +26,8 @@ use nve_sync::{
     RoomStatus, SessionId, SyncClient, SyncFrame,
 };
 use nve_sync_dioxus::{ManualSyncClock, RoomHandle, Shared, SyncClock};
-use nve_tables::tables::{Interaction, PointerEvents, StreamBoundary, StreamSlotRole, TextContent, Transform};
+use nve_tables::tables::{Interaction, PointerEvents, TextContent, Transform};
+use nve_web_html::{StreamBoundary, StreamSlotRole};
 
 use common::{register_studio_tables};
 

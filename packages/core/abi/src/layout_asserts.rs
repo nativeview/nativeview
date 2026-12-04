@@ -9,13 +9,14 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
-    ScrollEvent, TextInputEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
+    ScrollEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
 };
 use crate::external_frame::{
     FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
     NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_VIDEO_FRAME_SIZE,
 };
 use crate::ffi::{NveBufferSlice, NveGestureDisposition, NveIntrinsicSize, NveSizeConstraints};
+use crate::memory_pressure::MemoryPressureLevel;
 use crate::host::{
     NveHostCallbacks, NveHostEventBatchHeader, NveHostEventRecordHeader, NveHostStatus,
 };
@@ -44,8 +45,6 @@ const _: () = {
     assert!(align_of::<NveGestureDisposition>() == 1);
     assert!(size_of::<InteractionEvent>() == 1);
     assert!(align_of::<InteractionEvent>() == 1);
-    assert!(size_of::<TextInputEvent>() == 1);
-    assert!(align_of::<TextInputEvent>() == 1);
     assert!(size_of::<ScrollEvent>() == 1);
     assert!(align_of::<ScrollEvent>() == 1);
     assert!(size_of::<LayoutEvent>() == 1);
@@ -61,6 +60,7 @@ const _: () = {
     assert!(size_of::<FrameTransfer>() == 1 && align_of::<FrameTransfer>() == 1);
     assert!(size_of::<FrameColorRange>() == 1 && align_of::<FrameColorRange>() == 1);
     assert!(size_of::<FrameBackingKind>() == 1 && align_of::<FrameBackingKind>() == 1);
+    assert!(size_of::<MemoryPressureLevel>() == 1 && align_of::<MemoryPressureLevel>() == 1);
 
     // ---- Core POD structs (ffi.rs) ----
     assert!(size_of::<NveBufferSlice>() == 2 * PTR_SIZE);

@@ -12,10 +12,12 @@
 #include <string_view>
 #include <vector>
 
+#include <nve/adaptive_paint/nve_adaptive_paint_tables.generated.h>
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/bound_table.hpp>
-#include <nve/host/core_resources.hpp>
 #include <nve/host/scene_reader.hpp>
+#include <nve/image/image_source.hpp>
+#include <nve/media_fit/nve_media_fit_values.generated.h>
 #include <nve/widgets/windows/color_map.hpp>
 #include <nve/widgets/windows/detail/table_adapters.hpp>
 #include <nve/widgets/windows/json_writer.hpp>
@@ -99,7 +101,7 @@ namespace detail {
 /// - Rejects `EncodedBytes` and raster `data:image/*` (`InlineRasterForbidden`)
 /// - Rejects `ms-appx:///` and non-https schemes (`ForbiddenImageUri`)
 /// - Permits `https://...` or `data:image/svg+xml...` strictly `< 8 KiB`
-[[nodiscard]] inline EmitError validate_image_source(const host::ImageSource& src, std::string_view& out_url) noexcept {
+[[nodiscard]] inline EmitError validate_image_source(const nve::image::ImageSource& src, std::string_view& out_url) noexcept {
   if (src.is_encoded_bytes()) return EmitError::InlineRasterForbidden;
   const std::string_view trimmed = trim_ascii_start(src.url);
   if (trimmed.empty()) return EmitError::ForbiddenImageUri;
@@ -138,8 +140,8 @@ namespace detail {
                                                  uint32_t idx, std::string_view& out_url) {
   const uint32_t res_id = image_tbl.at(idx).bits(NVE_TABLE_IMAGE_SRC);
   const auto res = ctx.find_resource(res_id);
-  if (!res || res->kind != host::kImageSrcKind.value) return EmitError::ForbiddenImageUri;
-  const auto decoded = host::decode_image_src(res->bytes);
+  if (!res || res->kind != nve::image::kImageSrcKind.value) return EmitError::ForbiddenImageUri;
+  const auto decoded = nve::image::decode_image_src(res->bytes);
   if (!decoded) return EmitError::ForbiddenImageUri;
   return validate_image_source(*decoded, out_url);
 }

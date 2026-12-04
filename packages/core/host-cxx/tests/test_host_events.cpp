@@ -88,12 +88,13 @@ void test_owned_events_builders_and_copy() {
   CHECK(long_key.size() > NVE_EVENT_INLINE_KEY_CAP);
   CHECK(src.push_key(1u, 9u, 102u, NVE_INTERACTION_EVENT_KEY_UP, long_key, "MediaTrackNext",
                      NVE_EVENT_FLAG_MOD_META, 176u));
-  CHECK(src.push_text_change(1u, 10u, 103u, "h\xC3\xA9llo"));
+  constexpr uint64_t kSampleTable = xxh64("nve.test.sample");
+  CHECK(src.push_table_event_text(kSampleTable, 1u, 10u, 103u, 0u, "h\xC3\xA9llo"));
   const std::array<uint8_t, 4> payload{9u, 8u, 7u, 6u};
   CHECK(src.push_custom(1u, 11u, 104u, "analytics.click", payload));
   CHECK(src.push_custom(1u, 12u, 105u, "close", {}, NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_UTF8_BYTES));
   // Invalid UTF-8 is rejected before touching the slabs.
-  CHECK(!src.push_text_change(1u, 10u, 105u, std::string_view("\xFF", 1u)));
+  CHECK(!src.push_table_event_text(kSampleTable, 1u, 10u, 105u, 0u, std::string_view("\xFF", 1u)));
   CHECK(!src.push_key(1u, 10u, 106u, NVE_INTERACTION_EVENT_KEY_DOWN, std::string_view("\xC0\xAF", 2u)));
   CHECK(!src.push_custom(1u, 10u, 107u, std::string_view("\xED\xA0\x80", 3u), payload));
 
@@ -119,7 +120,7 @@ void test_owned_events_builders_and_copy() {
     CHECK((b.events[2].flags & NVE_EVENT_FLAG_KEY_SPLIT_BYTES) != 0u);
     CHECK(event_key(b.events[2], b) == long_key && event_code(b.events[2], b) == "MediaTrackNext");
     CHECK(event_text(b.events[2], b).empty());
-    CHECK(is_text_input_event(b.events[3], NVE_TEXT_INPUT_EVENT_CHANGE));
+    CHECK(b.events[3].table == kSampleTable && b.events[3].event == 0u);
     CHECK(event_text(b.events[3], b) == "h\xC3\xA9llo");
     CHECK(is_custom_event(b.events[4]) && event_bubbles(b.events[4]) &&
           event_custom_name(b.events[4], b) == "analytics.click");
@@ -145,7 +146,7 @@ void test_owned_events_builders_and_copy() {
   assigned.assign(NveEventBatch{nullptr, nullptr, 5u, 9u});
   CHECK(assigned.empty());
   alignas(NVE_EVENT_ALIGN) NveEvent oob{};
-  oob.table = NVE_TABLE_TEXT_INPUT;
+  oob.table = kSampleTable;
   oob.flags = NVE_EVENT_FLAG_UTF8_BYTES;
   oob.bytes = RawEventBytes{4u, 20u};
   const std::array<uint8_t, 6> small_arena{'a', 'b', 'c', 'd', 'e', 'f'};
@@ -161,7 +162,7 @@ void test_nvev_v2_wire_codec() {
   CHECK(src.push_press(2u, 3u, 55u, 1.0f, 2.0f));
   CHECK(src.push_key(2u, 4u, 56u, NVE_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
   CHECK(src.push_key(2u, 5u, 57u, NVE_INTERACTION_EVENT_KEY_UP, "VeryLongCustomKeyName", "CodeX", 0u, 0u));
-  CHECK(src.push_text_change(2u, 6u, 58u, "caf\xC3\xA9"));
+  CHECK(src.push_table_event_text(xxh64("nve.test.sample"), 2u, 6u, 58u, 0u, "caf\xC3\xA9"));
   const std::array<uint8_t, 3> raw_data{1u, 2u, 3u};
   CHECK(src.push_custom(2u, 7u, 59u, "ping", raw_data));
   CHECK(src.push_pointer(2u, 8u, 60u, NVE_INTERACTION_EVENT_POINTER_DOWN, 11.5f, 22.5f, 9u,
@@ -532,6 +533,101 @@ void test_drag_events_codec_and_zero_alloc() {
   std::filesystem::remove_all(dir, ec);
 }
 
+void test_table_event_and_table_event_text_roundtrip() {
+  constexpr uint64_t kModTable = xxh64("nve.test.media");
+  const std::array<uint32_t, 6> w0{11u, 22u, 33u, 44u, 55u, 66u};
+  const std::array<uint32_t, 6> w1{101u, 202u, 303u, 404u, 505u, 606u};
+  const std::array<uint8_t, 3> bin{0x01u, 0xFFu, 0xFEu};
+
+  OwnedEvents evs;
+  CHECK(evs.push_table_event(kModTable, 2u, 42u, 1234u, 3u,
+                             NVE_EVENT_FLAG_MOD_SHIFT | NVE_EVENT_FLAG_UTF8_BYTES | NVE_EVENT_FLAG_CUSTOM_NAMED,
+                             w0, bin));
+  CHECK(evs.push_table_event_text(kModTable, 2u, 43u, 1235u, 4u, "status: caf\xC3\xA9 \xF0\x9F\x9A\x80",
+                                  NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_CUSTOM_NAMED,
+                                  w1));
+  const std::array<uint32_t, 6> w2{1u, 2u, 3u, 4u, 5u, 6u};
+  CHECK(evs.push_table_event_text(kModTable, 2u, 44u, 1236u, 6u, "", NVE_EVENT_FLAG_MOD_ALT, w2));
+  // Malformed UTF-8 rejected atomically without appending.
+  CHECK(!evs.push_table_event_text(kModTable, 2u, 44u, 1236u, 5u, std::string_view("\xFF", 1u)));
+  CHECK(evs.size() == 3u);
+
+  const std::vector<uint8_t> wire = evs.to_wire_bytes();
+  const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(wire);
+  CHECK(dec.has_value() && dec->size() == 3u);
+  if (dec) {
+    const NveEventBatch b = dec->batch();
+    CHECK(b.events[0].table == kModTable && b.events[0].event == 3u && b.events[0].flags == NVE_EVENT_FLAG_MOD_SHIFT);
+    for (size_t i = 0u; i < 6u; ++i) CHECK(b.events[0].payload[i] == w0[i]);
+    const std::span<const uint8_t> raw = event_bytes(b.events[0], b);
+    CHECK(raw.size() == 3u && raw[0] == 0x01u && raw[1] == 0xFFu && raw[2] == 0xFEu);
+    CHECK(event_text(b.events[0], b).empty());
+
+    const uint32_t exp_flags = NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_UTF8_BYTES;
+    CHECK(b.events[1].table == kModTable && b.events[1].event == 4u && b.events[1].flags == exp_flags &&
+          !event_bubbles(b.events[1]));
+    for (size_t i = 0u; i < 6u; ++i) CHECK(b.events[1].payload[i] == w1[i]);
+    CHECK(event_text(b.events[1], b) == "status: caf\xC3\xA9 \xF0\x9F\x9A\x80");
+
+    // Empty-string UTF-8 text: UTF8_BYTES set, bytes.len == 0, event_text == "".
+    CHECK(b.events[2].table == kModTable && b.events[2].event == 6u &&
+          b.events[2].flags == (NVE_EVENT_FLAG_MOD_ALT | NVE_EVENT_FLAG_UTF8_BYTES) && b.events[2].bytes.len == 0u &&
+          event_text(b.events[2], b).empty());
+    for (size_t i = 0u; i < 6u; ++i) CHECK(b.events[2].payload[i] == w2[i]);
+  }
+
+  // Warm 0-alloc `OwnedEvents::push_table_event` / `push_table_event_text`.
+  OwnedEvents warm;
+  warm.reserve(4u, 64u);
+  CHECK(allocations([&] {
+          for (uint32_t i = 0u; i < 100u; ++i) {
+            warm.clear();
+            if (!warm.push_table_event(kModTable, 2u, 42u, i, 3u, NVE_EVENT_FLAG_MOD_SHIFT, w0, bin) ||
+                !warm.push_table_event_text(kModTable, 2u, 43u, i, 4u, "warm-utf8", NVE_EVENT_FLAG_NO_BUBBLE, w1) ||
+                !warm.push_table_event_text(kModTable, 2u, 44u, i, 6u, "", NVE_EVENT_FLAG_MOD_ALT, w2)) {
+              std::abort();
+            }
+          }
+        }) == 0u);
+
+  // `EventFactory::base` canonicalizes index-0 handles (`0x01000000` -> `0`).
+  const EventFactory non_canon_factory{0x01000000u};
+  const NveEvent canon_ev = non_canon_factory.base(kModTable, 0x02000000u, 7u);
+  CHECK(canon_ev.surface == 0u && canon_ev.node == 0u);
+
+  // `HostSession::dispatch_table_event` & `dispatch_table_event_text` round-trip + invalid UTF-8.
+  struct Rec { uint64_t table; uint32_t event; uint32_t flags; std::array<uint32_t, 6> words; std::vector<uint8_t> bytes; std::string text; };
+  struct Spy {
+    static std::vector<Rec>& log() { static std::vector<Rec> v; return v; }
+    static const void* get_interface(uint32_t id) { static const NveSurfaceApi k{&create, &destroy, &render, &disp}; return id == NVE_IFACE_SURFACE ? &k : nullptr; }
+    static NveAppHandle create(uint32_t) { return new Spy(); }
+    static void destroy(NveAppHandle h) { delete static_cast<Spy*>(h); }
+    static NveBufferSlice render(NveAppHandle, uint64_t) { return {nullptr, 0u}; }
+    static uint32_t disp(NveAppHandle, NveEventBatch b) {
+      for (const NveEvent& e : batch_events(b)) {
+        const auto raw = event_bytes(e, b);
+        log().push_back({e.table, e.event, e.flags, {e.payload[0], e.payload[1], e.payload[2], e.payload[3], e.payload[4], e.payload[5]}, {raw.begin(), raw.end()}, std::string(event_text(e, b))});
+      }
+      return 1u;
+    }
+  };
+  Spy::log().clear();
+  auto host = HostSession::create(RuntimeSession::default_config());
+  CHECK(host != nullptr && host->attach(&Spy::get_interface));
+  if (host) {
+    CHECK(host->dispatch_table_event(kModTable, 42u, 3u, NVE_EVENT_FLAG_MOD_SHIFT | NVE_EVENT_FLAG_UTF8_BYTES, w0, bin));
+    CHECK(host->dispatch_table_event_text(kModTable, 43u, 4u, "caf\xC3\xA9", NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_CUSTOM_NAMED, w1));
+    CHECK(host->dispatch_table_event_text(kModTable, 44u, 6u, "", NVE_EVENT_FLAG_MOD_ALT, w2));
+    CHECK(!host->dispatch_table_event_text(kModTable, 45u, 7u, std::string_view("\xFF", 1u)));
+    CHECK(Spy::log().size() == 3u);
+    if (Spy::log().size() == 3u) {
+      CHECK(Spy::log()[0].table == kModTable && Spy::log()[0].event == 3u && Spy::log()[0].flags == NVE_EVENT_FLAG_MOD_SHIFT && Spy::log()[0].words == w0 && Spy::log()[0].bytes == (std::vector<uint8_t>{0x01u, 0xFFu, 0xFEu}));
+      CHECK(Spy::log()[1].table == kModTable && Spy::log()[1].event == 4u && Spy::log()[1].flags == (NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_UTF8_BYTES) && Spy::log()[1].words == w1 && Spy::log()[1].text == "caf\xC3\xA9");
+      CHECK(Spy::log()[2].table == kModTable && Spy::log()[2].event == 6u && Spy::log()[2].flags == (NVE_EVENT_FLAG_MOD_ALT | NVE_EVENT_FLAG_UTF8_BYTES) && Spy::log()[2].words == w2 && Spy::log()[2].bytes.empty() && Spy::log()[2].text.empty());
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -542,6 +638,7 @@ int main() {
   test_sink_destroying_the_session();
   test_host_session_dispatch_custom_flags();
   test_drag_events_codec_and_zero_alloc();
+  test_table_event_and_table_event_text_roundtrip();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_events_test: %d failure(s)\n", g_failures);
     return 1;

@@ -32,7 +32,6 @@ pub(super) struct InlineDfsFrame {
     pub(super) background: Rgba,
     pub(super) hidden: bool,
     pub(super) display_none: bool,
-    pub(super) is_link: bool,
     pub(super) is_interactive: bool,
     pub(super) depth: u16,
 }

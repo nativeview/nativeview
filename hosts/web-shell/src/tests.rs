@@ -23,7 +23,8 @@ use nve_canvas::Canvas;
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_tables::tables::{Image, ImageFit, Interaction, TextContent};
+use nve_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+use nve_tables::tables::{Interaction, TextContent};
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
@@ -343,15 +344,16 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert_eq!(avatar.fit(), ImageFit::Cover);
     let src = session
         .store()
-        .resource::<nve_tables::tables::ImageSrc>(avatar.src())
+        .resource::<ImageSrc>(avatar.src())
         .expect("image src resource");
     assert!(matches!(
         src,
-        nve_tables::tables::ImageSrcView::Url(u) if u.starts_with("data:image/png;base64,")
+        ImageSrcView::Url(u) if u.starts_with("data:image/png;base64,")
     ));
     assert!(!avatar.alt().is_empty());
 
     // 2. Board TextInput search + custom task create via `submit` (and empty submit is a safe no-op).
+    use nve_text_input::TextInputEventBufExt;
     let search_id = session.store().find_by_test_id("board-search-input").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_text_change(SurfaceId::ROOT, search_id, TimestampUs(1000), "AppKit");

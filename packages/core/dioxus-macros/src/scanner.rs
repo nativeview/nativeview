@@ -155,13 +155,9 @@ pub(crate) fn is_native_tag(tag: &str) -> bool {
             | "text"
             | "span"
             | "p"
-            | "a"
             | "pressable"
             | "button"
             | "scrollview"
-            | "image"
-            | "textinput"
-            | "input"
     )
 }
 
@@ -480,4 +476,22 @@ fn find_body_brace(lex: &Lex<'_>, start: usize, end: usize, is_for: bool) -> Opt
         cur = skip_tok_or_group(lex, cur);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_native_tag;
+
+    #[test]
+    fn image_is_not_a_builtin_native_tag() {
+        assert!(!is_native_tag("image"), "`image` is a standalone module component, not a native tag");
+        assert!(is_native_tag("view"));
+        assert!(is_native_tag("text"));
+        assert!(is_native_tag("scrollview"));
+    }
+
+    #[test]
+    fn a_is_not_a_builtin_native_tag() {
+        assert!(!is_native_tag("a"), "`a` is a standalone `nve-linking` component (`Link`), not a native tag");
+    }
 }

@@ -5,7 +5,6 @@
 
 use nve_abi::hash::{HashMap, HashSet};
 use nve_abi::NodeId;
-use nve_tables::tables::TextInput;
 use nve_store::{ChangeSet, NodeStore};
 
 use crate::hydrate::{pair_ssr_dom, HydratedControlState, HydrationPass, HydrationReport, SsrDomTree};
@@ -193,7 +192,11 @@ impl WebBackend {
             if !store.is_live(id) {
                 continue;
             }
-            let value = store.try_row::<TextInput>(id).map(|t| t.value().to_owned());
+            let value = self
+                .renderer
+                .registry()
+                .control_value(store, id)
+                .map(str::to_owned);
             let next_id = &mut dom.next_instance_id;
             let node = dom.nodes.entry(id).or_insert_with(|| {
                 let instance_id = *next_id;
@@ -204,11 +207,7 @@ impl WebBackend {
                 }
             });
             if let Some(value) = value
-                && self.input_sync.borrow_mut().on_backend_value_commit(
-                    id,
-                    &value,
-                    deferred.contains(&id),
-                )
+                && !deferred.contains(&id)
             {
                 node.control_value = Some(value);
             }

@@ -3,8 +3,7 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nve_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs,
-    NVE_POINTER_TYPE_MOUSE,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, NVE_POINTER_TYPE_MOUSE,
 };
 use nve_backend_skia::{FocusModality, InteractionState};
 use winit::keyboard::ModifiersState;
@@ -119,7 +118,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Handles pointer button press at logical `(x, y)`: emits `PointerDown` (gated on listeners),
     /// activates primary declarative synchronous capture (`button == 0` + `OnPrimaryDown`), moves
-    /// pointer-modality focus, and updates `TextInput` caret/multi-click/drag selection. Non-primary
+    /// pointer-modality focus, and updates editable-control caret/selection. Non-primary
     /// chorded buttons never clobber primary `:active` or primary pointer capture.
     pub fn handle_pointer_down_logical(
         &mut self,
@@ -186,7 +185,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         let prev_focus = self.replica.backend().focused_node();
-        let had_preedit = self.replica.backend().focus_state().ime_preedit.is_some();
         // One press hit, the deepest painted node (the `nve_layout::top_layer_press` host
         // contract), feeds press focus and the top-layer press.
         let press_hit = self.replica.backend().hit_test_any(self.replica.store(), x, y);
@@ -253,6 +251,13 @@ impl<A: DesktopApp> DesktopSession<A> {
             );
         }
 
+        if let Some(old_id) = prev_focus
+            && prev_focus != next_focus
+        {
+            self.replica
+                .backend()
+                .cancel_focused_composition(old_id, self.surface_id, ts, &mut events);
+        }
         if prev_focus != next_focus
             || (next_focus.is_some()
                 && self.replica.backend().interaction_tracker().focus_modality()
@@ -266,15 +271,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         if resolved_next != prev_focus {
             visual_changed = true;
             if let Some(old_id) = prev_focus {
-                if had_preedit {
-                    self.push_composition_event(
-                        &mut events,
-                        old_id,
-                        ts,
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                }
                 events.push_blur(self.surface_id, old_id, ts);
             }
             if let Some(new_id) = resolved_next {
@@ -295,10 +291,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                 );
             }
         }
-        if self.update_text_click_selection(x, y, next_focus) {
+        let sel_changed = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.handle_focused_pointer_down(store, next_focus, x, y)
+        };
+        if sel_changed {
+            if let Some(fid) = resolved_next {
+                self.mark_a11y_dirty(fid);
+            }
             visual_changed = true;
         }
-        if captured_id.is_none() && self.dragging_text_node.is_none() {
+        if captured_id.is_none() && !self.replica.backend().is_dragging_selection() {
             self.maybe_begin_pending_drag(x, y);
         }
 
@@ -373,26 +376,13 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        if let Some(node_id) = self.dragging_text_node {
-            let is_valid = self.replica.backend().focused_node() == Some(node_id)
-                && self
-                    .replica
-                    .backend()
-                    .is_text_input(self.replica.store(), node_id);
-            if !is_valid {
-                self.dragging_text_node = None;
-            } else if let Some(next_caret) = self
-                .replica
-                .backend()
-                .cursor_index_at_x(self.replica.store(), node_id, x)
-                && next_caret != self.replica.backend().focus_state().caret_byte_index
-            {
-                let anchor = self.replica.backend().focus_state().selection_anchor;
-                let (store, backend) = self.replica.store_and_backend_mut();
-                backend.set_caret_and_selection(store, next_caret, anchor);
-                self.mark_a11y_dirty(node_id);
-                visual_changed = true;
-            }
+        let drag_changed = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.handle_focused_pointer_move(store, x)
+        };
+        if let Some(node_id) = drag_changed {
+            self.mark_a11y_dirty(node_id);
+            visual_changed = true;
         }
 
         let res = self.finalize_input_turn(&mut events, visual_changed);
@@ -426,7 +416,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.picker_suppress_up = false;
         let drag_cancelled = self.cancel_active_drag()?;
         let (x, y) = self.cursor_logical;
-        self.dragging_text_node = None;
+        self.replica.backend().clear_focused_pointer_drag();
         self.pointer_buttons = 0;
         let captured = self.active_captured_node();
         let visual_changed = {
@@ -529,7 +519,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             return self.finalize_input_turn(&mut events, false);
         }
 
-        self.dragging_text_node = None;
+        self.replica.backend().clear_focused_pointer_drag();
         if let Some(changed) = self.handle_drag_pointer_up(x, y, modifiers)? {
             return Ok(changed);
         }

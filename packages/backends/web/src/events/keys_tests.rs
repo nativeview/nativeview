@@ -42,3 +42,59 @@ fn text_like_input_types_and_raw_node_ids() {
     }
 }
 
+#[test]
+fn has_active_interceptors_tracks_dynamic_activity_and_default_actions() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use nve_abi::ValidatedEvent;
+    use nve_engine::ext::input::{DefaultAction, InputInterceptor, KEY_DOWN};
+
+    struct ToggleInterceptor(Arc<AtomicBool>);
+    impl InputInterceptor<WebKeyContext> for ToggleInterceptor {
+        fn is_active(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+        fn intercept(&mut self, _: &ValidatedEvent<'_>, _: &mut WebKeyContext) -> Disposition {
+            Disposition::PassThrough
+        }
+    }
+
+    struct NoopDefault;
+    impl DefaultAction<WebKeyContext> for NoopDefault {
+        fn run(&mut self, _: &ValidatedEvent<'_>, _: &mut WebKeyContext) -> Disposition {
+            Disposition::PassThrough
+        }
+    }
+
+    let hooks = WebKeyHooks::default();
+    assert!(!hooks.has_active_interceptors());
+
+    let active = Arc::new(AtomicBool::new(false));
+    hooks
+        .interceptors
+        .borrow_mut()
+        .push(KEY_DOWN, Box::new(ToggleInterceptor(Arc::clone(&active))));
+    assert!(
+        !hooks.has_active_interceptors(),
+        "inactive interceptor must allow lazy keydown detachment"
+    );
+
+    active.store(true, Ordering::Relaxed);
+    assert!(hooks.has_active_interceptors());
+
+    active.store(false, Ordering::Relaxed);
+    assert!(!hooks.has_active_interceptors());
+
+    let def_id = hooks
+        .default_actions
+        .borrow_mut()
+        .push(KEY_DOWN, Box::new(NoopDefault));
+    assert!(
+        hooks.has_active_interceptors(),
+        "registered default action must keep keydown attached"
+    );
+    assert!(remove_hook(&hooks.default_actions, def_id));
+    assert!(!hooks.has_active_interceptors());
+}
+

@@ -3,11 +3,12 @@ mod common;
 use common::{MultiBackendHarness, live_node_ids, register_studio_tables, unique_test_dir};
 use nve_abi::xxh64;
 use nve_abi::{
-    EventBatchBuf, EventFlags, FrameId, NveMapEntry, NvePropsRef, NveValue, SurfaceId,
-    TextInputEvent, TimestampUs, ROOT_NODE_ID,
+    EventBatchBuf, EventFlags, FrameId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
+    ROOT_NODE_ID,
 };
 use nve_canvas::{Canvas, CanvasOpRef, DrawList};
-use nve_tables::tables::{Image, ImageFit, ImageSrc, ImageSrcView, TextInput};
+use nve_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+use nve_text_input::{TextInput, TextInputEvent};
 use nve_engine::NveApp;
 use nve_store::wire::WireDecoder;
 use nve_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};

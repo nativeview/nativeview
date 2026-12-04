@@ -1,8 +1,5 @@
 // `NveWinHostWindow` UI Automation bridge: scene sync and queued UIA action execution.
 #include "NveWinHostWindow.hpp"
-#include "NveWinTextOffsets.hpp"
-
-#include <nve/host/urls.hpp>
 
 #include <utility>
 
@@ -57,12 +54,7 @@ void NveWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     case WinA11yActionKind::Expand:
     case WinA11yActionKind::Collapse:
       if (disabled) break;
-      if (action.kind == WinA11yActionKind::Click && !v->wants(NVE_INTERACTION_EVENT_PRESS) &&
-          host::openable_link(v->href)) {
-        open_link(v->href);
-      } else {
-        (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
-      }
+      (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
       break;
     case WinA11yActionKind::Focus:
       if (disabled) break;
@@ -82,61 +74,16 @@ void NveWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
       }
       break;
     case WinA11yActionKind::SetValue:
-      if (disabled || (v->kind == host::NodeKind::TextInput && v->input.read_only)) break;
-      (void)host_->dispatch_text_change(id, (v->kind == host::NodeKind::TextInput && !v->input.multiline)
-                                                ? sanitize_single_line(action.text)
-                                                : action.text);
-      break;
     case WinA11yActionKind::SetNumericValue:
-      if (!disabled) {
-        if (const std::string formatted = format_numeric_value(action.numeric_value); !formatted.empty()) {
-          (void)host_->dispatch_text_change(id, formatted);
-        }
-      }
-      break;
-    case WinA11yActionKind::ReplaceSelectedText: {
-      if (disabled || v->kind != host::NodeKind::TextInput || v->input.read_only) break;
-      const bool multiline = v->input.multiline;
-      const std::string replacement = multiline ? action.text : sanitize_single_line(action.text);
-      const std::wstring wcur = host::utf8_to_wstring_lossy(v->input.value);
-      size_t lo = wcur.size(), hi = wcur.size();
-      if (HWND edit = inputs_.control_for_node(id); edit != nullptr && ::IsWindow(edit)) {
-        DWORD s0 = 0u, s1 = 0u;
-        ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&s0), reinterpret_cast<LPARAM>(&s1));
-        const size_t raw_lo = std::min(s0, s1), raw_hi = std::max(s0, s1);
-        lo = std::min(multiline ? lf_utf16_offset_from_crlf(v->input.value, raw_lo) : raw_lo, wcur.size());
-        hi = std::min(multiline ? lf_utf16_offset_from_crlf(v->input.value, raw_hi) : raw_hi, wcur.size());
-      }
-      std::wstring wnext;
-      wnext.append(wcur.data(), lo);
-      wnext.append(host::utf8_to_wstring_lossy(replacement));
-      wnext.append(wcur.data() + hi, wcur.size() - hi);
-      if (host_->focused_node() != id) {
-        (void)host_->set_focused_node(id);
-        if (!alive->load(std::memory_order_acquire)) return;
-        sync_native_focus(host_->focused_node());
-        if (!alive->load(std::memory_order_acquire)) return;
-      }
-      (void)host_->dispatch_text_change(id, host::wstring_to_utf8_or_empty(wnext));
-      break;
-    }
+    case WinA11yActionKind::ReplaceSelectedText:
     case WinA11yActionKind::SetTextSelection: {
-      if (disabled || v->kind != host::NodeKind::TextInput) break;
-      const size_t a16_lf = utf16_offset_for_char_index(v->input.value, action.anchor_char);
-      const size_t f16_lf = utf16_offset_for_char_index(v->input.value, action.focus_char);
-      const size_t a16 = v->input.multiline ? crlf_utf16_offset_from_lf(v->input.value, a16_lf) : a16_lf;
-      const size_t f16 = v->input.multiline ? crlf_utf16_offset_from_lf(v->input.value, f16_lf) : f16_lf;
-      if (host_->focused_node() != id) {
-        (void)host_->set_focused_node(id);
-        if (!alive->load(std::memory_order_acquire)) return;
-        sync_native_focus(host_->focused_node());
-        if (!alive->load(std::memory_order_acquire)) return;
+      if (disabled) break;
+      const WinNativeA11yAction native_act{action.kind, action.numeric_value,
+                                           action.anchor_char, action.focus_char, action.text};
+      (void)host_->visual_tree().handle_native_a11y_action(id, native_act);
+      if (action.kind == WinA11yActionKind::SetTextSelection && alive->load(std::memory_order_acquire)) {
+        sync_a11y_now();
       }
-      if (HWND edit = inputs_.control_for_node(id); edit != nullptr && ::IsWindow(edit)) {
-        ::SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(std::min(a16, f16)),
-                       static_cast<LPARAM>(std::max(a16, f16)));
-      }
-      sync_a11y_now();
       break;
     }
     case WinA11yActionKind::ScrollIntoView:

@@ -9,8 +9,6 @@
 pub const RULE_A_LEGACY_FILES: &[&str] = &[
     // Pre-existing ObjC layout parity locks comparing `NveAppleText*` to generated `NveText*`.
     "packages/backends/apple/Sources/NveAppleCore/nve_apple_text_core.m",
-    // Pre-existing X9 inbound image-cache C ABI (`NveImageLookupResult`, paired with `packages/core/resources/src/c_api.rs`).
-    "packages/core/host-cxx/include/nve/host/image_cache_abi.h",
     // Pre-existing ObjC layout parity locks comparing `NveDmAppleItem` to `NveDmCItemView`.
     "packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m",
     // Pre-existing C layout parity locks comparing `NveDmWinItem` to `NveDmCItemView`.
@@ -22,9 +20,6 @@ pub const RULE_A_LEGACY_FILES: &[&str] = &[
 /// Shrink-only Rule B allowlist: pre-existing `(header_rel, type_name)` hand-written C/C++
 /// definitions mirroring a Rust `#[repr(C)]` / `#[repr(<int>)]` / `#[repr(transparent)]` item.
 pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[
-    // Pre-existing X9 inbound image-cache C ABI (`packages/core/resources/src/c_api.rs`).
-    ("packages/core/host-cxx/include/nve/host/image_cache_abi.h", "NveImageLookupStatus"),
-    ("packages/core/host-cxx/include/nve/host/image_cache_abi.h", "NveImageLookupResult"),
     // Pre-existing Windows UIA C ABI (`packages/modules/accessibility/windows/src/action.rs`).
     ("packages/modules/accessibility/windows/include/nve_a11y_win.h", "NveA11yWinActionKind"),
     ("packages/modules/accessibility/windows/include/nve_a11y_win.h", "NveA11yWinAction"),
@@ -51,7 +46,6 @@ pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     ("packages/modules/camera/src/lib.rs", "CameraCapabilities"),
     ("packages/modules/desktop-menu/src/lib.rs", "DesktopMenuCapabilities"),
     // Pre-existing legacy C-FFI debt (shrink-only).
-    ("packages/core/resources/src/c_api.rs", "NveImageLookupResult"),
     ("packages/modules/layout-yoga/src/ffi.rs", "NveYogaMeasureHook"),
     ("packages/modules/layout-yoga/src/ffi.rs", "NveYogaRect"),
     ("packages/modules/layout-yoga/src/ffi.rs", "NveYogaLayoutProps"),

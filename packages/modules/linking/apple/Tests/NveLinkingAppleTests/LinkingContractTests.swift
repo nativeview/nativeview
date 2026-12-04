@@ -1,4 +1,5 @@
 import CNveAbi
+import NveHost
 import XCTest
 
 @testable import NveLinkingApple
@@ -72,5 +73,21 @@ final class LinkingContractTests: XCTestCase {
         probe.host.discardSurface(5)
         XCTAssertEqual(try probe.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 5, reload_gen: 0)), "nve://keep")
         XCTAssertNil(try probe.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 5, reload_gen: 0)))
+    }
+
+    /// Unregistered schemes must fail with `IO_ERROR` via LaunchServices pre-check instead of
+    /// calling `[NSWorkspace openURL:]` and popping a modal Finder App Store dialog.
+    func testOpenUnregisteredSchemeReturnsIoErrorWithoutAlert() throws {
+        let host = AppleLinkingHost()
+        let surf = NveSurfaceToken(surface_id: 1, reload_gen: 0)
+        let bogus = "nve-bogus-scheme-no-popup-xyz://open"
+        XCTAssertFalse(try host.canOpenUrl(surface: surf, url: bogus))
+        XCTAssertThrowsError(try host.openUrl(surface: surf, url: bogus)) { err in
+            guard case let DirectError.status(code) = err else {
+                XCTFail("expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.ioError.rawValue)
+        }
     }
 }

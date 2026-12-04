@@ -50,6 +50,18 @@ export const {{ t.ident }}Table = {
     {{ spell::camel(f.name()) }}: new Key64({{ kind.lo_hex() }}, {{ kind.hi_hex() }}),
 {%- endfor %}
   },
+{%- if let Some(ev) = t.event_enum %}
+  events: {
+{%- for (n, id, _bit) in ev.variants %}
+    {{ spell::screaming(n) }}: {{ id }},
+{%- endfor %}
+  },
+  listeners: {
+{%- for (n, _id, bit) in ev.variants %}
+    {{ spell::screaming(n) }}: {{ bit }},
+{%- endfor %}
+  },
+{%- endif %}
 } as const;
 {%- endfor %}
 {%- for s in value_sets %}

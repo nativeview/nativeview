@@ -3,7 +3,6 @@
 #include "NveQtPaint.hpp"
 #include "NveQtQuickItem.hpp"
 
-#include <nve/host/controlled_text.hpp>
 #include <nve/host/retained_tree.hpp>
 
 #include <QAccessible>
@@ -22,27 +21,12 @@ namespace nve::qt {
 
 class NodeSG;
 
-/// Text-input state of a Quick node (the item edits it; the app controls it through
-/// `ControlledText`).
-struct QuickInput {
-  bool multiline = false;
-  bool secure = false;
-  bool read_only = false;
-  uint32_t max_length = 0u;  // 0 = unlimited
-  QString placeholder;
-  QString edit;     // shown text
-  int caret = 0;    // in UTF-16 units of `edit`
-  QString preedit;  // live IME composition (painted, never dispatched)
-  bool composing = false;
-  bool pending_change_after_compose = false;
-  host::ControlledText control;
-};
-
 /// What a record's `NodeSG` shows, rasterized on the GUI thread (`updatePolish`): text shaping,
 /// fonts, and blurs never run on the render thread, which only uploads these images.
 struct QuickRaster {
-  QImage painted;  // the node's box (null: nothing, or a `solid` background)
-  QImage shadow;   // outer box shadows reaching past the box (null: none)
+  QImage painted;     // the node's box (null: nothing, or a `solid` background)
+  QImage foreground;  // optional `PaintLayer::Foreground` pass above children (null when inactive)
+  QImage shadow;      // outer box shadows reaching past the box (null: none)
   QRectF shadow_rect;
   bool solid = false;        // a plain `paint.visual.background` rect
   uint64_t generation = 0u;  // the `paint_generation` rasterized (0: never)
@@ -67,9 +51,6 @@ struct QuickNodeView {
   bool visible = true;
   bool clips = false;  // `overflow` != visible, or a scroll container
 
-  bool is_input = false;
-  QuickInput input;
-
   bool scrollable = false;
   uint8_t scroll_axes = NVE_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NVE_OVERSCROLL_BEHAVIOR_AUTO;
@@ -83,11 +64,11 @@ struct QuickNodeView {
   uint32_t interaction_events = 0u;
   bool wants_press = false;
   bool focusable = false;
+  bool captures_text_keys = false;
   bool disabled = false;
   std::optional<int16_t> tab_index;
   uint8_t cursor = NVE_CURSOR_KIND_AUTO;
   std::string dom_id;
-  std::string href;
   NodeSemantics sem;
   bool synced = false;
 
@@ -109,7 +90,7 @@ struct QuickNodeView {
   [[nodiscard]] bool wants(NveInteractionEvent kind) const noexcept {
     return !disabled && (interaction_events & host::event_set_bit(kind)) != 0u;
   }
-  [[nodiscard]] bool activatable() const noexcept { return !disabled && (wants_press || !href.empty()); }
+  [[nodiscard]] bool activatable() const noexcept { return !disabled && wants_press; }
 };
 
 /// `v`'s child list or its children's paint order changed (scene graph relink + pick order).
@@ -132,7 +113,7 @@ class NveQtQuickItem::Impl final : public QtHost {
     using Base = QtBatchAdapterBase<Adapter, Impl, QuickNodeView, QQuickItem*, QtQuickSyncContext>;
     using Base::Base;
     static QQuickItem** native_slot(QuickNodeView* v) noexcept { return &v->native_item; }
-    QtQuickSyncContext sync_ctx() const noexcept { return QtQuickSyncContext{host->owner_}; }
+    QtQuickSyncContext sync_ctx() const noexcept { return QtQuickSyncContext{host->owner_, host}; }
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
     Handle adopt_mounted(uint32_t id, uint8_t primary_slot, QQuickItem* item, QtQuickNativeViewComponent*);
     QQuickItem* detach_unmounted(uint32_t id, Handle& view);
@@ -177,7 +158,10 @@ class NveQtQuickItem::Impl final : public QtHost {
   void ime(QInputMethodEvent& event);
   [[nodiscard]] QVariant ime_query(Qt::InputMethodQuery query) const;
   void set_focus(uint32_t id);
-  void edit_input(QuickNodeView& v, const QString& text, int caret);
+  bool register_quick_native_component(std::unique_ptr<QtQuickNativeViewComponent> component) override {
+    return register_qt_native_component(*this, std::move(component));
+  }
+  void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) override;
 
   // --- Top layer (NveQtQuickTopLayer.cpp) ------------------------------------------------------
   /// Tab / Backtab: next focusable in tab order (positive `tab_index` first, then scene DFS),
@@ -246,8 +230,15 @@ class NveQtQuickItem::Impl final : public QtHost {
 
   // Input state.
   uint32_t focused_ = 0u;
-  uint32_t pressed_ = 0u;           // press target (activation on release over it)
-  std::vector<uint32_t> hovered_;   // hovered path, root-most first
+  uint32_t pressed_ = 0u;                // press target (activation on release over it)
+  std::vector<uint32_t> hovered_;        // hovered path, root-most first
+  std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
+
+  [[nodiscard]] bool is_node_focusable(const QuickNodeView& v) const noexcept {
+    if (v.disabled) return false;
+    const uint32_t idx = host::node_index(v.id);
+    return v.focusable || (idx < focusable_facts_.size() && focusable_facts_[idx] != 0u);
+  }
 
   void invalidate_node_paint(uint32_t node_id) noexcept override;
 
@@ -261,7 +252,6 @@ class NveQtQuickItem::Impl final : public QtHost {
  private:
   void move_record(QuickNodeView& v, const host::NodeGeometry& node);
   void update_record(QuickNodeView& v, const host::NodeData& node);
-  void update_input(QuickNodeView& v, const host::NodeData& node);
   void rasterize(QuickNodeView& v, qreal dpr);
 };
 
@@ -275,9 +265,5 @@ void install_quick_accessible_factory();
 /// Returns the root (`old_root` reused when non-null; null = Qt dropped the old tree: rebuild).
 QSGNode* sync_scene_graph(QSGNode* old_root, NveQtQuickItem::Impl& impl, QQuickWindow& window);
 [[nodiscard]] const QSGNode* find_node_sg(const QSGNode* root, uint32_t node_id) noexcept;
-
-/// Paints a text input's content (edited text or placeholder, secure bullets, IME preedit,
-/// caret when focused) into its content box (GUI thread).
-void paint_input(QPainter& p, const QRectF& box, const QuickNodeView& v, bool focused);
 
 }  // namespace nve::qt

@@ -65,7 +65,16 @@ fn kind_mask_skips_hooks_and_non_interaction_events_reach_none() {
     assert_eq!(*log.borrow(), ["key"]);
 
     let mut text = EventBatchBuf::new();
-    text.push_submit(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "x");
+    text.push_table_event_text(
+        nve_abi::Key64::of("test.non_interaction"),
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(1),
+        nve_abi::EventId(1),
+        EventFlags::EMPTY,
+        [0; 6],
+        "x",
+    );
     let ev = text.as_validated().get(0).expect("event");
     chain.push(InputKinds::ALL, probe("all", Disposition::Consumed, &log));
     assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);

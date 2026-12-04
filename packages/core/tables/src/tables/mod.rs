@@ -5,7 +5,6 @@
 //! (SVG, Canvas, Blur, WebView, Video, Camera, WebElement, WebHtml, 3P plugins) define their own
 //! tables in standalone crates under `packages/modules/<cap>/`.
 
-pub mod adaptive_paint;
 pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;
@@ -13,24 +12,18 @@ pub mod layout;
 pub mod media;
 pub mod overlay;
 pub mod resources;
-pub mod shortcuts;
 pub mod table_semantics;
 pub mod visual;
 
 #[cfg(test)]
 mod tests;
 
-pub use adaptive_paint::{
-    AdaptivePaint, AdaptivePaintMut, AdaptivePaintRef, SemanticTone, SystemColor,
-};
 pub use box_shadow::BoxShadow;
 pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaHasPopup, AriaLive,
     AriaOrientation, AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef,
     Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents,
-    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR, StreamBoundary,
-    StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
@@ -38,9 +31,7 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
-    Image, ImageFit, ImageMut, ImageRef, ImageSampling, InputKind, Link, LinkMut, LinkRef,
-    LinkRel, LinkTarget, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut,
-    ScrollRef, Scrollbars, TextInput, TextInputMut, TextInputRef,
+    OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
@@ -49,12 +40,10 @@ pub use overlay::{
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
     BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
-    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView, ImageSrc,
-    ImageSrcView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, ShortcutBindings,
-    ShortcutBindingsIter, ShortcutBindingsView, StateRules, StateRulesIter, StateRulesView,
-    MAX_SHORTCUT_BINDINGS,
+    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView,
+    ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
+    StateRulesView,
 };
-pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
 pub use table_semantics::{
     ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
     TableSemanticsRef, TableSortDirection,
@@ -64,17 +53,15 @@ pub use visual::{
     ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
     TextDecoration, Transform, TransformMut, TransformRef, Typography, TypographyMut,
     TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace,
-    WordBreak, is_translucent_opacity,
+    WordBreak, is_translucent_opacity, resolve_inherited_font, resolve_inherited_font_explicit,
+    resolve_inherited_font_or_override,
 };
 
-pub use nve_abi::{
-    DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
-};
+pub use nve_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
 use nve_store::{NveTable, RealizationOrder};
 
 const _: () = {
     assert!(Interaction::KEY.0 == nve_abi::NVE_TABLE_INTERACTION.0);
-    assert!(TextInput::KEY.0 == nve_abi::NVE_TABLE_TEXT_INPUT.0);
     assert!(Scroll::KEY.0 == nve_abi::NVE_TABLE_SCROLL.0);
     assert!(Layout::KEY.0 == nve_abi::NVE_TABLE_LAYOUT.0);
     assert!(DragDrop::KEY.0 == nve_abi::NVE_TABLE_DRAG_DROP.0);
@@ -107,14 +94,8 @@ define_core_tables!(
     Accessibility,
     TableSemantics,
     DebugId,
-    StreamBoundary,
-    Link,
     Scroll,
-    Image,
-    TextInput,
     Overlay,
-    Shortcuts,
-    AdaptivePaint,
 );
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].
@@ -123,22 +104,6 @@ define_core_tables!(
 /// `Canvas` or `Svg`), so cold Frame-0 pre-warm always matches saved `frame0.nve2` footers.
 pub fn core_tables_schema_hash() -> u64 {
     nve_store::tables_schema_hash(CORE_TABLE_DESCS)
-}
-
-/// Returns `true` when `id` carries a [`TextInput`] row with [`InputKind::Hidden`].
-#[inline]
-pub fn is_hidden_text_input(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
-    store
-        .try_row::<TextInput>(id)
-        .is_some_and(|t| t.input_kind() == InputKind::Hidden)
-}
-
-/// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
-/// [`InputKind::Password`] (`secure` can be cleared while `type="password"` stays). Every masking,
-/// role, and accessible-name decision must use this.
-#[inline]
-pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
-    ti.secure() || ti.input_kind() == InputKind::Password
 }
 
 /// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is unset
@@ -159,8 +124,7 @@ pub fn is_open_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> b
 }
 
 /// Returns `true` when `id` is excluded from layout, paint, hit-testing, and focus
-/// (`Layout::display == Display::None`, `TextInput::input_kind == InputKind::Hidden`, or a closed
-/// [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
+/// (`Layout::display == Display::None` or a closed [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
 #[inline]
 pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     is_display_none_with(
@@ -171,25 +135,24 @@ pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId)
 }
 
 /// [`is_node_display_none`] for a caller-resolved `display` value (e.g. after live `StateRules`
-/// patches), keeping hidden-input and closed-overlay exclusion single-sourced.
+/// patches), keeping closed-overlay exclusion single-sourced.
 #[inline]
 pub fn is_display_none_with(
     store: &nve_store::NodeStore,
     id: nve_store::NodeId,
     display: Display,
 ) -> bool {
-    display == Display::None || is_hidden_text_input(store, id) || is_closed_overlay(store, id)
+    display == Display::None || is_closed_overlay(store, id)
 }
 
 /// `display: contents`: `id` generates no box; its children are laid out, painted, and hit-tested
-/// as children of its parent box. A `display: none` node (including a hidden [`TextInput`] or
-/// closed [`Overlay`]) is never contents: it removes its whole subtree instead.
+/// as children of its parent box. A `display: none` node (including a closed [`Overlay`]) is never
+/// contents: it removes its whole subtree instead.
 #[inline]
 pub fn is_display_contents(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
-        && !is_hidden_text_input(store, id)
         && !is_closed_overlay(store, id)
 }
 
@@ -240,7 +203,7 @@ pub fn paint_of_box(
 }
 
 /// Returns `true` when `id` or any ancestor is excluded from layout, paint, hit-testing, and focus
-/// (`Layout::display == Display::None` or `TextInput::input_kind == InputKind::Hidden`).
+/// (`Layout::display == Display::None` or a closed [`Overlay`]).
 #[inline]
 pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     let mut cur = id;
@@ -259,8 +222,8 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
     false
 }
 
-/// Default cross-platform core realization priority order (`Image > TextInput > TextContent`).
-/// Container modifiers (`Scroll`, `Link`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
+/// Default cross-platform core realization priority order (`TextContent`).
+/// Container modifiers (`Scroll`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
 /// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
 /// their columns install onto a [`nve_store::NodeStore`].
@@ -270,8 +233,5 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
 /// dynamic slot because this process happened not to touch that table yet.
 pub fn core_realization_order() -> RealizationOrder {
     register_core_tables();
-    RealizationOrder::new()
-        .with::<Image>()
-        .with::<TextInput>()
-        .with::<TextContent>()
+    RealizationOrder::new().with::<TextContent>()
 }

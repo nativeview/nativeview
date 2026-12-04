@@ -2,6 +2,7 @@ import Foundation
 import NveDateTextApple
 import NveGaugeApple
 import NveHost
+import NveMediaFit
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
@@ -293,7 +294,7 @@ public struct NveWidgetDecodedThumbnail: Hashable, Sendable {
 public struct NveWidgetImageModel: Hashable, Sendable {
     public var sourceUrl: String
     public var alt: String
-    public var fit: NveImageFit
+    public var fit: NveMediaFit.NveImageFit
     public var tint: NveWidgetColor?
     public var intrinsicWidth: Int?
     public var intrinsicHeight: Int?
@@ -302,7 +303,7 @@ public struct NveWidgetImageModel: Hashable, Sendable {
     public init(
         sourceUrl: String,
         alt: String = "",
-        fit: NveImageFit = .cover,
+        fit: NveMediaFit.NveImageFit = .cover,
         tint: NveWidgetColor? = nil,
         intrinsicWidth: Int? = nil,
         intrinsicHeight: Int? = nil,

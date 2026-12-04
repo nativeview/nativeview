@@ -3,7 +3,6 @@
 #include "NveGtkHost.hpp"
 
 #include <nve/host/ascii.hpp>
-#include <nve/host/controlled_text.hpp>
 
 #include <cmath>
 #include <string>
@@ -27,7 +26,7 @@ struct GtkScrimSlot {
 };
 
 /// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
-enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, NativeComponent };
+enum class WidgetKind : uint32_t { Fixed, Label, Scrolled, NativeComponent };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
 struct GtkNodeView {
@@ -37,10 +36,11 @@ struct GtkNodeView {
   GtkWidget* widget = nullptr;   // owned (ref-sunk)
   GtkWidget* content = nullptr;  // where children are placed (`GtkFixed`), null for leaves
   NveLayoutRect local{};
+  NveLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
+  float css_border_width = 0.0f;
   GtkNodeSemantics sem;
-  std::string href;
 
-  // Press / link activation / keyboard & focus / drag-and-drop.
+  // Press / keyboard & focus / drag-and-drop.
   GtkGesture* click = nullptr;
   GtkDropTarget* drop_target = nullptr;
   uint32_t drag_events = 0u;
@@ -51,6 +51,7 @@ struct GtkNodeView {
   bool wants_key_down = false;
   bool wants_key_up = false;
   bool focusable = false;
+  bool captures_text_keys = false;
   bool inert = false;  // an overlay root below the topmost modal (`NveGtkHost::set_overlay_inert`)
   std::optional<int16_t> tab_index;
   std::string dom_id;
@@ -70,21 +71,10 @@ struct GtkNodeView {
   bool request_pending = false;
   bool scrolling_programmatically = false;
 
-  // Text input (`GtkEntry` / `GtkTextView` buffer) & IME preedit.
-  gulong changed_handler = 0u;
-  gulong activate_handler = 0u;
-  gulong realize_handler = 0u;
+  // Focus controller and sync state.
   GtkEventController* focus = nullptr;
-  GtkIMContext* im_context = nullptr;
-  host::ControlledText text;
-  std::string preedit;
-  bool composing = false;
-  bool pending_change_after_compose = false;
-  bool preedit_ended_awaiting_commit = false;
   bool synced = false;
 
-  // Image: the resource id applied (kept per `RetainedTree::resource_unchanged`).
-  uint32_t image_src = 0u;
   // Zero-overhead component dispatch state (updated on dirty sync, read in 1 branch on snapshot).
   uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
   host::SlotMask128 active_paint{};
@@ -118,7 +108,6 @@ struct MappedKey {
 void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& sem);
 void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets);
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
-[[nodiscard]] GtkIMContext* find_widget_im_context(GtkWidget* widget, WidgetKind kind) noexcept;
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
                                          WidgetKind kind, std::span<const host::BoxShadow> shadows);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
@@ -136,8 +125,6 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 void load_css(GtkCssProvider* provider, const std::string& css);
 void detach_from_parent(GtkWidget* widget);
 void unparent_children(GtkWidget* container);
-/// Current text of an entry / text view (NveGtkBindings.cpp).
-[[nodiscard]] std::string editable_text(const GtkNodeView& v);
 /// Disconnects every handler bound to `v` before dropping the widget's controller.
 void remove_controller(GtkNodeView& v, GtkEventController* controller);
 void on_focus_enter(GtkEventControllerFocus*, gpointer data);

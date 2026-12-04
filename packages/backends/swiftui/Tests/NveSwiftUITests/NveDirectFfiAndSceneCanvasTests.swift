@@ -212,12 +212,14 @@ final class NveDirectFfiAndSceneCanvasTests: XCTestCase {
             ("items", .array([.int64(1), .int64(2)])),
         ]).encode()
 
+        let sampleTable = Key64.of("nve.test.modular_table")
         let batch: [NveSwiftUI.NveEvent] = [
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 10, timestampUs: 100, kind: .focus, payload: .empty),
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 11, timestampUs: 200, kind: .press, payload: .point(x: 12.5, y: 34.25)),
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 12, timestampUs: 300, kind: .scroll,
                                 payload: .scroll(x: 0, y: 145.5, contentWidth: 320, contentHeight: 900)),
-            NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 13, timestampUs: 400, kind: .textChange, payload: .text("Typing ✍️")),
+            NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 13, timestampUs: 400, kind: .tableEvent,
+                                payload: .tableText(table: sampleTable, event: 0, text: "Typing ✍️")),
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 14, timestampUs: 500, kind: .layout,
                                 payload: .layout(x: 4, y: 8, width: 200, height: 100)),
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 15, timestampUs: 600, kind: .custom,
@@ -232,8 +234,8 @@ final class NveDirectFfiAndSceneCanvasTests: XCTestCase {
                                 payload: .pointer(x: 10, y: 20, modifiers: 0x04, flags: 0x0A)),
             NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 20, timestampUs: 950, kind: .wheel,
                                 payload: .wheel(deltaX: -3.5, deltaY: 12.0, modifiers: 0x01)),
-            NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 21, timestampUs: 1000, kind: .compositionUpdate,
-                                payload: .text("日本語")),
+            NveSwiftUI.NveEvent(surfaceId: 1, nodeId: 21, timestampUs: 1000, kind: .tableEvent,
+                                payload: .tableText(table: sampleTable, event: 3, text: "日本語")),
         ]
 
         let builder = EventBatchBuilder(events: batch)
@@ -254,8 +256,8 @@ final class NveDirectFfiAndSceneCanvasTests: XCTestCase {
             XCTAssertEqual(Float(bitPattern: ptr[2].payload.2), 320)
             XCTAssertEqual(Float(bitPattern: ptr[2].payload.3), 900)
 
-            XCTAssertEqual(ptr[3].table, nveTableTextInput)
-            XCTAssertEqual(ptr[3].event, TextInputEventId.change.rawValue)
+            XCTAssertEqual(ptr[3].table, sampleTable.value)
+            XCTAssertEqual(ptr[3].event, 0)
 
             XCTAssertEqual(ptr[4].table, nveTableLayout)
             XCTAssertEqual(Float(bitPattern: ptr[4].payload.0), 4)

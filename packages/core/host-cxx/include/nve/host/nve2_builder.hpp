@@ -24,7 +24,7 @@ struct Nve2TableDecl {
   Key64 schema_hash;
   uint8_t wire_slot = 0u;
   bool sparse = false;
-  uint8_t flags = 0u;
+  uint16_t flags = 0u;
   std::span<const uint32_t> defaults;
   std::span<const uint8_t> word_effects;
   uint32_t str_words = 0u;
@@ -46,7 +46,7 @@ class Nve2FrameBuilder {
     uint8_t slot = 0u;
 #define NVE_HOST_DECLARE_CORE_TABLE(IDENT, NAME)                                                          \
   declare({Key64{NVE_TABLE_##IDENT##_KEY}, Key64{NVE_TABLE_##IDENT##_SCHEMA_HASH}, slot++,               \
-           NVE_TABLE_##IDENT##_DENSE == 0, static_cast<uint8_t>(NVE_TABLE_##IDENT##_FLAGS),               \
+           NVE_TABLE_##IDENT##_DENSE == 0, static_cast<uint16_t>(NVE_TABLE_##IDENT##_FLAGS),              \
            NVE_TABLE_##IDENT##_DEFAULTS, NVE_TABLE_##IDENT##_WORD_EFFECTS,                                \
            NVE_TABLE_##IDENT##_STR_WORDS, NVE_TABLE_##IDENT##_RESOURCE_WORDS, NAME,                       \
            static_cast<uint8_t>(NVE_TABLE_##IDENT##_REALIZATION_PRIORITY)});
@@ -74,10 +74,11 @@ class Nve2FrameBuilder {
     push(t.schema_hash.lo());
     push(t.schema_hash.hi());
     const auto words = static_cast<uint32_t>(t.defaults.size());
-    push(uint32_t{t.wire_slot} | (uint32_t{t.sparse ? 1u : 0u} << 8u) | (uint32_t{t.flags} << 16u) | (words << 24u));
+    push(uint32_t{t.wire_slot} | (uint32_t{t.sparse ? 1u : 0u} << 8u) | (uint32_t{t.flags & 0xFFu} << 16u) |
+         (words << 24u));
     push(t.str_words);
     push(t.resource_words);
-    push(t.realization_priority);
+    push(uint32_t{t.realization_priority} | ((uint32_t{t.flags} >> 8u) << 8u));
     for (const uint32_t w : t.defaults) push(w);
     push_bytes(t.word_effects);
     push(static_cast<uint32_t>(t.name.size()));

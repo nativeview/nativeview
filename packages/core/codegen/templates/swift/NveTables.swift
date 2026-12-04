@@ -57,7 +57,7 @@ public enum {{ namespace }} {
         public static let schemaHash = Key64(lo: {{ t.schema.lo_hex() }}, hi: {{ t.schema.hi_hex() }})
         public static let words = {{ t.desc.words() }}
         public static let dense = {{ t.dense() }}
-        public static let flags: UInt8 = {{ t.desc.flags }}
+        public static let flags: UInt16 = {{ t.desc.flags }}
         public static let strWords: UInt32 = 0x{{ "{:08X}"|format(t.desc.str_words) }}
         public static let resourceWords: UInt32 = 0x{{ "{:08X}"|format(t.desc.resource_words) }}
         public static let eventsWord: UInt8 = 0x{{ "{:02X}"|format(t.events_word()) }}
@@ -71,6 +71,25 @@ public enum {{ namespace }} {
 {%- for (f, kind) in t.resource_fields() %}
         public static let {{ spell::camel(f.name()) }}ResourceKind = Key64(lo: {{ kind.lo_hex() }}, hi: {{ kind.hi_hex() }})
 {%- endfor %}
+{%- if let Some(ev) = t.event_enum %}
+
+        /// `{{ t.desc.name }}` event discriminants (`EventId` values).
+        public enum Event: UInt32, Sendable, CaseIterable {
+{%- for (n, id, _bit) in ev.variants %}
+            case {{ swift::variant(n) }} = {{ id }}
+{%- endfor %}
+
+            /// Corresponding bit in `{{ t.ident }}.eventsWord`.
+            public var eventBit: UInt32 { 1 << rawValue }
+        }
+
+        /// `{{ t.desc.name }}` `EventSet` listener bits.
+        public enum Listeners {
+{%- for (n, _id, bit) in ev.variants %}
+            public static let {{ swift::variant(n) }}: UInt32 = 0x{{ "{:X}"|format(bit) }}
+{%- endfor %}
+        }
+{%- endif %}
     }
 {%- endfor %}
 {%- if nest_value_sets && !value_sets.is_empty() %}

@@ -192,6 +192,10 @@ jobs:
           cmake --build build/qt-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             ctest --test-dir build/qt-shell --output-on-failure
+          cmake -S hosts/qt-shell -B build/qt-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/qt-shell-nomod
+          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+            ctest --test-dir build/qt-shell-nomod --output-on-failure
 
       - name: Build and test GTK4 backend & host shell (Xvfb)
         run: |
@@ -201,6 +205,10 @@ jobs:
           cmake --build build/gtk-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell --output-on-failure
+          cmake -S hosts/gtk-shell -B build/gtk-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/gtk-shell-nomod
+          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+            xvfb-run -a ctest --test-dir build/gtk-shell-nomod --output-on-failure
 
       # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
       - name: Cross-build Windows backend & host shell (MinGW-w64 GCC -Werror)
@@ -212,6 +220,10 @@ jobs:
           cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
           cmake --build build/windows-shell-mingw
+          cmake -S hosts/windows-shell -B build/windows-shell-mingw-nomod -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+            -DNVE_MODULES=""
+          cmake --build build/windows-shell-mingw-nomod
 
       - name: Build and test Android JNI host bridge
         run: |
@@ -260,13 +272,28 @@ jobs:
         run: |
           ./packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/run-tests.sh testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/media-fit/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/image/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/image/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/svg/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/svg/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/canvas/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/canvas/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/toggle/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/toggle/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/gauge/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/gauge/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/progress/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/progress/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/date-text/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/date-text/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/charts/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/charts/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/text-input/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/text-input/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/widgets/android testDebugUnitTest --no-daemon --console=plain
           ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain
 
   macos:
@@ -323,6 +350,26 @@ jobs:
             NVE_TEST_STUDIO_DYLIB="$PWD/target/debug/libnve_studio_workspace.dylib" \
             ctest --test-dir build/macos-shell --output-on-failure
 
+      - name: Build and test macOS AppKit host shell with all paint modules + empty NVE_MODULES
+        run: |
+          cmake -S hosts/macos-shell -B build/macos-shell-paint-modules -G Ninja \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts"
+          cmake --build build/macos-shell-paint-modules --target nve_macos_shell nve_macos_paint_components_test
+          ctest --test-dir build/macos-shell-paint-modules -R macos_paint_components_test --output-on-failure
+          cmake -S hosts/macos-shell -B build/macos-shell-empty -G Ninja \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_MODULES=""
+          cmake --build build/macos-shell-empty --target nve_macos_shell
+          if otool -L build/macos-shell-empty/nve_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+            echo "error: empty nve_macos_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
+          if nm -U build/macos-shell-empty/nve_macos_shell | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+            echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+            exit 1
+          fi
+
       - name: Build iOS Simulator host shell (base + all optional modules)
         run: |
           SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
@@ -340,8 +387,12 @@ jobs:
             -DNVE_HOST_SANITIZE=OFF \
             -DNVE_MODULES=""
           cmake --build build/ios-shell-base --target nve_ios_shell --parallel
-          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
             echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
+          if nm -U build/ios-shell-base/nve_ios_shell | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
+            echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
             exit 1
           fi
           cmake -S hosts/ios-shell -B build/ios-shell-all -G Ninja \
@@ -353,10 +404,11 @@ jobs:
             -DNVE_SKIP_CODEGEN=ON \
             -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
             -DNVE_HOST_SANITIZE=OFF \
-            -DNVE_MODULES="svg;canvas;camera;blur;video;webview"
+            -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
           cmake --build build/ios-shell-all --target nve_ios_shell --parallel
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'AVFoundation'
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'WebKit'
+          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'ImageIO'
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift
@@ -370,15 +422,23 @@ jobs:
           cmake --build build/modules/camera-apple
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
-      - name: Test Apple Core, SwiftUI backend, SVG/Canvas modules, and Standard Swift pack
+      - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
         run: |
           cargo build --locked -p nve-runtime -p nve-host-fixtures
           export NVE_RUNTIME_LIB="$PWD/target/debug/libnve_runtime.dylib"
           export NVE_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnve_host_fixture_app.dylib"
           swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
           swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/media-fit -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/svg -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/canvas -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/image -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/text-input -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/toggle -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/gauge -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/progress -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/date-text -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/charts -Xswiftc -warnings-as-errors
           swift test --package-path packages/packs/standard-swift -Xswiftc -warnings-as-errors
 
       - name: Setup Flutter
@@ -407,11 +467,12 @@ jobs:
           rm -rf "$FLUTTER_GENERATED"
           NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
-          (cd packages/modules/svg/dart && dart pub get && dart analyze --fatal-infos && dart test)
-          (cd packages/modules/canvas/dart && dart pub get && dart analyze --fatal-infos && dart test)
-          (cd packages/modules/svg/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
-          (cd packages/modules/canvas/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
-          (cd packages/modules/camera/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          for cap in blur camera canvas charts date-text gauge image media-fit progress svg text-input toggle; do
+            (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
+          done
+          for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle; do
+            (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          done
 
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)
@@ -463,3 +524,6 @@ jobs:
           cmake --build build/windows-shell
           $env:NVE_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
           ctest --test-dir build/windows-shell --output-on-failure
+          cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/windows-shell-nomod
+          ctest --test-dir build/windows-shell-nomod --output-on-failure

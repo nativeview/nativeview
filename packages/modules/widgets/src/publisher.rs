@@ -6,11 +6,10 @@ use nve_abi::{
     slab_ptr, ByteLen, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView, SceneFact,
     NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NVE_RUNTIME_SCHEMA_HASH,
 };
+use nve_adaptive_paint::{AdaptivePaint, SystemColor};
 use nve_hash::Key64;
 use nve_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
-use nve_tables::tables::{
-    AdaptivePaint, Display, Image, ImageSrc, ImageSrcView, Layout, SystemColor,
-};
+use nve_tables::tables::{Display, Layout};
 
 use crate::producer::{BudgetKind, WidgetError};
 
@@ -30,6 +29,10 @@ pub const MAX_SVG_OP_BYTES: usize = 2_048;
 /// so `nve-widgets` stays zero-dependency on `nve-svg`).
 pub const SVG_PICTURE_RESOURCE_KIND: Key64 = Key64::of("nve.res.svg_picture");
 
+/// Canonical `FlatResource::KIND` key of `nve-image`'s `ImageSrc` resource (referenced by key
+/// so `nve-widgets` stays zero-dependency on `nve-image`).
+pub const IMAGE_SRC_RESOURCE_KIND: Key64 = Key64::of("nve.res.image_src");
+
 /// Canonical `TableKey` of `nve-toggle`'s `Toggle` table (referenced by key so `nve-widgets`
 /// stays zero-dependency on `nve-toggle`).
 pub const TOGGLE_TABLE_KEY: TableKey = Key64::of("nve.toggle");
@@ -46,8 +49,6 @@ pub struct WidgetScenePublisher {
     published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
     zero_u8_slab: Vec<u8>,
-    zero_f32x4_slab: Vec<[f32; 4]>,
-    zero_u32_slab: Vec<u32>,
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
     empty_changes: ChangeSet,
@@ -73,8 +74,6 @@ impl WidgetScenePublisher {
             published_dirty_buf: Vec::new(),
             box_kinds: Vec::new(),
             zero_u8_slab: Vec::new(),
-            zero_f32x4_slab: Vec::new(),
-            zero_u32_slab: Vec::new(),
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
             empty_changes: ChangeSet::default(),
@@ -115,8 +114,6 @@ impl WidgetScenePublisher {
         ensure_zero_slab(&mut self.rects, cap, NveLayoutRect::default());
         ensure_zero_slab(&mut self.box_kinds, cap, NVE_BOX_KIND_BOX);
         ensure_zero_slab(&mut self.zero_u8_slab, cap, 0u8);
-        ensure_zero_slab(&mut self.zero_f32x4_slab, cap, [0.0f32; 4]);
-        ensure_zero_slab(&mut self.zero_u32_slab, cap, 0u32);
 
         if cap > 0 {
             self.box_kinds[0] = NVE_BOX_KIND_BOX;
@@ -148,10 +145,6 @@ impl WidgetScenePublisher {
                 }
                 SceneFact::BoxKinds => per_node_bytes_fact(fact, &self.box_kinds, cap),
                 SceneFact::Focusable => per_node_bytes_fact(fact, &self.zero_u8_slab, cap),
-                SceneFact::ImageDestRect => {
-                    per_node_typed_fact(fact, &self.zero_f32x4_slab, cap)
-                }
-                SceneFact::ValueGeneration => per_node_typed_fact(fact, &self.zero_u32_slab, cap),
             };
         }
 
@@ -254,34 +247,9 @@ impl WidgetScenePublisher {
                 });
             }
 
-            // Enforce inline raw raster bitmap ban on `nve.image`.
-            if let Some(img) = store.try_row::<Image>(node) {
-                let src_id = img.src();
-                if let Some(src) = store.resource::<ImageSrc>(src_id) {
-                    match src {
-                        ImageSrcView::EncodedBytes(_) => {
-                            return Err(WidgetError::InlineRasterForbidden);
-                        }
-                        ImageSrcView::Url(url) => {
-                            let trimmed = url.trim_start();
-                            if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
-                                if trimmed.len() > MAX_SVG_OP_BYTES {
-                                    return Err(WidgetError::BudgetExceeded {
-                                        kind: BudgetKind::SvgOpBytes,
-                                        actual: trimmed.len(),
-                                        limit: MAX_SVG_OP_BYTES,
-                                    });
-                                }
-                            } else if starts_with_ascii_ci(trimmed, "data:image/") {
-                                return Err(WidgetError::InlineRasterForbidden);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Enforce `MAX_SVG_OP_BYTES` on any `SvgPicture` resource referenced by this node
-            // without depending on `nve-svg`.
+            // Enforce inline raw raster ban (`nve.res.image_src`) and `MAX_SVG_OP_BYTES`
+            // (`nve.res.svg_picture`) on any resource referenced by this node without depending
+            // on `nve-image` or `nve-svg`.
             for &(slot, word_idx) in &self.resource_fields {
                 if !store.has_slot(node, slot) {
                     continue;
@@ -296,7 +264,54 @@ impl WidgetScenePublisher {
                 if rid.is_none() {
                     continue;
                 }
-                if resources.is_live_with_kind(rid, SVG_PICTURE_RESOURCE_KIND) {
+                if resources.is_live_with_kind(rid, IMAGE_SRC_RESOURCE_KIND) {
+                    let bytes = resources.payload_bytes(rid).ok_or_else(|| {
+                        WidgetError::Codec("nve.res.image_src resource has no payload".into())
+                    })?;
+                    if bytes.len() < 8 {
+                        return Err(WidgetError::Codec(format!(
+                            "nve.res.image_src payload truncated ({} < 8 bytes)",
+                            bytes.len()
+                        )));
+                    }
+                    let tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    match tag {
+                        1 => return Err(WidgetError::InlineRasterForbidden),
+                        0 => {
+                            let len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
+                                as usize;
+                            let url_bytes = 8usize
+                                .checked_add(len)
+                                .and_then(|end| bytes.get(8..end))
+                                .ok_or_else(|| {
+                                    WidgetError::Codec(format!(
+                                        "nve.res.image_src URL length {len} exceeds payload ({} bytes)",
+                                        bytes.len()
+                                    ))
+                                })?;
+                            let url = core::str::from_utf8(url_bytes).map_err(|_| {
+                                WidgetError::Codec("nve.res.image_src URL is not valid UTF-8".into())
+                            })?;
+                            let trimmed = url.trim_start();
+                            if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
+                                if trimmed.len() > MAX_SVG_OP_BYTES {
+                                    return Err(WidgetError::BudgetExceeded {
+                                        kind: BudgetKind::SvgOpBytes,
+                                        actual: trimmed.len(),
+                                        limit: MAX_SVG_OP_BYTES,
+                                    });
+                                }
+                            } else if starts_with_ascii_ci(trimmed, "data:image/") {
+                                return Err(WidgetError::InlineRasterForbidden);
+                            }
+                        }
+                        other => {
+                            return Err(WidgetError::Codec(format!(
+                                "nve.res.image_src has unknown tag {other}"
+                            )));
+                        }
+                    }
+                } else if resources.is_live_with_kind(rid, SVG_PICTURE_RESOURCE_KIND) {
                     let byte_len = resources.payload_bytes(rid).map_or(0, <[u8]>::len);
                     if byte_len > MAX_SVG_OP_BYTES {
                         return Err(WidgetError::BudgetExceeded {
@@ -345,7 +360,7 @@ pub fn fallback_system_color_for_node(
 /// onto semantic [`SystemColor`] roles (`<500 ns`, zero allocations).
 #[inline]
 pub const fn match_stock_light_theme_rgba(rgba: Rgba) -> SystemColor {
-    // Stock Light tokens aligned with `default_system_fallbacks` in `nve-dioxus` + common light
+    // Stock Light tokens aligned with `default_system_fallbacks` in `nve-adaptive-paint` + common light
     // presets. Matched by `(r, g, b, a)` channels because `Rgba` stores `r | g<<8 | b<<16 | a<<24`.
     match (rgba.r(), rgba.g(), rgba.b(), rgba.a()) {
         (0xFF, 0xFF, 0xFF, 0xFF) => SystemColor::SurfaceBase,
@@ -408,11 +423,88 @@ fn per_node_bytes_fact(fact: SceneFact, bytes: &[u8], cap: usize) -> NveSceneFac
     }
 }
 
-#[inline]
-fn per_node_typed_fact<T>(fact: SceneFact, slice: &[T], cap: usize) -> NveSceneFact {
-    if cap == 0 {
-        fact.entry(0, core::ptr::null())
-    } else {
-        fact.entry(cap as u32, slice.as_ptr().cast::<u8>())
+
+#[cfg(test)]
+mod tests {
+    use nve_store::{FlatResource, NveTable, Res, ValidatedWords};
+
+    use super::*;
+
+    /// Test-only unvalidated `nve.res.image_src` resource allowing injection of arbitrary raw
+    /// words so `WidgetScenePublisher` fail-closed parsing is exercised directly.
+    #[derive(Clone)]
+    struct RawImageSrc(Vec<u32>);
+
+    impl FlatResource for RawImageSrc {
+        const KIND: Key64 = IMAGE_SRC_RESOURCE_KIND;
+        type View<'a> = &'a [u32];
+
+        fn write_words(&self, out: &mut Vec<u32>) -> bool {
+            out.extend_from_slice(&self.0);
+            true
+        }
+
+        fn validate(_words: &[u32]) -> bool {
+            true
+        }
+
+        fn view(words: ValidatedWords<'_, Self>) -> Self::View<'_> {
+            words.as_slice()
+        }
+    }
+
+    #[derive(NveTable)]
+    #[nve_table(name = "nve.test.raw_image", storage = "sparse", flags = "publish")]
+    struct RawImageTable {
+        #[effect(paint)]
+        #[allow(dead_code)]
+        src: Res<RawImageSrc>,
+    }
+
+    fn publish_raw_image_src(words: Vec<u32>) -> Result<(), WidgetError> {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<RawImageTable>(n).src(Some(RawImageSrc(words)));
+            tx.commit_into(&mut changes);
+        }
+        let mut publisher = WidgetScenePublisher::new();
+        publisher.publish(&store).map(|_| ())
+    }
+
+    #[test]
+    fn malformed_image_src_payloads_fail_closed() {
+        // 1. Truncated header (< 8 bytes).
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("truncated")
+        ));
+        // 2. Invalid tag (> 1).
+        assert!(matches!(
+            publish_raw_image_src(vec![2u32, 0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("unknown tag")
+        ));
+        // 3. Out-of-bounds URL length.
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, 64u32, 0x6162_6364]),
+            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+        ));
+        // 4. `len = u32::MAX` (would overflow `8 + len` on 32-bit `usize`).
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, u32::MAX, 0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+        ));
+        // 5. Invalid UTF-8 bytes in URL.
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, 2u32, 0x0000_FFFF]),
+            Err(WidgetError::Codec(ref m)) if m.contains("UTF-8")
+        ));
+        // 6. Inline raster (`tag == 1`) remains forbidden.
+        assert_eq!(publish_raw_image_src(vec![1u32, 0u32]), Err(WidgetError::InlineRasterForbidden));
+        // 7. Valid URL passes cleanly.
+        assert!(publish_raw_image_src(vec![0u32, 4u32, u32::from_le_bytes(*b"http")]).is_ok());
     }
 }

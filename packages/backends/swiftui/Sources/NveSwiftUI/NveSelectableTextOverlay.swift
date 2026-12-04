@@ -303,10 +303,46 @@ public enum NveSelectableTextBuilder {
 
 #if os(macOS)
 
+/// Flipped AppKit host container enforcing true visual AND hit-test clipping to scroll/overflow
+/// viewports while positioning a full-size native overlay control at its scrolled offset.
+@MainActor
+public final class NveMacClippedOverlayHostView: NSView {
+    public let contentView: NSView
+    public var contentRect: CGRect = .zero {
+        didSet {
+            if contentView.frame != contentRect { contentView.frame = contentRect }
+        }
+    }
+
+    public init(contentView: NSView) {
+        self.contentView = contentView
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        addSubview(contentView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    public override var isFlipped: Bool { true }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        return super.hitTest(point)
+    }
+
+    public override func layout() {
+        super.layout()
+        if contentView.frame != contentRect { contentView.frame = contentRect }
+    }
+}
+
 private struct NveMacSelectableTextRepresentable: NSViewRepresentable {
     let descriptor: NveSelectableTextDescriptor
 
-    func makeNSView(context: Context) -> NveMacClippedInputHostView {
+    func makeNSView(context: Context) -> NveMacClippedOverlayHostView {
         let tv = NSTextView(frame: .zero)
         tv.isEditable = false
         tv.isSelectable = true
@@ -319,19 +355,19 @@ private struct NveMacSelectableTextRepresentable: NSViewRepresentable {
         tv.isVerticallyResizable = false
         tv.isHorizontallyResizable = false
         apply(to: tv)
-        let host = NveMacClippedInputHostView(contentView: tv)
+        let host = NveMacClippedOverlayHostView(contentView: tv)
         updateGeometry(host)
         return host
     }
 
-    func updateNSView(_ nsView: NveMacClippedInputHostView, context: Context) {
+    func updateNSView(_ nsView: NveMacClippedOverlayHostView, context: Context) {
         updateGeometry(nsView)
         if let tv = nsView.contentView as? NSTextView {
             apply(to: tv)
         }
     }
 
-    private func updateGeometry(_ host: NveMacClippedInputHostView) {
+    private func updateGeometry(_ host: NveMacClippedOverlayHostView) {
         if let rects = NveSelectableTextGeometry.clippedRects(frame: descriptor.frame, visibleClip: descriptor.visibleClip) {
             host.contentRect = rects.contentRect
         }
@@ -354,10 +390,38 @@ private struct NveMacSelectableTextRepresentable: NSViewRepresentable {
 
 #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
 
+/// UIKit host container enforcing true visual AND hit-test clipping (`clipsToBounds`) to
+/// scroll/overflow viewports while positioning a full-size native overlay control at its scrolled offset.
+@MainActor
+public final class NveUIKitClippedOverlayHostView: UIView {
+    public let contentView: UIView
+    public var contentRect: CGRect = .zero {
+        didSet {
+            if contentView.frame != contentRect { contentView.frame = contentRect }
+        }
+    }
+
+    public init(contentView: UIView) {
+        self.contentView = contentView
+        super.init(frame: .zero)
+        clipsToBounds = true
+        backgroundColor = .clear
+        addSubview(contentView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        if contentView.frame != contentRect { contentView.frame = contentRect }
+    }
+}
+
 private struct NveUIKitSelectableTextRepresentable: UIViewRepresentable {
     let descriptor: NveSelectableTextDescriptor
 
-    func makeUIView(context: Context) -> NveUIKitClippedInputHostView {
+    func makeUIView(context: Context) -> NveUIKitClippedOverlayHostView {
         let tv = UITextView(frame: .zero)
         tv.isEditable = false
         tv.isSelectable = true
@@ -370,19 +434,19 @@ private struct NveUIKitSelectableTextRepresentable: UIViewRepresentable {
         tv.showsHorizontalScrollIndicator = false
         tv.dataDetectorTypes = []
         apply(to: tv)
-        let host = NveUIKitClippedInputHostView(contentView: tv)
+        let host = NveUIKitClippedOverlayHostView(contentView: tv)
         updateGeometry(host)
         return host
     }
 
-    func updateUIView(_ uiView: NveUIKitClippedInputHostView, context: Context) {
+    func updateUIView(_ uiView: NveUIKitClippedOverlayHostView, context: Context) {
         updateGeometry(uiView)
         if let tv = uiView.contentView as? UITextView {
             apply(to: tv)
         }
     }
 
-    private func updateGeometry(_ host: NveUIKitClippedInputHostView) {
+    private func updateGeometry(_ host: NveUIKitClippedOverlayHostView) {
         if let rects = NveSelectableTextGeometry.clippedRects(frame: descriptor.frame, visibleClip: descriptor.visibleClip) {
             host.contentRect = rects.contentRect
         }

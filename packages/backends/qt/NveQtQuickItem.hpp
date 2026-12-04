@@ -25,7 +25,6 @@ struct SceneGraphStats {
   uint64_t nodesReused = 0u;        // ... of which already existed (retained across frames)
   uint64_t nodesMoved = 0u;         // records whose box alone changed (`move`: nothing decoded)
   uint64_t textRasterizations = 0u;
-  uint64_t imageRasterizations = 0u;
   uint64_t componentRasterizations = 0u;
   uint64_t boxRasterizations = 0u;  // boxes without content (rounded / border / shadows)
   uint64_t solidRectNodes = 0u;     // plain backgrounds drawn without a texture
@@ -35,8 +34,8 @@ struct SceneGraphStats {
 /// Qt Quick host (`QQuickItem` on the retained Qt Scene Graph) for any NVE app: one `QtHost`
 /// runtime surface mirrored by `RetainedTree` into GUI-thread node records, which
 /// `updatePaintNode` turns into a retained `QSGNode` tree (transform / opacity / clip / scroll
-/// per node; plain backgrounds as rect nodes; boxes, text, images and canvases as textures painted
-/// by the same code as the Widgets host, re-rasterized only when they change). Input: mouse
+/// per node; plain backgrounds as rect nodes; boxes, text and paint-component plugins as textures
+/// painted by the same code as the Widgets host, re-rasterized only when they change). Input: mouse
 /// press / links, hover + cursors, wheel scrolling, focus, keyboard activation, text editing with
 /// IME; accessibility exposes every node as a `QAccessibleInterface`.
 class NveQtQuickItem : public QQuickItem {
@@ -83,7 +82,7 @@ class NveQtQuickItem : public QQuickItem {
   /// Item-local rect of a node (scroll offsets of its ancestors applied); empty when absent.
   [[nodiscard]] QRectF nodeRect(uint32_t node_id) const;
   [[nodiscard]] std::optional<NodeSemantics> accessibilityInfoForNodeId(uint32_t node_id) const;
-  /// Text shown by a text / text-input node (input: the edited value).
+  /// Text shown by a text or native-component node (via `nveDisplayText`).
   [[nodiscard]] QString nodeText(uint32_t node_id) const;
   [[nodiscard]] QPointF scrollOffsetForNode(uint32_t node_id) const;
   /// Focused node (`0` when none).
@@ -106,7 +105,7 @@ class NveQtQuickItem : public QQuickItem {
 
  protected:
   /// GUI thread, before each scene-graph sync: rasterizes the dirty records (text, shadows,
-  /// images) so the render thread only uploads textures.
+  /// paint components) so the render thread only uploads textures.
   void updatePolish() override;
   QSGNode* updatePaintNode(QSGNode* old_node, UpdatePaintNodeData* data) override;
   /// The item leaves its window: Qt deletes the node tree; forget every wrapper pointer.

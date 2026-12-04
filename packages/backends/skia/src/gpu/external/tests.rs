@@ -12,13 +12,13 @@ use nve_resources::external_frame::{
     NVE_VIDEO_FRAME_MAX_PLANES,
 };
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{ImageFit, ImageSampling, Layout, Position, Visual};
+use nve_tables::tables::{Layout, Position, Visual};
 
 use super::ExternalTextureCache;
 use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
 use crate::{
-    ExternalMirrorMode, ExternalTextureBinding, PixelBuffer, PluginCanvas, SkiaBackend,
-    SkiaTableSystem,
+    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PixelBuffer, PluginCanvas,
+    SkiaBackend, SkiaTableSystem, TextureFilter, TextureRects,
 };
 
 #[allow(dead_code)]
@@ -39,9 +39,50 @@ struct TestExtSurface {
     #[effect(paint)]
     #[default(0u8)]
     quarter_turns_mode: u8,
+    /// `0` = Auto, `1` = Nearest, `2` = Linear, `3` = Mipmap.
     #[effect(paint)]
-    #[default(ImageSampling::Auto)]
-    sampling: ImageSampling,
+    #[default(0u8)]
+    sampling_code: u8,
+}
+
+fn compute_test_rects(rect: LayoutRect, src_w: u32, src_h: u32, fit_code: u8) -> TextureRects {
+    let (sw, sh) = (src_w as f32, src_h as f32);
+    let (bx, by, bw, bh) = (rect.x, rect.y, rect.width, rect.height);
+    if sw <= 0.0 || sh <= 0.0 || bw <= 0.0 || bh <= 0.0 {
+        return TextureRects {
+            src: [0.0, 0.0, sw.max(0.0), sh.max(0.0)],
+            dst: [bx, by, bw.max(0.0), bh.max(0.0)],
+        };
+    }
+    match fit_code {
+        1 => {
+            // Contain
+            let s = (bw / sw).min(bh / sh);
+            let dw = sw * s;
+            let dh = sh * s;
+            TextureRects {
+                src: [0.0, 0.0, sw, sh],
+                dst: [bx + (bw - dw) * 0.5, by + (bh - dh) * 0.5, dw, dh],
+            }
+        }
+        2 => {
+            // Fill
+            TextureRects {
+                src: [0.0, 0.0, sw, sh],
+                dst: [bx, by, bw, bh],
+            }
+        }
+        _ => {
+            // Cover
+            let s = (bw / sw).max(bh / sh);
+            let crop_w = bw / s;
+            let crop_h = bh / s;
+            TextureRects {
+                src: [(sw - crop_w) * 0.5, (sh - crop_h) * 0.5, crop_w, crop_h],
+                dst: [bx, by, bw, bh],
+            }
+        }
+    }
 }
 
 struct TestExtSystem;
@@ -59,17 +100,19 @@ impl SkiaTableSystem for TestExtSystem {
         true
     }
 
-    fn external_texture(&self, store: &NodeStore, node: NodeId) -> Option<ExternalTextureBinding> {
+    fn external_texture(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rect: LayoutRect,
+        query: &mut ExternalTextureQuery<'_>,
+    ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<TestExtSurface>(node)?;
         let id = u64::from(row.stream_id());
         if id == 0 {
             return None;
         }
-        let fit = match row.fit_code() {
-            1 => ImageFit::Contain,
-            2 => ImageFit::Fill,
-            _ => ImageFit::Cover,
-        };
+        let texture_id = ExternalTextureId::new(id);
         let mirror = match row.mirror_mode() {
             1 => ExternalMirrorMode::Never,
             2 => ExternalMirrorMode::Always,
@@ -79,10 +122,18 @@ impl SkiaTableSystem for TestExtSystem {
             1..=4 => Some(row.quarter_turns_mode() - 1),
             _ => None,
         };
+        let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, quarter_turns)?;
+        let rects = compute_test_rects(rect, eff_w, eff_h, row.fit_code());
+        let filter = match row.sampling_code() {
+            1 => TextureFilter::Nearest,
+            2 => TextureFilter::Linear,
+            3 => TextureFilter::Mipmap,
+            _ => TextureFilter::Auto,
+        };
         Some(ExternalTextureBinding {
-            texture_id: ExternalTextureId::new(id),
-            fit,
-            sampling: row.sampling(),
+            texture_id,
+            rects,
+            filter,
             mirror,
             quarter_turns,
         })
@@ -596,9 +647,9 @@ fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sw
     let mut cache = ExternalTextureCache::new();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false, None);
+        return c.resolve_texture(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false);
+        return c.resolve_texture(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false);
     };
     cache.begin_frame();
     assert!(resolve_cpu(&mut cache, tex, 1).is_some());
@@ -658,9 +709,9 @@ fn external_texture_combined_rotation_and_mirroring_and_lru_cap() {
     cache.begin_frame();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false, None);
+        return c.resolve_texture(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false);
+        return c.resolve_texture(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false);
     };
     for i in 1..=32u64 {
         assert!(resolve_cpu(&mut cache, ExternalTextureId::new(i), 1).is_some());
@@ -1537,7 +1588,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, true, false, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_texture(tex_id, l1, tag, true, false, Some(dc)).is_some());
             assert_eq!(caches.external_textures.retired_len(), 0);
         }
         // Frame 2 replaces `l1` with `l2` while ticket 1 is STILL in flight (`completed = 0`).
@@ -1547,7 +1598,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, true, false, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_texture(tex_id, l2, tag, true, false, Some(dc)).is_some());
             assert_eq!(
                 caches.external_textures.retired_len(),
                 1,
@@ -1782,7 +1833,7 @@ mod metal_iosurface_tests {
                 caches.external_textures.begin_frame();
                 let dc = sw.inner.direct_context_mut();
                 let tag = caches.sync_gpu_context(Some(dc));
-                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, true, false, Some(dc)).is_some());
+                assert!(caches.external_textures.resolve_texture(tex_id, lease, tag, true, false, Some(dc)).is_some());
                 caches.external_textures.drain_retired_for_commit()
             };
             // Push retired leases onto a real committed MTLCommandBuffer completion handler.
@@ -2328,7 +2379,7 @@ mod metal_iosurface_tests {
             // 1. Initial resolve with `needs_mipmaps == false` allocates non-mipmapped GPU texture.
             let (img0, allow0) = caches
                 .external_textures
-                .resolve_image(tex_id, lease.clone(), tag, false, false, Some(dc))
+                .resolve_texture(tex_id, lease.clone(), tag, false, false, Some(dc))
                 .expect("initial resolve");
             assert!(allow0);
             assert!(!img0.has_mipmaps());
@@ -2337,7 +2388,7 @@ mod metal_iosurface_tests {
             // 2. Second resolve of the SAME `FrameStamp` with `needs_mipmaps == true` upgrades in-place!
             let (img1, allow1) = caches
                 .external_textures
-                .resolve_image(tex_id, lease.clone(), tag, false, true, Some(dc))
+                .resolve_texture(tex_id, lease.clone(), tag, false, true, Some(dc))
                 .expect("upgraded resolve");
             assert!(allow1);
             assert!(img1.has_mipmaps(), "single-plane GPU texture must upgrade to mipmapped in-place");
@@ -2352,7 +2403,7 @@ mod metal_iosurface_tests {
             );
             let (_yuva_img, yuva_allow) = caches
                 .external_textures
-                .resolve_image(yuva_id, nv12_lease, tag, false, true, Some(dc))
+                .resolve_texture(yuva_id, nv12_lease, tag, false, true, Some(dc))
                 .expect("NV12 YUVA resolve");
             assert!(yuva_allow);
             assert_eq!(caches.external_textures.entry_flags(yuva_id), Some((true, true, false, false)));
@@ -2362,7 +2413,7 @@ mod metal_iosurface_tests {
             let tex_id2 = ExternalTextureId::new(910);
             let (img2, allow2) = caches
                 .external_textures
-                .resolve_image(tex_id2, lease.clone(), tag, false, false, Some(dc))
+                .resolve_texture(tex_id2, lease.clone(), tag, false, false, Some(dc))
                 .expect("second non-mipmapped resolve");
             assert!(allow2 && !img2.has_mipmaps());
             let mut attempts = 0usize;
@@ -2381,7 +2432,7 @@ mod metal_iosurface_tests {
             assert_eq!(attempts, 1, "latched mipmap_upgrade_failed must suppress retries on same FrameStamp");
             let (_img2_cached, allow2_cached) = caches
                 .external_textures
-                .resolve_image(tex_id2, lease.clone(), tag, false, true, Some(dc))
+                .resolve_texture(tex_id2, lease.clone(), tag, false, true, Some(dc))
                 .expect("latched cache hit");
             assert!(!allow2_cached, "cache hit with mipmap_upgrade_failed must downgrade to MipmapMode::None");
 
@@ -2390,7 +2441,7 @@ mod metal_iosurface_tests {
             let tex_id3 = ExternalTextureId::new(912);
             let (_img3, allow3) = caches
                 .external_textures
-                .resolve_image(tex_id3, lease, tag, false, false, Some(dc))
+                .resolve_texture(tex_id3, lease, tag, false, false, Some(dc))
                 .expect("third non-mipmapped resolve");
             assert!(allow3);
             let mut non_mip_attempts = 0usize;
@@ -2470,7 +2521,7 @@ fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
         }
     }
 
-    let render_with_mode = |mode: ImageSampling| -> PixelBuffer {
+    let render_with_mode = |mode_code: u8| -> PixelBuffer {
         let mut backend = SkiaBackend::new();
         let hub = Arc::new(ExternalFrameHub::new());
         backend.register_table_system(TestExtSystem);
@@ -2490,7 +2541,7 @@ fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
         tx.edit::<TestExtSurface>(node)
             .stream_id(77)
             .fit_code(2) // Fill
-            .sampling(mode);
+            .sampling_code(mode_code);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
         backend.set_viewport(
@@ -2545,9 +2596,9 @@ fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
         buf
     };
 
-    let auto_buf = render_with_mode(ImageSampling::Auto);
-    let nearest_buf = render_with_mode(ImageSampling::Nearest);
-    let linear_buf = render_with_mode(ImageSampling::Linear);
+    let auto_buf = render_with_mode(0);
+    let nearest_buf = render_with_mode(1);
+    let linear_buf = render_with_mode(2);
 
     // Interior sample: Auto with mipmaps averages the 1px checkerboard to mid-gray (~127).
     let auto_mid = auto_buf.get_rgb(16, 16).expect("auto px");

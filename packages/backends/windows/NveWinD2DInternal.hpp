@@ -1,4 +1,4 @@
-// Helpers shared by the Direct2D renderer, the WIC image cache, and the host window.
+// Helpers shared by the Direct2D renderer, shadow cache, and host window.
 #pragma once
 
 #include "NveWinHostWindow.hpp"

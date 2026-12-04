@@ -123,14 +123,23 @@ class PaintComponent {
   /// `false` (default) for realizing components (dispatched by `primary_slot`); `true` for
   /// priority-0 modifier painters that overlay any node carrying their table.
   [[nodiscard]] virtual bool is_modifier() const noexcept { return false; }
+  /// `true` when painted state depends on the owner node's children (e.g. `Toggle` defer).
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
+  /// `true` when painted state reads inherited `nve.typography` (node or ancestor).
+  [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
+  /// `true` while at least one live node needs periodic 1 Hz repaints.
+  [[nodiscard]] virtual bool has_live_paint() const noexcept { return false; }
+  /// Invalidates every live time-varying node owned by this component.
+  virtual void invalidate_live_nodes(PaintInvalidator) noexcept {}
 
   /// Table-major batch preparation driven by ABI v15 `dirty_owners`, `detached_owners`, and
-  /// `ResourceUsers`-routed `resource_dirty_owners`. Call `binder` to subscribe to resource ids
-  /// and `invalidator.invalidate(node_id)` whenever a node's painted state changed.
+  /// `ResourceUsers`-routed `resource_dirty_owners` (`full == true` on non-incremental syncs:
+  /// re-read resources and prune entries whose owner is no longer live in `table`). Call `binder`
+  /// to subscribe to resource ids and `invalidator.invalidate(node_id)` whenever painted state changed.
   virtual void prepare_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
                              std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                              std::span<const uint32_t> resource_dirty_owners, ResourceBinder& binder,
-                             ResourceLookup resources, PaintInvalidator invalidator) = 0;
+                             ResourceLookup resources, PaintInvalidator invalidator, bool full) = 0;
 
   /// Paints `node_id` into `content_rect` (node-local content box; width/height > 0).
   /// Returns `true` if anything was drawn.
@@ -155,7 +164,8 @@ class NativeViewComponent {
   [[nodiscard]] virtual uint16_t subtag(const SceneReader&, const SceneTables&, uint32_t) const noexcept { return 0u; }
 
   virtual void prepare_batch(const SceneReader&, const SceneTables&, const TableReader&, std::span<const uint32_t>,
-                             std::span<const uint32_t>, std::span<const uint32_t>, ResourceBinder&, ResourceLookup) {}
+                             std::span<const uint32_t>, std::span<const uint32_t>, ResourceBinder&, ResourceLookup,
+                             bool) {}
 
   virtual void mount_batch(SyncContext& ctx, const SceneReader& scene, const SceneTables& tables,
                            std::span<MountItem<NativeHandle>> items) = 0;
@@ -168,9 +178,22 @@ class NativeViewComponent {
 
   virtual void move(SyncContext&, NativeHandle&, const NodeGeometry&) {}
 
+  /// Requests native OS focus for the bound widget; returns `true` if handled.
+  virtual bool focus(SyncContext&, NativeHandle&) { return false; }
+
+  /// Releases native OS focus from the bound widget.
+  virtual void blur(SyncContext&, NativeHandle&) {}
+
+  [[nodiscard]] virtual bool captures_text_keys(const NativeHandle&) const noexcept { return false; }
+  [[nodiscard]] virtual bool is_composing(const NativeHandle&) const noexcept { return false; }
+  virtual void on_before_key(SyncContext&, NativeHandle&) {}
+
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
 
   virtual void clear() noexcept {}
+
+  /// Releases device/GPU/decoded cached resources (e.g. hibernation) while keeping per-node state.
+  virtual void prune_resources() noexcept {}
 };
 
 /// Slot-indexed 128-slot registry bridging `PaintComponent` + `NativeViewComponent` into a host's
@@ -185,19 +208,31 @@ class ComponentRegistry {
   bool register_native(std::unique_ptr<NativeComp> comp) { return register_into(native_plugins_, std::move(comp)); }
 
   /// Resolves plugin `table_key()`s into 128-slot O(1) tables once per `(scene_epoch, table_count,
-  /// registration)` tuple. Steady-state cost: two integer comparisons.
-  void bind(const SceneReader& scene) noexcept {
+  /// registration)` tuple, and validates a `(slot, key)` layout hash on non-incremental (`full`)
+  /// syncs so same-epoch slot swaps always rebind. Steady-state incremental cost: 3 int compares.
+  void bind(const SceneReader& scene, bool full = false) noexcept {
     if (paint_plugins_.empty() && native_plugins_.empty() && bound_reg_gen_ == reg_gen_) return;
     if (bound_epoch_ != kNoEpoch && bound_epoch_ != scene.scene_epoch()) clear_plugins();
-    if (bound_epoch_ == scene.scene_epoch() && bound_table_count_ == scene.table_count() && bound_reg_gen_ == reg_gen_) return;
+    const bool same_header =
+        bound_epoch_ == scene.scene_epoch() && bound_table_count_ == scene.table_count() && bound_reg_gen_ == reg_gen_;
+    if (same_header && !full) return;
+    const uint64_t layout_hash = table_layout_hash(scene);
+    if (same_header && layout_hash == bound_layout_hash_) return;
     reset_tables();
     for (const auto& p : paint_plugins_) {
       if (const auto t = scene.find_table(Key64{p->table_key()}); t && t->slot() < kMaxBatchTableSlots) {
         const auto s = static_cast<uint8_t>(t->slot());
         paint_by_slot_[s] = p.get();
         paint_mask_.set(s);
-        (p->is_modifier() ? modifier_paint_mask_ : realizing_paint_mask_).set(s);
+        if (p->is_modifier()) {
+          modifier_paint_mask_.set(s);
+          modifier_order_[modifier_count_++] = s;
+        } else {
+          realizing_paint_mask_.set(s);
+        }
         (p->paint_layer() == PaintLayer::Foreground ? paint_fg_mask_ : paint_before_mask_).set(s);
+        if (p->invalidates_on_children()) children_watch_mask_.set(s);
+        if (p->watches_typography()) typo_watch_mask_.set(s);
       }
     }
     for (const auto& n : native_plugins_) {
@@ -210,6 +245,7 @@ class ComponentRegistry {
     bound_epoch_ = scene.scene_epoch();
     bound_table_count_ = scene.table_count();
     bound_reg_gen_ = reg_gen_;
+    bound_layout_hash_ = layout_hash;
   }
 
   [[nodiscard]] bool empty() const noexcept { return paint_plugins_.empty() && native_plugins_.empty(); }
@@ -220,18 +256,25 @@ class ComponentRegistry {
   [[nodiscard]] SlotMask128 paint_before_mask() const noexcept { return paint_before_mask_; }
   [[nodiscard]] SlotMask128 paint_foreground_mask() const noexcept { return paint_fg_mask_; }
   [[nodiscard]] SlotMask128 native_mask() const noexcept { return native_mask_; }
-
-  [[nodiscard]] PaintComp* paint_for_slot(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots ? paint_by_slot_[slot] : nullptr;
+  [[nodiscard]] SlotMask128 children_watch_mask() const noexcept { return children_watch_mask_; }
+  [[nodiscard]] SlotMask128 typo_watch_mask() const noexcept { return typo_watch_mask_; }
+  [[nodiscard]] bool has_live_paint() const noexcept {
+    for (const auto& p : paint_plugins_) { if (p->has_live_paint()) return true; }
+    return false;
+  }
+  void invalidate_live_nodes(PaintInvalidator invalidator) noexcept {
+    for (const auto& p : paint_plugins_) { if (p->has_live_paint()) p->invalidate_live_nodes(invalidator); }
   }
 
-  [[nodiscard]] NativeComp* native_for_slot(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots ? native_by_slot_[slot] : nullptr;
-  }
-
-  [[nodiscard]] bool has_realizing_paint(uint8_t primary_slot) const noexcept {
-    return primary_slot < kMaxBatchTableSlots && realizing_paint_mask_.test(primary_slot);
-  }
+  [[nodiscard]] PaintComp* paint_for_slot(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots ? paint_by_slot_[slot] : nullptr; }
+  [[nodiscard]] NativeComp* native_for_slot(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots ? native_by_slot_[slot] : nullptr; }
+  /// Forwards native OS focus/blur and text-input capability queries to the `NativeViewComponent` at `primary_slot`.
+  [[nodiscard]] bool focus_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { auto* n = native_for_slot(s); return n != nullptr && n->focus(ctx, h); }
+  void blur_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->blur(ctx, h); }
+  [[nodiscard]] bool captures_text_keys(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->captures_text_keys(h); }
+  [[nodiscard]] bool is_composing(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->is_composing(h); }
+  void on_before_key(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->on_before_key(ctx, h); }
+  [[nodiscard]] bool has_realizing_paint(uint8_t s) const noexcept { return s < kMaxBatchTableSlots && realizing_paint_mask_.test(s); }
 
   /// Active paint mask for a node row: O(1) bitmask test (0 on plain nodes).
   [[nodiscard]] SlotMask128 active_paint_mask(const NveNodeRow& row) const noexcept {
@@ -243,17 +286,9 @@ class ComponentRegistry {
     return out;
   }
 
-  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots && (paint_by_slot_[slot] != nullptr || native_by_slot_[slot] != nullptr);
-  }
-
-  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots && native_by_slot_[slot] != nullptr;
-  }
-
-  [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept {
-    return primary_slot < kMaxBatchTableSlots && native_by_slot_[primary_slot] != nullptr;
-  }
+  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots && (paint_by_slot_[slot] != nullptr || native_by_slot_[slot] != nullptr); }
+  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots && native_by_slot_[slot] != nullptr; }
+  [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept { return primary_slot < kMaxBatchTableSlots && native_by_slot_[primary_slot] != nullptr; }
 
   /// True when a tag transition crosses a `NativeViewComponent` slot boundary or changes subtag
   /// (attaching/detaching `PaintComponent`s preserves the existing host view).
@@ -267,20 +302,22 @@ class ComponentRegistry {
   void prepare_table(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, ResourceBinder& binder, ResourceLookup resources,
-                     PaintInvalidator invalidator) const {
+                     PaintInvalidator invalidator, bool full = false) const {
     const auto slot = static_cast<uint8_t>(table.slot());
     if (slot >= kMaxBatchTableSlots) return;
     if (PaintComp* p = paint_by_slot_[slot]) {
       p->prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
-                       invalidator);
+                       invalidator, full);
     }
     if (NativeComp* n = native_by_slot_[slot]) {
-      n->prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources);
+      n->prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                       full);
     }
   }
 
-  /// Paints registered `PaintComponent`s active on `node_id` for `layer`.
-  /// Fast path: plain nodes (`active_mask.empty()`) exit in 1 branch with zero lookups.
+  /// Paints registered `PaintComponent`s active on `node_id` for `layer` (realizing primary first,
+  /// then modifiers in registration order). Fast path: plain nodes exit in 1 branch; a single
+  /// active modifier dispatches via 1 `countr_zero` without scanning `modifier_order_`.
   bool paint_node(PaintContext& ctx, uint32_t node_id, uint8_t primary_slot, SlotMask128 active_mask, PaintLayer layer,
                   const NveLayoutRect& content_rect) const {
     if (active_mask.empty()) return false;
@@ -295,42 +332,60 @@ class ComponentRegistry {
     }
     const SlotMask128 mods = active & modifier_paint_mask_;
     if (mods.any()) {
-      mods.for_each_slot([&](uint8_t s) {
+      const bool single = mods.lo != 0u ? (mods.hi == 0u && (mods.lo & (mods.lo - 1u)) == 0u)
+                                        : ((mods.hi & (mods.hi - 1u)) == 0u);
+      if (single) {
+        const uint8_t s = mods.lo != 0u ? static_cast<uint8_t>(std::countr_zero(mods.lo))
+                                        : static_cast<uint8_t>(64u + static_cast<uint32_t>(std::countr_zero(mods.hi)));
         if (s != primary_slot) {
-          if (PaintComp* p = paint_by_slot_[s]) {
-            drawn = p->paint(ctx, node_id, content_rect) || drawn;
+          if (PaintComp* p = paint_by_slot_[s]) drawn = p->paint(ctx, node_id, content_rect) || drawn;
+        }
+      } else {
+        for (uint8_t i = 0u; i < modifier_count_; ++i) {
+          const uint8_t s = modifier_order_[i];
+          if (s != primary_slot && mods.test(s)) {
+            if (PaintComp* p = paint_by_slot_[s]) drawn = p->paint(ctx, node_id, content_rect) || drawn;
           }
         }
-      });
+      }
     }
     return drawn;
   }
 
   /// Cold-path lookup by table key (diagnostics/tests).
-  [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept {
-    for (const auto& p : paint_plugins_) {
-      if (p->table_key() == key) return p.get();
-    }
-    return nullptr;
-  }
-
-  void clear_plugins() noexcept {
-    for (auto& p : paint_plugins_) p->clear();
-    for (auto& n : native_plugins_) n->clear();
-  }
-
-  void prune_paint_resources() noexcept {
-    for (auto& p : paint_plugins_) p->prune_resources();
-  }
+  [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept { return find_in(paint_plugins_, key); }
+  [[nodiscard]] NativeComp* find_native_by_key(uint64_t key) const noexcept { return find_in(native_plugins_, key); }
+  template <class Fn>
+  void for_each_native(Fn&& fn) const { for (const auto& n : native_plugins_) fn(*n); }
+  void clear_plugins() noexcept { for (auto& p : paint_plugins_) p->clear(); for (auto& n : native_plugins_) n->clear(); }
+  void prune_resources() noexcept { for (auto& p : paint_plugins_) p->prune_resources(); for (auto& n : native_plugins_) n->prune_resources(); }
 
   void reset_binding() noexcept {
     bound_epoch_ = kNoEpoch;
     bound_table_count_ = 0u;
+    bound_layout_hash_ = 0u;
     reset_tables();
   }
 
  private:
   static constexpr uint32_t kNoEpoch = UINT32_MAX;
+
+  [[nodiscard]] static uint64_t table_layout_hash(const SceneReader& scene) noexcept {
+    uint64_t h = 0x9E3779B97F4A7C15ULL;
+    for (uint32_t i = 0u, n = scene.table_count(); i < n; ++i) {
+      if (const auto t = scene.table(i)) {
+        const uint64_t pair = t->key().value ^ (static_cast<uint64_t>(t->slot()) * 0xBF58476D1CE4E5B9ULL);
+        h ^= pair + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u);
+      }
+    }
+    return h;
+  }
+
+  template <class T>
+  static T* find_in(const std::vector<std::unique_ptr<T>>& list, uint64_t key) noexcept {
+    for (const auto& p : list) { if (p->table_key() == key) return p.get(); }
+    return nullptr;
+  }
 
   template <class T>
   bool register_into(std::vector<std::unique_ptr<T>>& list, std::unique_ptr<T> comp) {
@@ -347,23 +402,158 @@ class ComponentRegistry {
   void reset_tables() noexcept {
     paint_by_slot_.fill(nullptr);
     native_by_slot_.fill(nullptr);
-    paint_mask_ = realizing_paint_mask_ = modifier_paint_mask_ = paint_before_mask_ = paint_fg_mask_ = native_mask_ = {};
+    modifier_count_ = 0u;
+    paint_mask_ = realizing_paint_mask_ = modifier_paint_mask_ = paint_before_mask_ = paint_fg_mask_ =
+        native_mask_ = children_watch_mask_ = typo_watch_mask_ = {};
   }
 
   std::vector<std::unique_ptr<PaintComp>> paint_plugins_;
   std::vector<std::unique_ptr<NativeComp>> native_plugins_;
   std::array<PaintComp*, kMaxBatchTableSlots> paint_by_slot_{};
   std::array<NativeComp*, kMaxBatchTableSlots> native_by_slot_{};
+  std::array<uint8_t, kMaxBatchTableSlots> modifier_order_{};
+  uint8_t modifier_count_ = 0u;
   SlotMask128 paint_mask_{};
   SlotMask128 realizing_paint_mask_{};
   SlotMask128 modifier_paint_mask_{};
   SlotMask128 paint_before_mask_{};
   SlotMask128 paint_fg_mask_{};
   SlotMask128 native_mask_{};
+  SlotMask128 children_watch_mask_{};
+  SlotMask128 typo_watch_mask_{};
   uint32_t bound_epoch_ = kNoEpoch;
   uint32_t bound_table_count_ = 0u;
   uint64_t reg_gen_ = 0u;
   uint64_t bound_reg_gen_ = 0u;
+  uint64_t bound_layout_hash_ = 0u;
+};
+
+/// Shared CRTP `RetainedTree` batch-adapter base forwarding `ComponentRegistry` paint/native hooks
+/// (reused by GTK, Qt Widgets, Qt Quick, and Windows adapters).
+template <class Derived, class HandleT, class NativeHandle, class SyncCtx>
+struct ComponentBatchAdapterBase {
+  using Handle = HandleT;
+
+  void begin_sync(const SceneReader& scene, bool incremental) {
+    full_sync_ = !incremental;
+    auto& d = derived();
+    auto& pr = d.paint_registry();
+    auto& nr = d.native_registry();
+    pr.bind(scene, full_sync_);
+    if (static_cast<const void*>(&nr) != static_cast<const void*>(&pr)) nr.bind(scene, full_sync_);
+  }
+  void finish_sync() noexcept {}
+
+  [[nodiscard]] bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept {
+    return derived().native_registry().recreates_on_tag_change(old_tag, new_tag);
+  }
+  [[nodiscard]] bool handles_slot_batch(uint8_t slot) const noexcept {
+    return derived().native_registry().handles_slot_batch(slot);
+  }
+  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept {
+    return derived().native_registry().wants_table_sync(slot);
+  }
+  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
+    const auto& d = derived();
+    return d.paint_registry().wants_table_prepare(slot) || d.native_registry().wants_table_prepare(slot);
+  }
+  [[nodiscard]] bool has_children_watchers() const noexcept {
+    return derived().paint_registry().children_watch_mask().any();
+  }
+  [[nodiscard]] bool has_typography_watchers() const noexcept {
+    return derived().paint_registry().typo_watch_mask().any();
+  }
+  template <class Fn>
+  void for_each_children_watcher(const NveNodeRow& row, Fn&& fn) const {
+    (SlotMask128::from_row(row) & derived().paint_registry().children_watch_mask()).for_each_slot(fn);
+  }
+  template <class Fn>
+  void for_each_typography_watcher(const NveNodeRow& row, Fn&& fn) const {
+    (SlotMask128::from_row(row) & derived().paint_registry().typo_watch_mask()).for_each_slot(fn);
+  }
+
+  void prepare_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
+                     std::span<const uint32_t> dirty, std::span<const uint32_t> detached,
+                     std::span<const uint32_t> res_dirty, ResourceBinder& binder) {
+    auto& d = derived();
+    const auto slot = static_cast<uint8_t>(table.slot());
+    const auto res = ResourceLookup::from_guard(d.active_scene());
+    const PaintInvalidator inv{
+        [](void* ctx, uint32_t nid) noexcept { static_cast<Derived*>(ctx)->invalidate_paint_node(nid); }, &d};
+    auto& pr = d.paint_registry();
+    auto& nr = d.native_registry();
+    if (static_cast<const void*>(&nr) == static_cast<const void*>(&pr)) {
+      pr.prepare_table(scene, tables, table, dirty, detached, res_dirty, binder, res, inv, full_sync_);
+      return;
+    }
+    if (pr.wants_table_prepare(slot)) {
+      pr.prepare_table(scene, tables, table, dirty, detached, res_dirty, binder, res, inv, full_sync_);
+    }
+    if (nr.wants_table_prepare(slot)) {
+      nr.prepare_table(scene, tables, table, dirty, detached, res_dirty, binder, res, {}, full_sync_);
+    }
+  }
+
+  void mount_batch(const SceneReader& scene, const SceneTables& tables, uint8_t slot,
+                   std::span<MountItem<Handle>> items) {
+    auto& d = derived();
+    auto* native = d.native_registry().native_for_slot(slot);
+    if (native == nullptr || items.empty()) return;
+    std::vector<NativeHandle> handles(items.size(), NativeHandle{});
+    std::vector<MountItem<NativeHandle>> sub;
+    sub.reserve(items.size());
+    for (size_t i = 0u; i < items.size(); ++i) {
+      sub.push_back(MountItem<NativeHandle>{items[i].id, items[i].index, items[i].tag, &handles[i]});
+    }
+    SyncCtx ctx = d.sync_ctx();
+    native->mount_batch(ctx, scene, tables, sub);
+    for (size_t i = 0u; i < items.size(); ++i) {
+      *items[i].handle = d.adopt_mounted(items[i].id, slot, handles[i], native);
+      d.sync_node_chrome(scene, tables, *items[i].handle, items[i].index);
+    }
+  }
+
+  void unmount_batch(uint8_t slot, std::span<UnmountItem<Handle>> items) {
+    auto& d = derived();
+    auto* native = d.native_registry().native_for_slot(slot);
+    std::vector<UnmountItem<NativeHandle>> sub;
+    sub.reserve(items.size());
+    for (auto& it : items) {
+      if (it.handle != nullptr) {
+        sub.push_back(UnmountItem<NativeHandle>{it.id, it.index, it.tag, d.detach_unmounted(it.id, it.handle)});
+      }
+    }
+    if (native != nullptr && !sub.empty()) {
+      SyncCtx ctx = d.sync_ctx();
+      native->unmount_batch(ctx, sub);
+    }
+    for (auto& s : sub) d.release_unmounted(s.handle);
+  }
+
+  void sync_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
+                  std::span<const SyncItem<Handle>> items, std::span<const uint32_t> detached) {
+    auto& d = derived();
+    auto* native = d.native_registry().native_for_slot(static_cast<uint8_t>(table.slot()));
+    if (native == nullptr) return;
+    std::vector<SyncItem<NativeHandle>> sub;
+    sub.reserve(items.size());
+    for (const auto& it : items) {
+      if (it.handle != nullptr && *it.handle != nullptr) {
+        sub.push_back(SyncItem<NativeHandle>{it.id, it.index, it.tag, Derived::native_slot(*it.handle)});
+      }
+    }
+    SyncCtx ctx = d.sync_ctx();
+    native->sync_batch(ctx, scene, tables, table, sub, detached);
+  }
+
+  void release_unmounted(NativeHandle&) noexcept {}
+
+ protected:
+  bool full_sync_ = false;
+
+ private:
+  Derived& derived() noexcept { return *static_cast<Derived*>(this); }
+  const Derived& derived() const noexcept { return *static_cast<const Derived*>(this); }
 };
 
 }  // namespace nve::host

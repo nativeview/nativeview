@@ -2,8 +2,6 @@
 // API, and the scene-graph entry points (`updatePaintNode` -> NveQtSGBuilder.cpp).
 #include "NveQtQuickInternal.hpp"
 
-#include <nve/host/urls.hpp>
-
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
 
@@ -136,6 +134,7 @@ QPointF NveQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 void NveQtQuickItem::Impl::clear_views() {
   tree_.clear(adapter_);
   native_components_.clear_plugins();
+  native_components_.reset_binding();
   root_.children.clear();
   mark_children_dirty(root_);
   top_layers_.clear();
@@ -144,6 +143,7 @@ void NveQtQuickItem::Impl::clear_views() {
   focused_ = pressed_ = 0u;
   modal_focus_.clear();
   hovered_.clear();
+  focusable_facts_.clear();
   mark_dirty(root_);
 }
 
@@ -158,6 +158,10 @@ size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_) + tree_.moved();
   modal_focus_.update(tree_.top_layer(), focused_before);
+  if (const uint32_t n = scene.reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
+    focusable_facts_.resize(n);
+    for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  }
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
     const NveScrollOffset off = scene.reader().scroll_offset(v->id);
@@ -217,7 +221,7 @@ void NveQtQuickItem::Impl::Adapter::move(QuickNodeView*& v, const host::NodeGeom
     v->native_item->setPosition(host->origin_of(*v));
     v->native_item->setSize(v->local.size());
     if (auto* native = host->native_components_.native_for_slot(v->primary_slot)) {
-      QtQuickSyncContext ctx{host->owner_};
+      QtQuickSyncContext ctx{host->owner_, host};
       native->move(ctx, v->native_item, node);
     }
   }
@@ -362,28 +366,22 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
     v.last_requested_seq = 0u;
   }
 
-  const bool was_input = v.is_input;
-  v.is_input = node.kind == host::NodeKind::TextInput;
-  if (v.is_input || was_input) {
-    if (v.is_input) update_input(v, node);
-    repaint = true;
-  }
-
   v.interaction_events = node.interaction.events;
   v.wants_press = node.wants(NVE_INTERACTION_EVENT_PRESS);
   v.dom_id.assign(node.debug_id.id);
-  v.href.assign(node.href);
   v.disabled = node.interaction.disabled;
   v.tab_index = node.interaction.tab_index;
-  v.focusable = !v.disabled && (node.interaction.focusable || v.is_input ||
+  v.captures_text_keys = node.interaction.captures_text_keys;
+  const bool native_text = v.native_item != nullptr && native_components_.captures_text_keys(v.primary_slot, v.native_item);
+  const bool scene_focus = native_text || (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u);
+  v.focusable = !v.disabled && (scene_focus || node.interaction.focusable ||
                                 (v.tab_index.has_value() && *v.tab_index >= 0) ||
-                                v.wants_press || host::openable_link(v.href));
+                                v.wants_press);
   v.cursor = node.interaction.cursor;
   std::optional<host::AriaRelations> rels;
-  if (node.a11y.relations != 0u) {
-    rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
-  }
+  if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
+  if (scene_focus) sem.focusable = true;
   if (!v.synced || !(sem == v.sem)) {
     const NodeSemantics before = std::move(v.sem);
     v.sem = std::move(sem);
@@ -397,6 +395,14 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   }
 }
 
+void NveQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
+  QuickNodeView* v = find(node_id);
+  if (v == nullptr || !fn) return;
+  const NodeSemantics before = v->sem;
+  fn(v->sem);
+  if (v->synced && !(v->sem == before)) a11y_semantics_changed(*v, before);
+}
+
 void NveQtQuickItem::Impl::on_frame0_booted() {
   focused_ = 0u;
   pressed_ = 0u;
@@ -404,23 +410,6 @@ void NveQtQuickItem::Impl::on_frame0_booted() {
   top_layers_.clear();
   top_layers_dirty_ = true;
   root_.synced = false;
-}
-
-void NveQtQuickItem::Impl::update_input(QuickNodeView& v, const host::NodeData& node) {
-  QuickInput& in = v.input;
-  in.multiline = node.input.multiline;
-  in.secure = node.input.secure || node.input.input_kind == NVE_INPUT_KIND_PASSWORD;
-  in.read_only = node.input.read_only;
-  in.max_length = node.input.max_length;
-  in.placeholder = scene_string(node.input.placeholder);
-  v.paint.style = text_style(node.text_style);
-  if (in.composing || !in.preedit.isEmpty()) return;  // never clobber a live IME composition
-  const std::string shown = in.edit.toStdString();
-  if (in.control.app_published(node.input.value, shown)) {
-    const auto write = in.control.host_write();
-    in.edit = scene_string(node.input.value, in.multiline);
-    in.caret = static_cast<int>(in.edit.size());
-  }
 }
 
 // --- NveQtQuickItem ----------------------------------------------------------------------------
@@ -508,7 +497,11 @@ std::optional<NodeSemantics> NveQtQuickItem::accessibilityInfoForNodeId(uint32_t
 QString NveQtQuickItem::nodeText(uint32_t node_id) const {
   const QuickNodeView* v = impl_->find(node_id);
   if (v == nullptr) return {};
-  return v->is_input ? v->input.edit : v->paint.text;
+  if (v->native_item != nullptr) {
+    const QVariant prop = v->native_item->property("nveDisplayText");
+    if (prop.isValid()) return prop.toString();
+  }
+  return v->paint.text;
 }
 
 QPointF NveQtQuickItem::scrollOffsetForNode(uint32_t node_id) const {

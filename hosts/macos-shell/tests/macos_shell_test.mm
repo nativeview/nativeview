@@ -4,9 +4,13 @@
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
 // dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveApplePaintHostView`).
 #include "macos_test_support.hpp"
+#include "macos_image_scene_support.hpp"
+#import "NveAppleImagePlugin.h"
 #import "NveAppleKeyboardObserver.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSvgPlugin.h"
+#import "NveAppleTextInputPlugin.h"
+#import "NveMacInputField.h"
 
 extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_demo(uint32_t id) {
   return DemoApp::get_interface(id);
@@ -312,6 +316,8 @@ int main() {
 
     // 7. Core tables: secure text input, image with a11y, scroll document sizing.
     RCTNveMacComponentView *scene = make_view();
+    [scene registerTablePlugin:nve::image::apple::make_image_view_component()];
+    [scene registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
     CHECK([scene.nveHost submitNve2Frame:core_table_scene()]);
     NSView *input = [scene nativeViewForNodeId:2u];
     CHECK([input isKindOfClass:[NSSecureTextField class]]);
@@ -364,8 +370,7 @@ int main() {
       NSView *innerSv = [scene nveCreateNativeViewForNode:scrollNode];
       innerSv.frame = NSMakeRect(0.0, 0.0, 200.0, 120.0);
       [scene nveUpdateNativeView:innerSv
-                         forNode:scrollNode
-                           image:nil];
+                         forNode:scrollNode];
       [scene nveUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
       [outerDoc addSubview:innerSv];
       CGEventRef cgWheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, 40);
@@ -412,8 +417,8 @@ int main() {
         // 1. Opaque color persists through displayIfNeeded / updateLayer.
         bgScrollNode.style.background_rgba = 0xFF141820u;
         bgBoxNode.style.background_rgba = 0xFF141820u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svOpaque = samplePixel(30, 30);
         NSColor *boxOpaque = samplePixel(90, 30);
         CHECK(svOpaque != nil && boxOpaque != nil);
@@ -425,8 +430,8 @@ int main() {
         // 2. Semi-transparent color matches plain NSView (no double-blending with NSClipView).
         bgScrollNode.style.background_rgba = 0x80FFFFFFu;
         bgBoxNode.style.background_rgba = 0x80FFFFFFu;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svSemi = samplePixel(30, 30);
         NSColor *boxSemi = samplePixel(90, 30);
         CHECK(svSemi != nil && boxSemi != nil);
@@ -436,7 +441,7 @@ int main() {
 
         // 3. Clearing background_rgba to 0u renders transparent over the black backdrop.
         bgScrollNode.style.background_rgba = 0u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
         NSColor *svClear = samplePixel(30, 30);
         CHECK(svClear != nil && svClear.redComponent < 0.02 &&
               svClear.greenComponent < 0.02 && svClear.blueComponent < 0.02);
@@ -453,6 +458,7 @@ int main() {
     //     content follows a resized child and its moved sibling.
     {
       RCTNveMacComponentView *det = make_view();
+      [det registerTablePlugin:nve::image::apple::make_image_view_component()];
       __weak NSImage *weakImg8 = nil;
       @autoreleasepool {
         CHECK([det.nveHost submitNve2Frame:detach_scene(1u)]);
@@ -618,7 +624,7 @@ int main() {
     // 7d. Track 1B-1d uniform 64-byte `NveEvent` bridge: interaction, text, scroll, key, and custom `NveBinValue`.
     {
       nve::host::OwnedEvents evs;
-      CHECK(evs.push_text_change(7u, 2u, 100u, "hello"));
+      CHECK(evs.push_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, 7u, 2u, 100u, NVE_TEXT_INPUT_EVENT_CHANGE, "hello"));
       CHECK(evs.push_scroll(7u, 4u, 200u, 10.0f, 20.0f, 300.0f, 400.0f));
       CHECK(evs.push_key(7u, 2u, 300u, NVE_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
       nve::host::BinWriter bin;
@@ -630,8 +636,11 @@ int main() {
       const NveEventBatch batch = evs.batch();
       const auto span = nve::host::batch_events(batch);
       CHECK(span.size() == 4u);
-      CHECK([nve::apple::event_name(span[0], batch) isEqualToString:@"textChange"]);
-      CHECK([nve::apple::payload_dictionary_from_event(span[0], batch)[@"text"] isEqualToString:@"hello"]);
+      CHECK([nve::apple::event_name(span[0], batch) isEqualToString:@"tableEvent"]);
+      NSDictionary<NSString *, id> *textDict = nve::apple::payload_dictionary_from_event(span[0], batch);
+      CHECK([textDict[@"table"] isEqual:@(NVE_TABLE_TEXT_INPUT_KEY)]);
+      CHECK([textDict[@"event"] isEqual:@(NVE_TEXT_INPUT_EVENT_CHANGE)]);
+      CHECK([textDict[@"text"] isEqualToString:@"hello"]);
       CHECK([nve::apple::event_name(span[1], batch) isEqualToString:@"scroll"]);
       CHECK([nve::apple::payload_dictionary_from_event(span[1], batch)[@"height"] isEqual:@400.0f]);
       CHECK([nve::apple::event_name(span[2], batch) isEqualToString:@"keyDown"]);
@@ -648,11 +657,11 @@ int main() {
       const Key64 kDrawListKind = Key64::of("nve.res.draw_list");
       // `[1, 1, 0]` = valid DrawList([Clear(0)]) and valid ImageSrc::EncodedBytes([0]).
       const std::vector<uint8_t> colliding = {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
-      const std::vector<uint8_t> valid_png_src = nve::host::encode_image_url(png_data_uri(4));
-      auto slot = [](uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); };
+      const std::vector<uint8_t> valid_png_src = nve::image::encode_image_url(png_data_uri(4));
       auto make_img_scene = [&](Key64 kind, std::vector<uint8_t> payload, bool with_draw_holders) -> NSData * {
         Nve2FrameBuilder b(1u);
         b.declare_core_tables();
+        declare_image_table(b);
         constexpr uint8_t kHolderSlot = 30u;
         const std::array<uint32_t, 1> holder_def = {0u};
         const std::array<uint8_t, 1> holder_fx = {0u};
@@ -666,7 +675,7 @@ int main() {
         b.define_resource(9u, kind, payload);
         std::array<uint32_t, NVE_TABLE_IMAGE_WORDS> img{};
         std::copy(std::begin(NVE_TABLE_IMAGE_DEFAULTS), std::end(NVE_TABLE_IMAGE_DEFAULTS), img.begin());
-        b.patch(slot(NVE_TABLE_IMAGE_KEY), 2u, set_field(img, NVE_TABLE_IMAGE_SRC, 9u), img);
+        b.patch(kImageWireSlot, 2u, set_field(img, NVE_TABLE_IMAGE_SRC, 9u), img);
         if (with_draw_holders) {
           b.define_resource(10u, kDrawListKind, colliding);
           b.define_resource(11u, kDrawListKind, valid_png_src);
@@ -680,25 +689,44 @@ int main() {
         const std::vector<uint8_t> frame = b.finish();
         return [NSData dataWithBytes:frame.data() length:frame.size()];
       };
-      // Rust `WireDecoder` rejects binding a `kDrawListKind` resource directly to `nve.image.src`.
-      RCTNveMacComponentView *v_wire = make_view();
-      CHECK(![v_wire.nveHost submitNve2Frame:make_img_scene(kDrawListKind, colliding, false)]);
+      // Rust `WireDecoder` rejects binding a `kDrawListKind` resource directly to a core typed resource word.
+      {
+        Nve2FrameBuilder b(1u);
+        b.declare_core_tables().create_nodes({1u, 2u});
+        b.define_resource(9u, kDrawListKind, colliding);
+        std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis{};
+        std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis.begin());
+        b.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 2u,
+                set_field(vis, NVE_TABLE_VISUAL_BOX_SHADOWS, 9u), vis);
+        b.set_children(1u, {2u});
+        const std::vector<uint8_t> bad = b.finish();
+        RCTNveMacComponentView *v_wire = make_view();
+        CHECK(![v_wire.nveHost submitNve2Frame:[NSData dataWithBytes:bad.data() length:bad.size()]]);
+      }
+      // Host-side plugin lookup enforces `expectedKind` on dynamically declared `nve.image` tables too.
+      {
+        RCTNveMacComponentView *v_mismatch = make_view();
+        [v_mismatch registerTablePlugin:nve::image::apple::make_image_view_component()];
+        CHECK([v_mismatch.nveHost submitNve2Frame:make_img_scene(kDrawListKind, colliding, false)]);
+        CHECK(((NveAppleImageView *)[v_mismatch nativeViewForNodeId:2u]).image == nil);
+      }
       // Host-side lookup enforces `expectedKind` on live runtime resources (colliding `[1, 1, 0]` and PNG bytes).
       RCTNveMacComponentView *v1 = make_view();
-      CHECK([v1.nveHost submitNve2Frame:make_img_scene(nve::host::kImageSrcKind, valid_png_src, true)]);
+      [v1 registerTablePlugin:nve::image::apple::make_image_view_component()];
+      CHECK([v1.nveHost submitNve2Frame:make_img_scene(nve::image::kImageSrcKind, valid_png_src, true)]);
       CHECK(((NveAppleImageView *)[v1 nativeViewForNodeId:2u]).image != nil);
-      CHECK([v1.nveHost resourceBytesForId:9u expectedKind:nve::host::kImageSrcKind.value] != nil);
+      CHECK([v1.nveHost resourceBytesForId:9u expectedKind:nve::image::kImageSrcKind.value] != nil);
       CHECK([v1.nveHost resourceBytesForId:9u expectedKind:kDrawListKind.value] == nil);
       NSData *draw10 = [v1.nveHost resourceBytesForId:10u expectedKind:kDrawListKind.value];
       CHECK(draw10 != nil && draw10.length == colliding.size());
-      CHECK([v1.nveHost resourceBytesForId:10u expectedKind:nve::host::kImageSrcKind.value] == nil);
+      CHECK([v1.nveHost resourceBytesForId:10u expectedKind:nve::image::kImageSrcKind.value] == nil);
       CHECK([v1.nveHost resourceBytesForId:11u expectedKind:kDrawListKind.value] != nil);
-      CHECK([v1.nveHost resourceBytesForId:11u expectedKind:nve::host::kImageSrcKind.value] == nil);
+      CHECK([v1.nveHost resourceBytesForId:11u expectedKind:nve::image::kImageSrcKind.value] == nil);
       // Direct `NveAppleSceneReconciler` check: requests `kImageSrcKind`, rejects mismatched kind.
       {
         auto sess = nve::host::RuntimeSession::create(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
         CHECK(sess.has_value());
-        NSData *f = make_img_scene(nve::host::kImageSrcKind, valid_png_src, false);
+        NSData *f = make_img_scene(nve::image::kImageSrcKind, valid_png_src, false);
         CHECK(sess->submit_nve2(std::span<const uint8_t>(static_cast<const uint8_t *>(f.bytes), f.length)) == NVE_RUNTIME_OK);
         __block uint64_t seen_kind = 0u;
         RCTNveMacComponentView *adapter = make_view();
@@ -710,16 +738,18 @@ int main() {
                     if (rid != 9u || expectedKind != kDrawListKind.value) return nil;
                     return [NSData dataWithBytes:valid_png_src.data() length:valid_png_src.size()];
                   }];
+        [rec registerTablePlugin:nve::image::apple::make_image_view_component()];
         auto guard = sess->acquire_scene();
         CHECK(guard.has_value());
         [rec syncFromScene:guard->reader()];
-        CHECK(seen_kind == nve::host::kImageSrcKind.value);
+        CHECK(seen_kind == nve::image::kImageSrcKind.value);
         NveAppleImageView *iv = (NveAppleImageView *)[rec nativeViewForNodeId:2u];
         CHECK([iv isKindOfClass:[NveAppleImageView class]] && iv.image == nil);
       }
       // Empty `EncodedBytes` (`[1, 0]`) under `kImageSrcKind` yields nil and never hits URL cache.
       RCTNveMacComponentView *v4 = make_view();
-      CHECK([v4.nveHost submitNve2Frame:make_img_scene(nve::host::kImageSrcKind, nve::host::encode_image_bytes({}), false)]);
+      [v4 registerTablePlugin:nve::image::apple::make_image_view_component()];
+      CHECK([v4.nveHost submitNve2Frame:make_img_scene(nve::image::kImageSrcKind, nve::image::encode_image_bytes({}), false)]);
       CHECK(((NveAppleImageView *)[v4 nativeViewForNodeId:2u]).image == nil);
     }
 
@@ -747,6 +777,7 @@ int main() {
       if (dylib == nullptr || *dylib == '\0') continue;
       RCTNveMacComponentView *real = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
       [real registerTablePlugin:nve::svg::apple::make_svg_paint_component()];
+      [real registerTablePlugin:nve::image::apple::make_image_view_component()];
       CHECK([real loadNveDylibAtPath:@(dylib) surfaceId:11u error:&err]);
       // Async apps (Dioxus tasks) render after a runtime wake, delivered through the main queue.
       for (int i = 0; i < 200 && real.nveNodeCount <= 10u; ++i) {

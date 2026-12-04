@@ -17,6 +17,56 @@ using namespace nve::qt::test;
 namespace fixture = nve::svg::fixture;
 namespace h = nve::host;
 
+void test_foreground_paint_layer_above_children() {
+  constexpr uint32_t kParent = 2u, kChild = 3u;
+  static constexpr uint32_t kFgDefaults[1] = {0u};
+  static constexpr uint8_t kFgEffects[1] = {0x02u};
+  static constexpr char kFgName[] = "nve.test.qt_fg_overlay";
+  static constexpr NveTableDesc kFgDesc = {
+      h::xxh64(kFgName), h::xxh64("schema:nve.test.qt_fg_overlay:v1"), kFgName,
+      static_cast<uint32_t>(sizeof(kFgName) - 1u), 1u, 1u << 1u, 1u, 0u, 0u, 0u,
+      kFgDefaults, kFgEffects,
+  };
+  static constexpr h::FieldSpec kFgFlag = h::field(0u, 0u, 32u, NVE_FIELD_U32);
+  struct GreenFgComp final : QtPaintComponent {
+    uint64_t table_key() const noexcept override { return kFgDesc.key; }
+    h::PaintLayer paint_layer() const noexcept override { return h::PaintLayer::Foreground; }
+    bool is_modifier() const noexcept override { return true; }
+    void prepare_batch(const h::SceneReader&, const h::SceneTables&, const h::TableReader&,
+                       std::span<const uint32_t> dirty, std::span<const uint32_t>, std::span<const uint32_t>,
+                       h::ResourceBinder&, h::ResourceLookup, h::PaintInvalidator inv, bool) override {
+      for (uint32_t nid : dirty) inv.invalidate(nid);
+    }
+    bool paint(QtPaintContext& ctx, uint32_t, const NveLayoutRect& r) override {
+      if (ctx.painter == nullptr) return false;
+      ctx.painter->fillRect(QRectF(0.0, 0.0, r.width, r.height), QColor(0, 255, 0));
+      return true;
+    }
+  };
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kParent);
+  size_node(w, kParent, 80.0f, 80.0f);
+  w.set(kParent, kFgDesc, kFgFlag, 1u);
+  w.create(kChild);
+  size_node(w, kChild, 80.0f, 80.0f);
+  w.set(kChild, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 0, 0));
+  const uint32_t p_kids[] = {kChild};
+  w.set_children(kParent, p_kids);
+  const uint32_t r_kids[] = {kParent};
+  w.set_children(1u, r_kids);
+
+  NveQtWidget widget;
+  NVE_CHECK(widget.host().register_paint_component(std::make_unique<GreenFgComp>()));
+  NVE_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
+  QWidget* parent_w = widget.nativeWidgetForNodeId(kParent);
+  NVE_CHECK(parent_w != nullptr);
+  const QImage img = render(parent_w);
+  const QColor px = img.pixelColor(40, 40);
+  NVE_CHECK(px.red() == 0 && px.green() == 255 && px.blue() == 0);  // green Foreground over red child
+}
+
 void test_svg_zero_plugin_noop() {
   constexpr uint32_t kSvg = 2u;
   const std::vector<uint8_t> bytes = fixture::picture_bytes();
@@ -132,6 +182,7 @@ void test_svg_nodes() {
 }  // namespace
 
 void nve_test_qt_svg() {
+  test_foreground_paint_layer_above_children();
   test_svg_zero_plugin_noop();
 #if NVE_MOD_SVG
   test_qpainter_fixture();

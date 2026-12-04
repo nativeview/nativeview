@@ -4,6 +4,7 @@
 // as a plain key (the runtime's close request, never a host close), and pointer-down light
 // dismiss (modal swallows, popover lets through, anchor excluded).
 #include "gtk_test_helpers.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <gdk/gdkkeysyms.h>
 
@@ -45,6 +46,7 @@ void test_top_layer_contract() {
   ScriptedApp app;
   S::mount(app.w);
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* window = present(host, 640, 420);
   flush(host);
@@ -126,6 +128,7 @@ void test_modal_focus_contract() {
   S::mount(app.w);
   S::mount_nested(app.w);
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* window = present(host, 640, 420);
   flush(host);

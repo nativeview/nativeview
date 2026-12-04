@@ -10,7 +10,7 @@ pub mod variants;
 use core::fmt::Write as _;
 
 use nve_abi::Xxh64Hasher;
-use nve_tables::tables::{StreamBoundary, TextContent, TextInput};
+use nve_tables::tables::TextContent;
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NVE_BASE_RESET_CSS};
@@ -22,7 +22,7 @@ use crate::html::{
 use crate::ssr_stream::{AncestorTag, StreamShellState};
 use crate::streaming::StreamingError;
 use crate::stylesheet::StyleSheetCache;
-use crate::table_system::write_core_ssr_attrs;
+use crate::table_system::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
 use crate::WebBackend;
 
 /// Output produced by [`WebBackend::render_ssr`].
@@ -221,7 +221,7 @@ impl WebBackend {
         let active = registry.active_mask(store, id);
         let (tag, _ns) = registry.resolve_tag_with_active(store, id, active);
         let wrapped_in_slot = match stream.as_deref_mut() {
-            Some(state) => state.open_slot(store, id, out)?,
+            Some(state) => state.open_slot(registry, store, id, out)?,
             None => false,
         };
         let resolved = sheet.resolve_node_with_active(store, id, registry, active);
@@ -252,17 +252,21 @@ impl WebBackend {
             write_attr("style", &inline, out);
         }
 
-        // Core table attributes: DebugId, StreamBoundary, Link, Image, TextInput, Accessibility, Interaction
+        // Plugin attributes (`WebTableRegistry`), emitted before core attrs so `effective_tab_index`
+        // sees plugin-supplied `href="..."` on `<a>` with zero module coupling.
         let id_scope = self.id_scope.as_deref();
-        write_core_ssr_attrs(store, id, tag, id_scope, out);
-
-        // Plugin attributes (`WebTableRegistry`)
+        let plugin_attrs_start = out.len();
         let attrs_mask = active & registry.ssr_attrs_mask();
         if attrs_mask != 0 {
             registry.for_each_in_mask(attrs_mask, |sys| {
                 sys.write_ssr_attrs(store, id, id_scope, out);
             });
         }
+        let has_href = tag.eq_ignore_ascii_case("a")
+            && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
+
+        // Core table attributes: DebugId, Accessibility, Interaction
+        write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
         // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nve-html-hash="<xxh64>"`.
         let void_tag = is_void_html_tag(tag);
         let mut plugin_inner = String::new();
@@ -284,14 +288,18 @@ impl WebBackend {
             if let Some(state) = stream.as_deref_mut() {
                 state.ancestor_tags.push(AncestorTag {
                     tag,
-                    is_suspense_wrapper: store.try_row::<StreamBoundary>(id).is_some_and(|b| !b.suspense().is_empty()),
+                    is_suspense_wrapper: registry.is_ssr_stream_wrapper(store, id),
                 });
             }
+            let text_mask = active & registry.ssr_text_mask();
+            let wrote_text = !suppressed_children
+                && text_mask != 0
+                && registry
+                    .find_map_in_mask(text_mask, |sys| sys.write_ssr_text(store, id, out).then_some(()))
+                    .is_some();
             if suppressed_children {
                 out.push_str(&plugin_inner);
-            } else if let Some(ti) = store.try_row::<TextInput>(id) && ti.multiline() {
-                if !ti.value().is_empty() { push_text_escaped(ti.value(), out); }
-            } else {
+            } else if !wrote_text {
                 if let Some(tc) = store.try_row::<TextContent>(id) && !tc.text().is_empty() {
                     push_text_escaped(tc.text(), out);
                 }

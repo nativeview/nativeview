@@ -31,7 +31,7 @@ void set_options(Nve2Writer& w, uint32_t id, uint32_t options) {
   CHECK(w.set(id, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, options));
 }
 
-/// ROOT(1) -> card(2, 120x100) -> [btn(3, debug id "trigger"), ov(4, closed modal) -> [input(5)]]
+/// ROOT(1) -> card(2, 120x100) -> [btn(3, debug id "trigger"), ov(4, closed modal) -> [label(5)]]
 void mount(Harness& h) {
   Nve2Writer& w = h.w;
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
@@ -46,7 +46,7 @@ void mount(Harness& h) {
   set_options(w, 4u, NVE_OVERLAY_FLAGS_BACKDROP_SCRIM);
   w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(120.0f));
   w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(32.0f));
-  w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hello");
+  w.set_str(5u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello");
   w.set_children(4u, std::vector<uint32_t>{5u});
   w.set_children(2u, std::vector<uint32_t>{3u, 4u});
   w.set_children(1u, std::vector<uint32_t>{2u});
@@ -109,20 +109,20 @@ void test_keep_alive_close_and_reopen() {
   (void)h.sync();
   CHECK(h.rec.layers.empty() && h.tree.top_layer().empty());
   CHECK(h.rec.destroys == destroys && h.rec.creates == creates);
-  CHECK(h.rec.views.count(4u) == 1u && h.rec.views[5u].value == "hello");
+  CHECK(h.rec.views.count(4u) == 1u && h.rec.views[5u].text == "hello");
   CHECK((h.rec.views[2u].children == std::vector<uint32_t>{3u, 4u}) && h.rec.views[4u].hidden);
 
   // Edits while closed still reach the kept-alive views.
-  h.w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "edited");
+  h.w.set_str(5u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "edited");
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(h.rec.views[5u].value == "edited");
+  CHECK(h.rec.views[5u].text == "edited");
 
   // Reopen: the same views come back.
   set_options(h.w, 4u, NVE_OVERLAY_FLAGS_OPEN);
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(h.rec.creates == creates && h.rec.layers.size() == 1u && h.rec.views[5u].value == "edited");
+  CHECK(h.rec.creates == creates && h.rec.layers.size() == 1u && h.rec.views[5u].text == "edited");
   CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
 
   // Unmounting the overlay in the store destroys it.

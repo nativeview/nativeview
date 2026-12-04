@@ -274,7 +274,13 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
                 (i % 800) as f32 + 0.25,
             ),
             1 => batch.push_scroll(SurfaceId::ROOT, node_id, ts, 0.0, i as f32 * 12.0, 393.0, 4800.0),
-            2 => batch.push_text_change(SurfaceId::ROOT, node_id, ts, &format!("query-{i}")),
+            2 => nve_text_input::TextInputEventBufExt::push_text_change(
+                &mut batch,
+                SurfaceId::ROOT,
+                node_id,
+                ts,
+                &format!("query-{i}"),
+            ),
             _ => batch.push_table_event(
                 gesture_table,
                 SurfaceId::ROOT,

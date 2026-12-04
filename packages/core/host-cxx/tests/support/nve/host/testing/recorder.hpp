@@ -25,8 +25,7 @@ struct Recorder {
     TextStyle style;
     NveLayoutRect local{};
     uint32_t background = 0u;
-    uint32_t image_src = 0u;
-    std::string value;
+    uint32_t relations = 0u;
     std::string label;
     std::string family;  // owned copy: the scene's text slab moves between frames
     std::vector<uint32_t> children;
@@ -59,8 +58,7 @@ struct Recorder {
     h->style.font_family = {};  // do not keep a view into the scene
     h->local = n.local;
     h->background = n.visual.background;
-    h->image_src = n.image.src;
-    h->value = std::string(n.input.value);
+    h->relations = n.a11y.relations;
     h->label = std::string(n.a11y.label);
     h->hidden = n.hidden();
     ++h->updates;

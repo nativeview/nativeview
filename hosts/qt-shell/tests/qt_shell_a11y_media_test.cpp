@@ -3,10 +3,12 @@
 // URL, invalid, LRU cache hits, fit, tint), box visuals (border, radius, opacity, outer / inset
 // shadows), inherited typography, visibility, z-index restacking, rounded clipping, and removal.
 #include "NveQtWidgetInternal.hpp"
+#include "nve_host_modules.generated.h"
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/core_resources.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
+#include <nve/image/image_source.hpp>
 
 #include <QAccessible>
 #include <QGraphicsOpacityEffect>
@@ -31,7 +33,7 @@ void a11y(h::Nve2Writer& w, uint32_t id, uint32_t role, std::string_view label) 
 
 void image(h::Nve2Writer& w, uint32_t id, uint32_t res, std::span<const uint8_t> src, std::string_view alt) {
   w.create(id);
-  w.define_resource(res, h::kImageSrcKind, src);
+  w.define_resource(res, nve::image::kImageSrcKind, src);
   w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
   if (!alt.empty()) (void)w.set_str(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_ALT, alt);
   size_node(w, id, 32.0f, 16.0f);
@@ -96,12 +98,12 @@ void test_a11y_images_and_visuals() {
   size_node(w, kSlider, 20.0f, 20.0f);
 
   const std::string url = data_url(png(2, 2, QColor(0, 255, 0)));
-  image(w, kImgUrl, 60u, h::encode_image_url(url), "Logo");
+  image(w, kImgUrl, 60u, nve::image::encode_image_url(url), "Logo");
   w.set(kImgUrl, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, NVE_IMAGE_FIT_CONTAIN);
-  image(w, kImgBytes, 61u, h::encode_image_bytes(red), "");
-  image(w, kImgFile, 62u, h::encode_image_url("file://" + tmp), "");
-  image(w, kImgBad, 63u, h::encode_image_url("data:image/png;base64,AAAA"), "");
-  image(w, kImgTint, 64u, h::encode_image_bytes(red), "");
+  image(w, kImgBytes, 61u, nve::image::encode_image_bytes(red), "");
+  image(w, kImgFile, 62u, nve::image::encode_image_url("file://" + tmp), "");
+  image(w, kImgBad, 63u, nve::image::encode_image_url("data:image/png;base64,AAAA"), "");
+  image(w, kImgTint, 64u, nve::image::encode_image_bytes(red), "");
   w.set(kImgTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 0, 255));
   text_node(w, kHidden, "hidden");
   w.set(kHidden, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_VISIBILITY, NVE_VISIBILITY_HIDDEN);
@@ -136,6 +138,7 @@ void test_a11y_images_and_visuals() {
 
   NveQtWidget widget(QtHostConfig{.width = 300.0f, .height = 600.0f});
   QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(widget.viewCount() == 15u);
   widget.show();
@@ -235,25 +238,32 @@ void test_a11y_images_and_visuals() {
   const QImage clip_img = render(widget.nativeWidgetForNodeId(kClip));
   NVE_CHECK(same_rgb(clip_img.pixelColor(20, 20), 255, 128, 0) && clip_img.pixelColor(1, 1).alpha() == 0);
 
-  // --- Images: decode, fit, tint, cache.
+  // --- Images: decode, fit, tint, cache (`nve::image_qt` PaintComponent plugin).
+#if NVE_MOD_IMAGE
   const auto img_of = [&](uint32_t id) { return dynamic_cast<NveQtNodeWidget*>(widget.nativeWidgetForNodeId(id)); };
-  NVE_CHECK(img_of(kImgUrl)->content() == NodeContent::Image && img_of(kImgUrl)->image().width() == 2);
-  NVE_CHECK(img_of(kImgUrl)->fit() == NVE_IMAGE_FIT_CONTAIN && img_of(kImgBytes)->fit() == NVE_IMAGE_FIT_COVER);
-  NVE_CHECK(img_of(kImgBytes)->image().width() == 4 && img_of(kImgFile)->image().height() == 3);
-  NVE_CHECK(img_of(kImgBad)->image().isNull());
-  NVE_CHECK(same_rgb(img_of(kImgTint)->image().pixelColor(1, 1), 0, 0, 255));
+  auto* img_comp = dynamic_cast<const nve::image_qt::QtImagePaintComponent*>(
+      host.paint_components().find_paint_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_CHECK(img_comp != nullptr);
+  NVE_CHECK(img_comp->resolved_image_for(kImgUrl).width() == 2);
+  NVE_CHECK(img_comp->entry_for(kImgUrl)->fit == NVE_IMAGE_FIT_CONTAIN &&
+            img_comp->entry_for(kImgBytes)->fit == NVE_IMAGE_FIT_COVER);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBytes).width() == 4 &&
+            img_comp->resolved_image_for(kImgFile).height() == 3);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBad).isNull());
+  NVE_CHECK(same_rgb(img_comp->resolved_image_for(kImgTint).pixelColor(1, 1), 0, 0, 255));
   // Contain: 2x2 into 32x16 is centred 16x16; cover fills the box.
   const QImage url_px = render(img_of(kImgUrl));
   NVE_CHECK(url_px.pixelColor(2, 8).alpha() == 0 && same_rgb(url_px.pixelColor(16, 8), 0, 255, 0));
   NVE_CHECK(same_rgb(render(img_of(kImgBytes)).pixelColor(1, 1), 255, 0, 0));
   // url, red bytes, file, bad (not cached) and the tint (same red bytes: a hit).
-  NVE_CHECK(host.images().size() == 3u && host.images().hits() == 1u && host.images().misses() == 4u);
+  NVE_CHECK(img_comp->cache().size() == 3u && img_comp->cache().hits() == 1u && img_comp->cache().misses() == 4u);
   // The same bytes under another resource id hit the cache; unchanged images are not re-resolved.
-  w.define_resource(65u, h::kImageSrcKind, h::encode_image_bytes(red));
+  w.define_resource(65u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(red));
   w.set(kImgBad, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 65u);
   flush(host);
-  NVE_CHECK(img_of(kImgBad)->image().cacheKey() == img_of(kImgBytes)->image().cacheKey());
-  NVE_CHECK(host.images().hits() == 2u && host.images().misses() == 4u);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBad).cacheKey() == img_comp->resolved_image_for(kImgBytes).cacheKey());
+  NVE_CHECK(img_comp->cache().hits() == 2u && img_comp->cache().misses() == 4u);
+#endif
 
   // --- Removal drops the widget.
   w.remove(kImgFile);
@@ -265,10 +275,11 @@ void test_a11y_images_and_visuals() {
   widget.hide();
 }
 
-/// Local image and link policy (`host::local_image_path` / `openable_link`): a readable local file
-/// decodes by path or `file:` URL (percent-encoded too); remote, UNC, and percent-encoded UNC
-/// `file:` URLs never reach the filesystem; links open only for http(s) / mailto.
+/// Local image policy (`host::local_file_path`): a readable local file decodes by path or `file:`
+/// URL (percent-encoded too); remote, UNC, and percent-encoded UNC `file:` URLs never reach the
+/// filesystem.
 void test_url_policy() {
+#if NVE_MOD_IMAGE
   const nve::host::testing::ScratchDir scratch("nve-qt-url");
   const std::string tmp = scratch.file("a b.png");
   const std::vector<uint8_t> red = png(2, 2, QColor(255, 0, 0));
@@ -276,7 +287,9 @@ void test_url_policy() {
     std::ofstream out(tmp, std::ios::binary);
     out.write(reinterpret_cast<const char*>(red.data()), static_cast<std::streamsize>(red.size()));
   }
-  const auto decodes = [](const std::string& url) { return !decode_image(h::ImageSource::from_url(url)).isNull(); };
+  const auto decodes = [](const std::string& url) {
+    return !nve::image_qt::decode_image(nve::image::ImageSource::from_url(url)).isNull();
+  };
   std::string encoded = tmp;
   encoded.replace(encoded.find(' '), 1u, "%20");
   NVE_CHECK(decodes(tmp) && decodes("file://" + encoded) && decodes("FILE://localhost" + encoded));
@@ -285,10 +298,9 @@ void test_url_policy() {
                           "https://example.com/a.png", "file:///tmp/%00a.png"}) {
     NVE_CHECK(!decodes(url));
   }
+#endif
   NveQtWidget widget(QtHostConfig{.width = 100.0f, .height = 100.0f});
-  for (const char* href : {"file:///etc/passwd", "javascript:alert(1)", "/etc/passwd", "nve-custom://x", ""}) {
-    NVE_CHECK(!widget.host().activate(1u, false, href, 0.0f, 0.0f));
-  }
+  NVE_CHECK(!widget.host().activate(1u, false, 0.0f, 0.0f));
 }
 
 void test_a11y_relations_live_modal_keys_and_frame0() {
@@ -408,10 +420,153 @@ void test_a11y_relations_live_modal_keys_and_frame0() {
   widget.hide();
 }
 
+#if NVE_MOD_IMAGE
+void test_qt_image_sampling_fit_dpr_and_prune() {
+  // 2x1 PNG: left pixel pure red, right pixel pure blue.
+  auto make_split_png = [](int w, int h) {
+    QImage img(w, h, QImage::Format_ARGB32);
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        img.setPixelColor(x, y, x < w / 2 ? QColor(255, 0, 0) : QColor(0, 0, 255));
+      }
+    }
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return std::vector<uint8_t>(out.begin(), out.end());
+  };
+
+  constexpr uint32_t kCol = 2u, kNearest = 3u, kLinear = 4u, kFill = 5u, kNone = 6u,
+                     kScaleSmall = 7u, kScaleLarge = 8u;
+  const auto split2x1 = make_split_png(2, 1);
+  const auto green4x2 = png(4, 2, QColor(0, 255, 0));
+  const auto green40x20 = png(40, 20, QColor(0, 255, 0));
+
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kCol);
+  w.set(kCol, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_ALIGN_ITEMS, NVE_ALIGN_ITEMS_FLEX_START);
+
+  auto add_img = [&](uint32_t id, uint32_t res, const std::vector<uint8_t>& bytes, float bw,
+                     float bh, uint32_t fit, uint32_t sampling) {
+    w.create(id);
+    w.define_resource(res, nve::image::kImageSrcKind, nve::image::encode_image_bytes(bytes));
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, fit);
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SAMPLING, sampling);
+    size_node(w, id, bw, bh);
+  };
+
+  add_img(kNearest, 100u, split2x1, 20.0f, 10.0f, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(kLinear, 101u, split2x1, 20.0f, 10.0f, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_LINEAR);
+  add_img(kFill, 102u, green4x2, 20.0f, 20.0f, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(kNone, 103u, green4x2, 20.0f, 20.0f, NVE_IMAGE_FIT_NONE, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(kScaleSmall, 104u, green4x2, 20.0f, 20.0f, NVE_IMAGE_FIT_SCALE_DOWN,
+          NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(kScaleLarge, 105u, green40x20, 20.0f, 20.0f, NVE_IMAGE_FIT_SCALE_DOWN,
+          NVE_IMAGE_SAMPLING_NEAREST);
+
+  const uint32_t kids[] = {kNearest, kLinear, kFill, kNone, kScaleSmall, kScaleLarge};
+  w.set_children(kCol, kids);
+  const uint32_t root_kids[] = {kCol};
+  w.set_children(1u, root_kids);
+
+  NveQtWidget widget(QtHostConfig{.width = 200.0f, .height = 200.0f});
+  QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+
+  // NEAREST keeps crisp red/blue seam at x=9/x=10; LINEAR blends across the center seam.
+  const QImage near_px = render(widget.nativeWidgetForNodeId(kNearest));
+  const QImage lin_px = render(widget.nativeWidgetForNodeId(kLinear));
+  NVE_CHECK(same_rgb(near_px.pixelColor(9, 5), 255, 0, 0) &&
+            same_rgb(near_px.pixelColor(10, 5), 0, 0, 255));
+  const QColor blend_l = lin_px.pixelColor(9, 5);
+  const QColor blend_r = lin_px.pixelColor(10, 5);
+  NVE_CHECK((blend_l.red() > 20 && blend_l.blue() > 20) ||
+            (blend_r.red() > 20 && blend_r.blue() > 20));
+
+  // FILL covers the entire 20x20 box; NONE centers 4x2 inside 20x20 (corners transparent).
+  const QImage fill_px = render(widget.nativeWidgetForNodeId(kFill));
+  NVE_CHECK(same_rgb(fill_px.pixelColor(1, 1), 0, 255, 0) &&
+            same_rgb(fill_px.pixelColor(18, 18), 0, 255, 0));
+  const QImage none_px = render(widget.nativeWidgetForNodeId(kNone));
+  NVE_CHECK(none_px.pixelColor(1, 1).alpha() == 0 &&
+            same_rgb(none_px.pixelColor(10, 10), 0, 255, 0));
+
+  // SCALE_DOWN: smaller than box behaves like NONE; larger than box behaves like CONTAIN (20x10).
+  const QImage sd_small = render(widget.nativeWidgetForNodeId(kScaleSmall));
+  NVE_CHECK(sd_small.pixelColor(1, 1).alpha() == 0 && sd_small.pixelColor(4, 10).alpha() == 0 &&
+            same_rgb(sd_small.pixelColor(10, 10), 0, 255, 0));
+  const QImage sd_large = render(widget.nativeWidgetForNodeId(kScaleLarge));
+  NVE_CHECK(sd_large.pixelColor(10, 1).alpha() == 0 &&
+            same_rgb(sd_large.pixelColor(1, 10), 0, 255, 0) &&
+            same_rgb(sd_large.pixelColor(18, 10), 0, 255, 0));
+
+  // Odd-size fractional DPR (`3x3 @ 2x`, `1x1 @ 2x`): `image_fit_rects` keeps `src` strictly in
+  // bounds without rounding overflow, rejects non-finite / > UINT32_MAX sizes, and `paint_image`
+  // renders cleanly across all fit modes.
+  for (const uint8_t fit : {NVE_IMAGE_FIT_COVER, NVE_IMAGE_FIT_CONTAIN, NVE_IMAGE_FIT_FILL,
+                            NVE_IMAGE_FIT_NONE, NVE_IMAGE_FIT_SCALE_DOWN}) {
+    QRectF dst, src;
+    NVE_CHECK(nve::image_qt::image_fit_rects(fit, QRectF(0, 0, 10, 10), QSizeF(1.5, 1.5), dst, src));
+    NVE_CHECK(src.left() >= 0.0 && src.top() >= 0.0 && src.right() <= 1.5001 &&
+              src.bottom() <= 1.5001);
+    NVE_CHECK(nve::image_qt::image_fit_rects(fit, QRectF(0, 0, 1, 1), QSizeF(1.5, 1.5), dst, src));
+    NVE_CHECK(src.left() >= 0.0 && src.top() >= 0.0 && src.right() <= 1.5001 &&
+              src.bottom() <= 1.5001);
+    QImage odd3(3, 3, QImage::Format_RGBA8888_Premultiplied);
+    odd3.fill(QColor(255, 0, 0));
+    odd3.setDevicePixelRatio(2.0);
+    QImage canvas(10, 10, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    NVE_CHECK(nve::image_qt::paint_image(painter, QRectF(0, 0, 10, 10), odd3, fit,
+                                         NVE_IMAGE_SAMPLING_NEAREST));
+    painter.end();
+    NVE_CHECK(same_rgb(canvas.pixelColor(5, 5), 255, 0, 0));
+
+    QImage odd1(1, 1, QImage::Format_RGBA8888_Premultiplied);
+    odd1.fill(QColor(0, 0, 255));
+    odd1.setDevicePixelRatio(2.0);
+    canvas.fill(Qt::transparent);
+    QPainter p1(&canvas);
+    NVE_CHECK(nve::image_qt::paint_image(p1, QRectF(0, 0, 10, 10), odd1, fit,
+                                         NVE_IMAGE_SAMPLING_NEAREST));
+    p1.end();
+    NVE_CHECK(same_rgb(canvas.pixelColor(5, 5), 0, 0, 255));
+  }
+  {
+    QRectF dst, src;
+    NVE_CHECK(!nve::image_qt::image_fit_rects(
+        NVE_IMAGE_FIT_COVER, QRectF(0, 0, 10, 10),
+        QSizeF(std::numeric_limits<double>::quiet_NaN(), 10.0), dst, src));
+    NVE_CHECK(!nve::image_qt::image_fit_rects(
+        NVE_IMAGE_FIT_COVER, QRectF(0, 0, 10, 10), QSizeF(1.0e20, 10.0), dst, src));
+  }
+
+  // `prune_resources()` clears cache & resolved images; next paint re-decodes cleanly.
+  auto* img_comp = dynamic_cast<const nve::image_qt::QtImagePaintComponent*>(
+      host.paint_components().find_paint_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_CHECK(img_comp != nullptr && img_comp->cache().size() > 0u);
+  host.prune_paint_resources();
+  NVE_CHECK(img_comp->cache().size() == 0u && img_comp->resolved_image_for(kFill).isNull());
+  const QImage resumed = render(widget.nativeWidgetForNodeId(kFill));
+  NVE_CHECK(same_rgb(resumed.pixelColor(10, 10), 0, 255, 0) && img_comp->cache().size() == 1u);
+  widget.hide();
+}
+#endif
+
 }  // namespace
 
 void nve_test_qt_a11y_and_media() {
   test_a11y_images_and_visuals();
   test_url_policy();
   test_a11y_relations_live_modal_keys_and_frame0();
+#if NVE_MOD_IMAGE
+  test_qt_image_sampling_fit_dpr_and_prune();
+#endif
 }

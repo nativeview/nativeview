@@ -17,7 +17,9 @@ pub mod table;
 #[cfg(feature = "virtual-list")]
 pub mod virtual_list;
 
-pub use inputs::{actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state};
+pub use inputs::{
+    actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state, text_input,
+};
 pub use selection::listbox;
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
@@ -68,6 +70,9 @@ pub use form_view::{
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
+pub use text_input::{
+    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+};
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
 };
@@ -79,7 +84,11 @@ pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stac
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
-pub use primitives::{ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Progress};
+pub use primitives::{
+    external_link_listeners, link_href_attr, link_table_attr, open_external_url,
+    provide_linking_backend, ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Image, ImageFit,
+    ImageSampling, ImageSrc, Link, LinkRel, LinkRow, LinkTarget, LinkingBackend, Progress,
+};
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]
 pub use select::Select;

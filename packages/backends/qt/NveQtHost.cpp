@@ -4,13 +4,11 @@
 
 #include <nve/generated/nve_scene_facts.generated.hpp>
 #include <nve/host/drag_events.hpp>
-#include <nve/host/urls.hpp>
 
-#include <QDesktopServices>
 #include <QKeyEvent>
 #include <QMetaObject>
 #include <QObject>
-#include <QUrl>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -188,12 +186,18 @@ void QtHost::create_session() {
 
 void QtHost::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
+  if (live_paint_timer_ != nullptr) {
+    live_paint_timer_->stop();
+    delete live_paint_timer_;
+    live_paint_timer_ = nullptr;
+  }
   if (!session_) return;
   session_->set_wake_poster({});  // drains in-flight wakes
   session_->set_event_sink({});
   syncing_ = true;
   clear_views();
   paint_components_.clear_plugins();
+  paint_components_.reset_binding();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
@@ -327,9 +331,37 @@ size_t QtHost::sync() {
       scene_ = nullptr;
     }
   }
+  update_live_paint_timer();
   syncing_ = false;
   after_sync();
   return touched;
+}
+
+bool QtHost::tick_live_paint() noexcept {
+  if (!paint_components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<QtHost*>(ctx)->invalidate_node_paint(nid); }, this};
+  paint_components_.invalidate_live_nodes(inv);
+  return paint_components_.has_live_paint();
+}
+
+bool QtHost::has_live_paint_timer() const noexcept {
+  return live_paint_timer_ != nullptr && live_paint_timer_->isActive();
+}
+
+void QtHost::update_live_paint_timer() {
+  if (paint_components_.has_live_paint()) {
+    if (live_paint_timer_ == nullptr) {
+      live_paint_timer_ = new QTimer();
+      live_paint_timer_->setInterval(1000);
+      QObject::connect(live_paint_timer_, &QTimer::timeout, live_paint_timer_, [this] {
+        if (!tick_live_paint() && live_paint_timer_ != nullptr) live_paint_timer_->stop();
+      });
+    }
+    if (!live_paint_timer_->isActive()) live_paint_timer_->start();
+  } else if (live_paint_timer_ != nullptr && live_paint_timer_->isActive()) {
+    live_paint_timer_->stop();
+  }
 }
 
 // --- Input -------------------------------------------------------------------------------------
@@ -370,26 +402,11 @@ host::PressResult QtHost::press_top_layer_at(float x, float y, uint32_t hit) {
   return r;
 }
 
-bool QtHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
+bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
+                                       std::string_view text, uint32_t flags) {
   if (syncing_) return false;
   const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
-}
-
-bool QtHost::dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, kind, text);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
-}
-
-bool QtHost::dispatch_submit(uint32_t node_id, std::string_view text) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
   if (alive->load(std::memory_order_acquire)) (void)sync();
   return changed;
 }
@@ -444,13 +461,8 @@ bool QtHost::dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, flo
   return ok;
 }
 
-bool QtHost::activate(uint32_t node_id, bool wants_press, std::string_view href, float x, float y) {
-  if (wants_press) return simulate_press(node_id, x, y);
-  // Only `http(s):` / `mailto:` (never `file:`, custom schemes, or bare paths `fromUserInput`
-  // would turn into local files).
-  if (!host::openable_link(href)) return false;
-  const QUrl url(QString::fromUtf8(href.data(), static_cast<qsizetype>(href.size())), QUrl::StrictMode);
-  return url.isValid() && QDesktopServices::openUrl(url);
+bool QtHost::activate(uint32_t node_id, bool wants_press, float x, float y) {
+  return wants_press && simulate_press(node_id, x, y);
 }
 
 std::optional<QPointF> QtHost::scroll_by(uint32_t node_id, float dx, float dy) {
@@ -484,6 +496,8 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   session_->set_wake_poster({});
   syncing_ = true;
   clear_views();
+  paint_components_.clear_plugins();
+  paint_components_.reset_binding();
   syncing_ = false;
   session_.reset();
   config_.surface_id = surface_id;
@@ -533,13 +547,12 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   return box_visual(node, std::move(shadows));
 }
 
-bool QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node) {
+bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {
   const auto become = [&paint](NodeContent kind) {
     if (kind != NodeContent::Text) {
       paint.text.clear();
       paint.text_formats.clear();
     }
-    if (kind != NodeContent::Image) paint.image = QImage();
     paint.content = kind;
   };
   paint.node_id = node.id;
@@ -553,34 +566,10 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host
        (paint_components_.has_realizing_paint(prev_slot) || paint_components_.has_realizing_paint(paint.primary_slot))) ||
       paint.active_paint != prev_mask;
   if (paint_components_.has_realizing_paint(paint.primary_slot)) {
-    ids.image_src = 0u; ids.image_tint.reset();
     const bool was_core = paint.content != NodeContent::None;
     become(NodeContent::None);
     return component_changed || was_core;
   }
-  if (node.kind == host::NodeKind::Image) {
-    const std::optional<uint32_t> tint = node.image.tint;
-    if (paint.content == NodeContent::Image && resource_unchanged(node.image.src, ids.image_src) &&
-        paint.fit == node.image.fit && ids.image_tint == tint) {
-      return component_changed;
-    }
-    ids.image_src = node.image.src;
-    ids.image_tint = tint;
-    QImage image;  // the cache is keyed by content (URL / encoded bytes), not resource id
-    if (const auto src = host::decode_image_src(scene_resource(node.image.src, host::kImageSrcKind))) {
-      image = images_.get(*src);
-    }
-    if (!image.isNull() && tint.has_value()) image = tinted_image(image, qcolor(*tint));
-    if (paint.content == NodeContent::Image && paint.fit == node.image.fit && image.cacheKey() == paint.image.cacheKey()) {
-      return component_changed;  // the same decoded (untinted) image
-    }
-    become(NodeContent::Image);
-    paint.image = image;
-    paint.fit = node.image.fit;
-    return true;
-  }
-  ids.image_src = 0u;
-  ids.image_tint.reset();
   // Text paints on paragraph nodes (single-run leaves or multi-run paragraph roots).
   if (!node.text.empty()) {
     QString text;

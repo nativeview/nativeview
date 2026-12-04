@@ -305,40 +305,40 @@ pub fn Combobox(
                     {rendered_tags.into_iter()}
                 }
             }
-            textinput {
-                id: "{input_id}",
-                test_id: "{input_id}",
-                value: "{display_value}",
+            crate::components::inputs::text_input::TextInput {
+                id: input_id.clone(),
+                test_id: input_id.clone(),
+                value: display_value,
                 placeholder: placeholder,
                 disabled: disabled,
-                tab_index: if disabled { -1 } else { 0 },
-                accessibility_role: "combobox",
-                aria_haspopup: "listbox",
-                aria_expanded: "{aria_expanded}",
-                aria_controls: "{listbox_id}",
-                aria_autocomplete: "list",
+                tab_index: if disabled { -1i16 } else { 0i16 },
+                accessibility_role: "combobox".to_owned(),
+                aria_haspopup: "listbox".to_owned(),
+                aria_expanded: aria_expanded.to_owned(),
+                aria_controls: listbox_id.clone(),
+                aria_autocomplete: "list".to_owned(),
                 aria_activedescendant: active_desc,
                 aria_labelledby: label_id,
                 nve_style: input_style,
-                onpointerdown: move |_| {
+                on_pointer_down: move |_| {
                     if !disabled {
                         pointer_down_on_input.set(true);
                     }
                 },
-                onpointerup: move |_| {
+                on_pointer_up: move |_| {
                     pointer_down_on_input.set(false);
                 },
-                onpointercancel: move |_| {
+                on_pointer_cancel: move |_| {
                     pointer_down_on_input.set(false);
                 },
-                onpress: move |_| {
+                on_press: move |_| {
                     pointer_down_on_input.set(false);
                     suppress_next_focus_open.set(false);
                     if !disabled {
                         state.write().open();
                     }
                 },
-                onfocus: move |_| {
+                on_focus: move |_| {
                     if *suppress_next_focus_open.peek() {
                         suppress_next_focus_open.set(false);
                         return;
@@ -347,21 +347,20 @@ pub fn Combobox(
                         state.write().open();
                     }
                 },
-                onblur: move |_| {
+                on_blur: move |_| {
                     pointer_down_on_input.set(false);
                     suppress_next_focus_open.set(false);
                 },
-                onchange: move |ev: TextEvent| {
+                on_change: move |next_q: String| {
                     pointer_down_on_input.set(false);
                     if !disabled {
-                        let next_q = ev.data().value.clone();
                         state.write().set_query(next_q.clone());
                         if let Some(handler) = on_query_change {
                             handler.call(next_q);
                         }
                     }
                 },
-                onkeydown: move |ev: KeyEvent| {
+                on_key_down: move |ev: KeyEvent| {
                     pointer_down_on_input.set(false);
                     if disabled {
                         return;

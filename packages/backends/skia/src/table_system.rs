@@ -14,31 +14,20 @@ use std::sync::Arc;
 use nve_abi::ColorRgba;
 use nve_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistry, SlotRegistryIter};
 use nve_engine::LayoutRect;
-pub use nve_resources::external_frame::ExternalMirrorMode;
 use nve_resources::external_frame::{
-    ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
+    ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };
 use nve_store::lru::{FastBuildHasher, SlabLru};
 use nve_store::{NodeId, NodeStore, Rgba, TableSet, TableSlot};
-use nve_tables::tables::{ImageFit, ImageSampling};
 use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, Path, Picture};
 
+pub use crate::gpu::plugin::direct::{
+    DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode, ExternalTextureBinding,
+    ExternalTextureQuery, TextureFilter, TextureRects,
+};
 use crate::gpu::skia_primitives::draw_bitmap_text_skia;
 use crate::gpu::text_blob::{build_transient_text_blob, BaseTypefaceEntry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
-
-/// Declarative live external-texture binding returned by [`SkiaTableSystem::external_texture`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExternalTextureBinding {
-    pub texture_id: ExternalTextureId,
-    pub fit: ImageFit,
-    pub sampling: ImageSampling,
-    pub mirror: ExternalMirrorMode,
-    /// Explicit clockwise quarter-turn override (`0..=3`), or `None` to follow `frame.rotation_deg`.
-    pub quarter_turns: Option<u8>,
-}
-
-const _: () = assert!(std::mem::size_of::<ExternalTextureBinding>() == 16);
 
 /// Text styling parameters for [`PluginCanvas::measure_text`] and [`PluginCanvas::draw_text`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -253,11 +242,44 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
 
     /// Returns a live external-texture binding for `node` (bypassing `PluginPictureCache`).
     ///
+    /// Plugins call `query.acquire_oriented_size(texture_id, quarter_turns)` to obtain the live
+    /// oriented frame dimensions `(eff_w, eff_h)` and compute `rects` against `rect`.
+    ///
     /// Systems overriding this MUST also return `true` from [`Self::is_external_texture_system`].
     /// Static Skia plugins leave the default `None`.
-    fn external_texture(&self, _store: &NodeStore, _node: NodeId) -> Option<ExternalTextureBinding> {
+    fn external_texture(
+        &self,
+        _store: &NodeStore,
+        _node: NodeId,
+        _rect: LayoutRect,
+        _query: &mut ExternalTextureQuery<'_>,
+    ) -> Option<ExternalTextureBinding> {
         None
     }
+
+    /// Returns `true` when this plugin draws directly onto the live Skia [`Canvas`] via
+    /// [`Self::draw_direct`] (bypassing `PluginPictureCache`).
+    fn paints_directly(&self) -> bool {
+        false
+    }
+
+    /// Draws `node` directly onto the live Skia [`Canvas`] via `ctx` (bypassing
+    /// `PluginPictureCache`). Systems overriding this MUST return `true` from
+    /// [`Self::paints_directly`].
+    fn draw_direct(&self, _store: &NodeStore, _node: NodeId, _ctx: &mut DirectPaintCtx<'_>) {}
+
+    /// Frame-start hook invoked once per painted frame for plugins returning `true` from
+    /// [`Self::paints_directly`] (e.g. advancing async decode priority epochs).
+    fn begin_frame(&self) {}
+
+    /// Releases any plugin-owned GPU context resources when a Ganesh `DirectContext` is lost.
+    fn on_gpu_context_lost(&self) {}
+
+    /// Installs or clears a host wake callback triggered when async plugin work completes.
+    fn set_wake_sink(&self, _sink: Option<Arc<dyn Fn() + Send + Sync>>) {}
+
+    /// Clears any coalesced pending wake flag after the host consumes `PluginInvalidated`.
+    fn clear_wake_pending(&self) {}
 
     /// Whether [`Self::paint`] composites only like `SrcOver` (or calls
     /// [`PluginCanvas::isolate`] itself before a `Clear` / `Src` blend). The default `false`
@@ -306,6 +328,12 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
 
     /// Releases cached plugin memory in response to OS memory pressure.
     fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
+
+    /// When `true`, nodes carrying this plugin's table suppress default `TextContent` painting.
+    fn suppresses_text_content(&self) -> bool { false }
+
+    /// Optional focused-node editing handler exposed by editable-control plugins.
+    fn edit_handler(&self) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> { None }
 }
 
 /// Most removed nodes a [`RemovedNodeLog`] keeps; a presenter that falls further behind clears its
@@ -315,7 +343,7 @@ pub(crate) const REMOVED_NODE_LOG_CAP: usize = 4096;
 /// Position of a presenter in a [`RemovedNodeLog`]: which log (a registry and backend reset start a
 /// new one) and how many removals it has already applied.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RemovedNodeCursor {
+pub struct RemovedNodeCursor {
     log: u64,
     seq: u64,
 }
@@ -324,7 +352,7 @@ pub(crate) struct RemovedNodeCursor {
 /// drops the pictures of removed nodes on its next frame instead of keeping them until LRU
 /// eviction or slot reuse.
 #[derive(Debug)]
-pub(crate) struct RemovedNodeLog {
+pub struct RemovedNodeLog {
     id: u64,
     /// Sequence number of `nodes[0]`.
     start: u64,
@@ -351,7 +379,7 @@ impl RemovedNodeLog {
 
     /// The cursor after every logged removal.
     #[inline]
-    pub(crate) fn end(&self) -> RemovedNodeCursor {
+    pub fn end(&self) -> RemovedNodeCursor {
         RemovedNodeCursor {
             log: self.id,
             seq: self.start + self.nodes.len() as u64,
@@ -361,7 +389,7 @@ impl RemovedNodeLog {
     /// Nodes removed after `cursor`, or `None` when `cursor` belongs to another log or the log
     /// already dropped part of the range (the caller must then forget everything).
     #[inline]
-    pub(crate) fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
+    pub fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
         if cursor.log != self.id || cursor.seq < self.start {
             return None;
         }
@@ -380,10 +408,14 @@ pub struct SkiaTableRegistry {
     slots: SlotRegistry<Arc<dyn SkiaTableSystem>>,
     may_be_time_varying: u128,
     external_texture: u128,
+    paints_directly: u128,
     before_borders: u128,
     invalidates_on_children: u128,
     remove_node: u128,
+    suppresses_text: u128,
+    edit_handlers: u128,
     external_frames: Arc<ExternalFrameRegistry>,
+    wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     generation: u64,
     removed: RemovedNodeLog,
 }
@@ -398,10 +430,14 @@ impl SkiaTableRegistry {
             slots: SlotRegistry::new(),
             may_be_time_varying: 0,
             external_texture: 0,
+            paints_directly: 0,
             before_borders: 0,
             invalidates_on_children: 0,
             remove_node: 0,
+            suppresses_text: 0,
+            edit_handlers: 0,
             external_frames: Arc::new(ExternalFrameRegistry::new()),
+            wake_sink: None,
             generation: crate::next_plugin_epoch(),
             removed: RemovedNodeLog::new(),
         }
@@ -416,16 +452,25 @@ impl SkiaTableRegistry {
         let watched = system.watched_slots();
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
+        let direct = system.paints_directly();
         let bb = system.paint_phase() == SkiaPaintPhase::BeforeBorders;
         let inv_children = system.invalidates_on_children();
         let handles_remove = system.may_handle_remove_node();
+        let supp_text = system.suppresses_text_content();
+        let has_edit = system.edit_handler().is_some();
+        if let Some(ref sink) = self.wake_sink {
+            system.set_wake_sink(Some(Arc::clone(sink)));
+        }
         self.slots.register(slot, Arc::new(system), watched);
         let bit = slot.bit();
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self.external_texture = (self.external_texture & !bit) | if ext { bit } else { 0 };
+        self.paints_directly = (self.paints_directly & !bit) | if direct { bit } else { 0 };
         self.before_borders = (self.before_borders & !bit) | if bb { bit } else { 0 };
         self.invalidates_on_children = (self.invalidates_on_children & !bit) | if inv_children { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if handles_remove { bit } else { 0 };
+        self.suppresses_text = (self.suppresses_text & !bit) | if supp_text { bit } else { 0 };
+        self.edit_handlers = (self.edit_handlers & !bit) | if has_edit { bit } else { 0 };
         self.generation = crate::next_plugin_epoch();
         self
     }
@@ -435,10 +480,45 @@ impl SkiaTableRegistry {
     #[inline] pub fn registered_mask(&self) -> u128 { self.slots.registered_mask() }
     #[inline] pub fn may_be_time_varying_mask(&self) -> u128 { self.may_be_time_varying }
     #[inline] pub fn external_texture_mask(&self) -> u128 { self.external_texture }
+    #[inline] pub fn paints_directly_mask(&self) -> u128 { self.paints_directly }
     #[inline] pub fn before_borders_mask(&self) -> u128 { self.before_borders }
     #[inline] pub fn foreground_mask(&self) -> u128 { self.slots.registered_mask() & !self.before_borders }
     #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.invalidates_on_children }
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    #[inline] pub fn suppresses_text_mask(&self) -> u128 { self.suppresses_text }
+    #[inline]
+    pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&Arc<dyn SkiaTableSystem>> {
+        let mask = if self.edit_handlers == 0 { 0 } else { store.node_tables(node).raw() & self.edit_handlers };
+        if mask == 0 { return None; }
+        self.slots
+            .iter_masked(mask)
+            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+    }
+    #[inline]
+    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> {
+        self.edit_system_for(store, node).and_then(|s| s.edit_handler())
+    }
+    #[inline]
+    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler)) {
+        if self.edit_handlers != 0 {
+            self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+                if let Some(h) = sys.edit_handler() { f(h); }
+            });
+        }
+    }
+    #[inline]
+    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> bool) -> bool {
+        self.edit_handlers != 0 && self.slots.any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    }
+    #[inline]
+    pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> Option<R>) -> Option<R> {
+        if self.edit_handlers == 0 { return None; }
+        let mut out = None;
+        self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+            if out.is_none() && let Some(h) = sys.edit_handler() { out = f(h); }
+        });
+        out
+    }
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
     #[inline] pub fn has_external_texture_systems(&self) -> bool { self.external_texture != 0 }
@@ -485,11 +565,30 @@ impl SkiaTableRegistry {
     }
     #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
     pub fn reset(&mut self) {
-        for sys in self.slots.iter() { sys.reset(); }
+        for sys in self.slots.iter() {
+            sys.reset();
+            if let Some(h) = sys.edit_handler() { h.reset_edit_state(); }
+        }
         self.removed = RemovedNodeLog::new();
     }
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
         for sys in self.slots.iter() { sys.trim_memory(level); }
+    }
+    #[inline]
+    pub fn begin_frame(&self) {
+        if self.paints_directly != 0 {
+            self.slots.for_each_in_mask(self.paints_directly, |sys| sys.begin_frame());
+        }
+    }
+    pub fn on_gpu_context_lost(&self) {
+        for sys in self.slots.iter() { sys.on_gpu_context_lost(); }
+    }
+    pub fn set_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.wake_sink = sink.clone();
+        for sys in self.slots.iter() { sys.set_wake_sink(sink.clone()); }
+    }
+    pub fn clear_wake_pending(&self) {
+        for sys in self.slots.iter() { sys.clear_wake_pending(); }
     }
 }
 

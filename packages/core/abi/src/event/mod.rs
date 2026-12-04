@@ -55,9 +55,6 @@ nve_abi_macros::abi_consts! {
     /// Canonical compile-time table key for `Interaction` (`nve.interaction`).
     #[nve_abi(hex)]
     pub const NVE_TABLE_INTERACTION: TableKey = Key64::of("nve.interaction");
-    /// Canonical compile-time table key for `TextInput` (`nve.text_input`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_TEXT_INPUT: TableKey = Key64::of("nve.text_input");
     /// Canonical compile-time table key for `Scroll` (`nve.scroll`).
     #[nve_abi(hex)]
     pub const NVE_TABLE_SCROLL: TableKey = Key64::of("nve.scroll");
@@ -295,19 +292,6 @@ pub enum InteractionEvent {
     PointerLeave = 10,
     Wheel = 11,
     PointerCancel = 12,
-}
-
-/// Events emitted by the `TextInput` table (`nve.text_input`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[nve_abi(name = "NveTextInputEvent", c_prefix = "NVE_TEXT_INPUT_EVENT_")]
-pub enum TextInputEvent {
-    Change = 0,
-    Submit = 1,
-    CompositionStart = 2,
-    CompositionUpdate = 3,
-    CompositionEnd = 4,
 }
 
 /// Events emitted by the `Scroll` table (`nve.scroll`).

@@ -7,6 +7,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # `nve::runtime` (`libnve_runtime` staticlib) + `nve/host/*` headers (`RuntimeSession`, generated ABI).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveRuntime.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx/NveImageCacheCAbi.cmake")
 
 get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(NVE_HOST_JAVA_SRC "${NVE_REPO_ROOT}/packages/core/host-java/src/main/java")
@@ -82,6 +83,7 @@ set(_nve_direct_module_includes
   "${NVE_REPO_ROOT}/packages/modules/system-env/cxx/include/nve/system_env"
   "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include"
   "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include/nve/haptics"
+  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
 )
 
 add_library(nve_android_shell SHARED
@@ -89,19 +91,27 @@ add_library(nve_android_shell SHARED
   NveAndroidSceneJni.cpp
   NveAndroidEventsJni.cpp
   NveAndroidDirectHostJni.cpp
-  NveAndroidImageCacheJni.cpp
+  "${NVE_REPO_ROOT}/packages/modules/image/android/jni/NveAndroidImageCacheJni.cpp"
   ${_nve_direct_jni_sources}
   # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `packages/packs/standard-android`.
   "${NVE_REPO_ROOT}/packages/modules/linking/android/jni/NveLinkingAndroid.cpp"
 )
 target_include_directories(nve_android_shell PRIVATE
   "${NVE_JAVA_CONTRACT_DIR}"
+  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
   ${_nve_direct_module_includes}
 )
 if(NOT MSVC)
   target_compile_options(nve_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
-target_link_libraries(nve_android_shell PRIVATE nve::runtime)
+target_link_libraries(nve_android_shell PRIVATE nve::runtime nve::image_cache_cabi)
+if(NOT NVE_RUNTIME_SKIP_CARGO)
+  add_custom_command(TARGET nve_android_shell POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_FILE:nve::image_cache_cabi>"
+      "$<TARGET_FILE_DIR:nve_android_shell>/$<TARGET_FILE_NAME:nve::image_cache_cabi>"
+    COMMENT "Copying libnve_image alongside nve_android_shell")
+endif()
 
 if(NOT ANDROID)
   # Desktop build: the same JNI library runs under a real JVM for the end-to-end suites.
@@ -147,12 +157,18 @@ if(NOT ANDROID)
     file(GLOB_RECURSE _nve_jvm_sources CONFIGURE_DEPENDS
       "${NVE_HOST_JAVA_SRC}/*.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
-    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking` and `nve.canvas`).
+    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking`, `nve.canvas`, `nve.image`, `nve.media_fit`).
     list(APPEND _nve_jvm_sources
       "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java"
       "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/DrawList.java"
       "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java"
-      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java")
+      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java"
+      "${NVE_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/dev/nve/mediafit/generated/NveMediaFitValues.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/ImageSource.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/NveNativeImageCache.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCacheAbi.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
       OUTPUT "${NVE_JVM_CLASSES}/.stamp"
@@ -177,7 +193,11 @@ if(NOT ANDROID)
     set_tests_properties(android_events_jni_test PROPERTIES ENVIRONMENT "NVE_MOCK_EVENT_LOG=${_nve_event_log}")
     add_test(NAME android_pair_jni_test
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.android.jni.PairJniTest "${NVE_FIXTURES}")
-    set_tests_properties(android_scene_jni_test android_events_jni_test android_pair_jni_test PROPERTIES TIMEOUT 60)
+    add_test(NAME android_image_cache_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.modules.image.ImageCacheJniTest)
+    set_tests_properties(
+      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test
+      PROPERTIES TIMEOUT 60)
 
     # Direct-FFI Kotlin JNI suite against live `libnve_runtime` v8 (`-Xcheck:jni`).
     add_library(nve_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)

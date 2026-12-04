@@ -1,8 +1,9 @@
 // `NveQtQuickItem` input: picking in paint order, press / link activation, pointer events with
 // hover enter / leave per node, cursors, wheel scrolling (with chaining to outer scroll views),
-// focus traversal, keyboard activation, and controlled text editing with IME composition.
+// focus traversal, keyboard activation, and generic native-component event forwarding.
 #include "NveQtQuickInternal.hpp"
 
+#include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
 #include <QInputMethod>
@@ -87,12 +88,9 @@ void NveQtQuickItem::Impl::press(QPointF pos) {
     }
     if (r.outcome == host::PressOutcome::LightDismiss) hit = pick(pos);  // the dismiss resynced: press what is below
   }
-  QuickNodeView* focus = nearest(hit, [](const QuickNodeView& v) { return v.focusable; });
+  QuickNodeView* focus = nearest(hit, [this](const QuickNodeView& v) { return is_node_focusable(v); });
   QuickNodeView* target = nearest(hit, [](const QuickNodeView& v) { return v.activatable(); });
   pressed_ = target != nullptr ? target->id : 0u;
-  if (focus != nullptr && focus->is_input) {
-    focus->input.caret = static_cast<int>(focus->input.edit.size());
-  }
   const uint32_t down = [&] {
     QuickNodeView* d = nearest(hit, [](const QuickNodeView& v) { return v.wants(NVE_INTERACTION_EVENT_POINTER_DOWN); });
     return d != nullptr ? d->id : 0u;
@@ -118,9 +116,8 @@ void NveQtQuickItem::Impl::release(QPointF pos) {
   QuickNodeView* target = nearest(hit, [pressed](const QuickNodeView& v) { return v.id == pressed; });
   if (pressed == 0u || target == nullptr || !target->activatable()) return;  // released elsewhere
   const QPointF local = pos - origin_of(*target);
-  const std::string href = target->href;
   // May destroy records: touch nothing afterwards.
-  (void)activate(pressed, target->wants_press, href, static_cast<float>(local.x()), static_cast<float>(local.y()));
+  (void)activate(pressed, target->wants_press, static_cast<float>(local.x()), static_cast<float>(local.y()));
 }
 
 void NveQtQuickItem::Impl::hover(QPointF pos, bool inside) {
@@ -165,7 +162,8 @@ void NveQtQuickItem::Impl::hover(QPointF pos, bool inside) {
       shape = Qt::PointingHandCursor;
       break;
     }
-    if (v->is_input) {
+    if (v->captures_text_keys ||
+        (v->native_item != nullptr && native_components_.captures_text_keys(v->primary_slot, v->native_item))) {
       shape = Qt::IBeamCursor;
       break;
     }
@@ -213,66 +211,36 @@ bool NveQtQuickItem::Impl::wheel(QPointF pos, QPointF delta) {
 void NveQtQuickItem::Impl::set_focus(uint32_t id) {
   if (id == focused_) return;
   const uint32_t before = std::exchange(focused_, id);
-  bool end_comp = false;
-  bool flush_pending = false;
-  for (const uint32_t changed : {before, id}) {
-    if (QuickNodeView* v = find(changed); v != nullptr && changed != 0u && v->is_input) {
-      if (changed == before) {
-        if (v->input.composing || !v->input.preedit.isEmpty()) end_comp = true;
-        flush_pending = std::exchange(v->input.pending_change_after_compose, false);
-      }
-      v->input.composing = false;
-      v->input.preedit.clear();
-      bump_paint(*v);  // caret
+  const auto alive = alive_token();
+  if (before != 0u) {
+    if (QuickNodeView* prev = find(before); prev != nullptr && prev->native_item != nullptr) {
+      QtQuickSyncContext ctx{owner_, this};
+      native_components_.blur_native(prev->primary_slot, ctx, prev->native_item);
+      if (!alive->load(std::memory_order_acquire)) return;
+    }
+  }
+  if (id != 0u) {
+    if (QuickNodeView* cur = find(id); cur != nullptr && cur->native_item != nullptr) {
+      QtQuickSyncContext ctx{owner_, this};
+      (void)native_components_.focus_native(cur->primary_slot, ctx, cur->native_item);
+      if (!alive->load(std::memory_order_acquire)) return;
     }
   }
   if (id != 0u && !owner_->hasActiveFocus()) owner_->forceActiveFocus(Qt::MouseFocusReason);
   QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
   if (id != 0u) a11y_focused(id);
-  if (end_comp && before != 0u && find(before) != nullptr) {
-    (void)dispatch_composition(before, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+  if (before != 0u && find(before) != nullptr) {
+    (void)dispatch_focus(before, false);
+    if (!alive->load(std::memory_order_acquire)) return;
   }
-  if (flush_pending && before != 0u) {
-    if (QuickNodeView* prev = find(before); prev != nullptr && prev->is_input) {
-      edit_input(*prev, prev->input.edit, prev->input.caret);
-    }
-  }
-  if (before != 0u && find(before) != nullptr) (void)dispatch_focus(before, false);
   if (id != 0u && find(id) != nullptr) (void)dispatch_focus(id, true);
 }
 
-void NveQtQuickItem::Impl::edit_input(QuickNodeView& v, const QString& text, int caret) {
-  QString next = text;
-  if (v.input.max_length > 0u && static_cast<uint32_t>(next.size()) > v.input.max_length) {
-    next.truncate(static_cast<qsizetype>(v.input.max_length));
-  }
-  v.input.edit = next;
-  v.input.caret = std::clamp(caret, 0, static_cast<int>(next.size()));
-  bump_paint(v);
-  QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
-  const std::string utf8 = next.toStdString();
-  // May destroy `v`: touch nothing afterwards.
-  edit_text<QuickNodeView>(
-      v.input.control, utf8, v.id,
-      [this](uint32_t id) -> host::ControlledAnswer<QuickNodeView> {
-        QuickNodeView* field = find(id);
-        if (field == nullptr || !field->is_input) return {};
-        return {field, &field->input.control, field->input.control.app_value()};
-      },
-      [this](QuickNodeView& field, std::string_view value) {
-        // A transformed or rejected edit: show the app's value (caret kept where it fits).
-        QuickInput& in = field.input;
-        in.edit = scene_string(value, in.multiline);
-        in.caret = std::min(in.caret, static_cast<int>(in.edit.size()));
-        bump_paint(field);
-        QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
-      });
-}
-
 bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
-  QuickNodeView* f = find(focused_);
-  if (f == nullptr || focused_ == 0u) f = nullptr;
-  const bool composing = f != nullptr && f->is_input && f->input.composing;
+  const auto alive = alive_token();
+  QuickNodeView* f = focused_ != 0u ? find(focused_) : nullptr;
+  const bool composing =
+      f != nullptr && f->native_item != nullptr && native_components_.is_composing(f->primary_slot, f->native_item);
   const MappedQtKey mapped = map_qt_key(event, composing);
   const bool owns_close_request = tree_.top_layer().owns_close_request(mapped.key);
   bool key_dispatched = false;
@@ -286,8 +254,8 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
     if (listener != nullptr) {
       key_dispatched = dispatch_key(listener->id, NVE_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
                                     mapped.flags, mapped.key_code);
-      f = find(focused_);
-      if (f == nullptr || focused_ == 0u) f = nullptr;
+      if (!alive->load(std::memory_order_acquire)) return true;
+      f = focused_ != 0u ? find(focused_) : nullptr;
     }
   }
   const int k = event.key();
@@ -297,56 +265,34 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
   if (host::is_close_request_key(mapped.key)) return key_dispatched || owns_close_request;
   if (k == Qt::Key_Tab || k == Qt::Key_Backtab) return step_tab(k == Qt::Key_Tab) || key_dispatched;
   if (f == nullptr) return key_dispatched;
-  if (!f->is_input) {
+  if (f->native_item != nullptr) {
+    if (f->disabled) return true;
+    event.setAccepted(false);
+    QCoreApplication::sendEvent(f->native_item, &event);
+    if (event.isAccepted()) return true;
+    if (!alive->load(std::memory_order_acquire)) return true;
+    f = focused_ != 0u ? find(focused_) : nullptr;
+    if (f == nullptr) return key_dispatched;
+  }
+  const bool captures_text =
+      f->captures_text_keys ||
+      (f->native_item != nullptr && native_components_.captures_text_keys(f->primary_slot, f->native_item));
+  if (!captures_text) {
     const bool is_enter = k == Qt::Key_Return || k == Qt::Key_Enter;
     if (f->activatable() && (is_enter || (k == Qt::Key_Space && f->wants_press))) {
-      (void)activate(f->id, f->wants_press, f->href, static_cast<float>(f->local.width() * 0.5),
+      (void)activate(f->id, f->wants_press, static_cast<float>(f->local.width() * 0.5),
                      static_cast<float>(f->local.height() * 0.5));
       return true;
     }
-    return key_dispatched;
   }
-  QuickInput& in = f->input;
-  if (in.read_only || f->disabled) return true;  // close-request keys returned above
-  QString text = in.edit;
-  int caret = std::clamp(in.caret, 0, static_cast<int>(text.size()));
-  switch (k) {
-    case Qt::Key_Left: in.caret = std::max(0, caret - 1); bump_paint(*f); return true;
-    case Qt::Key_Right: in.caret = std::min(static_cast<int>(text.size()), caret + 1); bump_paint(*f); return true;
-    case Qt::Key_Home: in.caret = 0; bump_paint(*f); return true;
-    case Qt::Key_End: in.caret = static_cast<int>(text.size()); bump_paint(*f); return true;
-    case Qt::Key_Backspace:
-      if (caret == 0) return true;
-      text.remove(caret - 1, 1);
-      edit_input(*f, text, caret - 1);
-      return true;
-    case Qt::Key_Delete:
-      if (caret >= text.size()) return true;
-      text.remove(caret, 1);
-      edit_input(*f, text, caret);
-      return true;
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
-      if (in.multiline) {
-        text.insert(caret, QChar(u'\n'));
-        edit_input(*f, text, caret + 1);
-      } else {
-        (void)dispatch_submit(f->id, text.toStdString());
-      }
-      return true;
-    default: break;
-  }
-  const QString typed = scene_string(event.text().toStdString());
-  if (typed.isEmpty()) return key_dispatched;
-  text.insert(caret, typed);
-  edit_input(*f, text, caret + static_cast<int>(typed.size()));
-  return true;
+  return key_dispatched;
 }
 
 bool NveQtQuickItem::Impl::key_release(QKeyEvent& event) {
-  QuickNodeView* f = find(focused_);
-  if (f == nullptr || focused_ == 0u) f = nullptr;
-  const MappedQtKey mapped = map_qt_key(event, f != nullptr && f->is_input && f->input.composing);
+  QuickNodeView* f = focused_ != 0u ? find(focused_) : nullptr;
+  const bool composing =
+      f != nullptr && f->native_item != nullptr && native_components_.is_composing(f->primary_slot, f->native_item);
+  const MappedQtKey mapped = map_qt_key(event, composing);
   if (mapped.key.empty()) return false;
   QuickNodeView* listener =
       f != nullptr ? nearest(f, [](const QuickNodeView& v) { return v.wants(NVE_INTERACTION_EVENT_KEY_UP); })
@@ -359,88 +305,16 @@ bool NveQtQuickItem::Impl::key_release(QKeyEvent& event) {
 
 void NveQtQuickItem::Impl::ime(QInputMethodEvent& event) {
   QuickNodeView* f = find(focused_);
-  if (f == nullptr || focused_ == 0u || !f->is_input || f->input.read_only || f->disabled) return;
-  const uint32_t id = f->id;
-  const bool was_composing = f->input.composing;
-  const QString preedit = event.preeditString();
-  const QString commit = scene_string(event.commitString().toStdString(), f->input.multiline);
-  const bool now_composing = !preedit.isEmpty();
-  const int repl_start_rel = event.replacementStart();
-  const int repl_len_raw = event.replacementLength();
-  const bool commits = !commit.isEmpty() || repl_len_raw > 0;
-  f->input.preedit = preedit;
-  f->input.composing = now_composing;
-  if (!was_composing && now_composing) {
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    f = find(id);
-    if (f == nullptr || !f->is_input) return;
-  }
-  if (now_composing) {
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
-    f = find(id);
-    if (f == nullptr || !f->is_input) return;
-  }
-  if (was_composing && !now_composing) {
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
-    f = find(id);
-    if (f == nullptr || !f->is_input) return;
-  }
-  if (commits) {
-    QString text = f->input.edit;
-    const int len = static_cast<int>(text.size());
-    const int caret = std::clamp(f->input.caret, 0, len);
-    const int repl_start = std::clamp(caret + repl_start_rel, 0, len);
-    const int repl_len = std::clamp(repl_len_raw, 0, len - repl_start);
-    if (repl_len > 0) text.remove(repl_start, repl_len);
-    text.insert(repl_start, commit);
-    if (f->input.max_length > 0u && static_cast<uint32_t>(text.size()) > f->input.max_length) {
-      text.truncate(static_cast<qsizetype>(f->input.max_length));
-    }
-    const int next_caret = std::clamp(repl_start + static_cast<int>(commit.size()), 0, static_cast<int>(text.size()));
-    if (now_composing) {
-      // Simultaneous commit + next preedit: retain committed text locally, suppress mid-composition
-      // `TextChange`, and flush once composition ends (matches `NveQtCustomWidgets`).
-      f->input.edit = text;
-      f->input.caret = next_caret;
-      f->input.pending_change_after_compose = true;
-      bump_paint(*f);
-      QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
-      return;
-    }
-    f->input.pending_change_after_compose = false;
-    edit_input(*f, text, next_caret);
-    return;
-  }
-  if (!now_composing && std::exchange(f->input.pending_change_after_compose, false)) {
-    edit_input(*f, f->input.edit, f->input.caret);
-    return;
-  }
-  bump_paint(*f);
+  if (f == nullptr || focused_ == 0u || f->disabled || f->native_item == nullptr) return;
+  QCoreApplication::sendEvent(f->native_item, &event);
 }
 
 QVariant NveQtQuickItem::Impl::ime_query(Qt::InputMethodQuery query) const {
   const QuickNodeView* f = find(focused_);
-  const bool editing = f != nullptr && focused_ != 0u && f->is_input;
-  switch (query) {
-    case Qt::ImEnabled: return editing && !f->input.read_only;
-    case Qt::ImSurroundingText: return editing ? QVariant(f->input.edit) : QVariant();
-    case Qt::ImCursorPosition:
-    case Qt::ImAnchorPosition: return editing ? QVariant(f->input.caret) : QVariant();
-    case Qt::ImHints: {
-      if (!editing) return {};
-      Qt::InputMethodHints hints = Qt::ImhNone;
-      if (f->input.secure) hints |= Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText;
-      if (f->input.multiline) hints |= Qt::ImhMultiLine;
-      return static_cast<int>(hints);
-    }
-    case Qt::ImCursorRectangle: {
-      if (!editing) return {};
-      const QFontMetricsF fm(f->paint.style.font);
-      const QPointF at = origin_of(*f) + f->paint.content_box.topLeft();
-      return QRectF(at.x() + fm.horizontalAdvance(f->input.edit.left(f->input.caret)), at.y(), 1.0, fm.height());
-    }
-    default: return {};
+  if (f == nullptr || focused_ == 0u || f->native_item == nullptr) {
+    return query == Qt::ImEnabled ? QVariant(false) : QVariant();
   }
+  return f->native_item->inputMethodQuery(query);
 }
 
 // --- NveQtQuickItem event handlers -------------------------------------------------------------
@@ -505,8 +379,8 @@ void NveQtQuickItem::focusOutEvent(QFocusEvent* event) {
 uint32_t NveQtQuickItem::hitTestNode(QPointF item_pos, bool interactive_only) const {
   QuickNodeView* hit = impl_->pick(item_pos);
   if (interactive_only) {
-    hit = nearest(hit, [](const QuickNodeView& v) {
-      return v.interaction_events != 0u || v.activatable() || v.focusable || v.scrollable;
+    hit = nearest(hit, [this](const QuickNodeView& v) {
+      return v.interaction_events != 0u || v.activatable() || impl_->is_node_focusable(v) || v.scrollable;
     });
   }
   return hit != nullptr ? hit->id : 0u;

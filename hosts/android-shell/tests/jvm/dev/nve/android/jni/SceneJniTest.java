@@ -1,7 +1,6 @@
 package dev.nve.android.jni;
 
 import dev.nve.host.FieldSpec;
-import dev.nve.host.ImageSource;
 import dev.nve.host.Key64;
 import dev.nve.host.NativeRuntime;
 import dev.nve.host.Rgba;
@@ -12,8 +11,11 @@ import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveJniFrame;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
+import dev.nve.mediafit.generated.NveMediaFitValues;
 import dev.nve.modules.canvas.DrawList;
 import dev.nve.modules.canvas.generated.NveCanvasTables;
+import dev.nve.modules.image.ImageSource;
+import dev.nve.modules.image.generated.NveImageTables;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -83,9 +85,13 @@ public final class SceneJniTest {
         c.that(visual.f32(s.rowOf(visual, col), NveTables.Visual.BORDER_RADIUS) == 12f, "border radius");
         c.that(Math.abs(visual.f32(s.rowOf(visual, col), NveTables.Visual.OPACITY) - 0.9f) < 1e-6, "opacity");
         final int input = fx.id("input");
-        c.eq(str(s, NveTables.TextInput.KEY, input, NveTables.TextInput.VALUE), "draft", "input value");
-        c.eq(str(s, NveTables.TextInput.KEY, input, NveTables.TextInput.PLACEHOLDER), "Type here", "placeholder");
-        c.that(table(s, NveTables.TextInput.KEY).bool(row(s, NveTables.TextInput.KEY, input), NveTables.TextInput.SECURE), "secure");
+        c.eq(str(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input,
+                dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.VALUE), "draft", "input value");
+        c.eq(str(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input,
+                dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.PLACEHOLDER), "Type here", "placeholder");
+        c.that(table(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY)
+                .bool(row(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input),
+                        dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.SECURE), "secure");
         c.eq(str(s, NveTables.Accessibility.KEY, input, NveTables.Accessibility.LABEL), "Password", "a11y label");
         final int button = fx.id("button");
         final TableReader a11y = table(s, NveTables.Accessibility.KEY);
@@ -103,10 +109,10 @@ public final class SceneJniTest {
         c.that(s.width(bi) == 120f && s.height(bi) == 44f, "button rect");
 
         // Resources: image URL and canvas draw list, zero-copy by id.
-        final TableReader image = table(s, NveTables.Image.KEY);
+        final TableReader image = table(s, NveImageTables.Image.KEY);
         final int ir = s.rowOf(image, s.resolve(fx.id("image")));
-        c.eq(image.u32(ir, NveTables.Image.SRC), fx.id("logo_res"), "image src id");
-        c.eq(image.u32(ir, NveTables.Image.FIT), NveTables.Values.ImageFit.CONTAIN, "image fit");
+        c.eq(image.u32(ir, NveImageTables.Image.SRC), fx.id("logo_res"), "image src id");
+        c.eq(image.u32(ir, NveImageTables.Image.FIT), NveMediaFitValues.ImageFit.CONTAIN, "image fit");
         final long[] kf = new long[1];
         final ByteBuffer logo = NativeRuntime.resource(h, fx.id("logo_res"), kf);
         c.that(logo != null && kf[0] == ImageSource.KIND.value(), "image resource kind");
@@ -451,8 +457,8 @@ public final class SceneJniTest {
     static void semantics(Expect c, Fixtures fx, SceneReader s) {
         final SceneSemantics.Tables t = new SceneSemantics.Tables().bind(s);
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("title"))), SceneSemantics.Kind.TEXT, "title kind");
-        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("input"))), SceneSemantics.Kind.INPUT, "input kind");
-        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("image"))), SceneSemantics.Kind.IMAGE, "image kind");
+        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("input"))), SceneSemantics.Kind.CONTAINER, "input is a module-owned container kind");
+        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("image"))), SceneSemantics.Kind.CONTAINER, "image is a module-owned container kind");
         final int canvasIdx = s.resolve(fx.id("canvas"));
         c.eq(SceneSemantics.kindOf(s, t, canvasIdx), SceneSemantics.Kind.CONTAINER, "canvas is a module-owned container kind");
         c.that(s.primaryTable(canvasIdx) != null && s.primaryTable(canvasIdx).key().equals(NveCanvasTables.Canvas.KEY),

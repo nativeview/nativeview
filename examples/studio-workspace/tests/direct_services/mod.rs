@@ -68,7 +68,7 @@ pub use nve_system_env::{
     MemorySystemEnv, NveModSystemEnvHostOps, TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED,
     EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-pub use nve_tables::tables::TextInput;
+pub use nve_text_input::TextInput;
 
 // ---- Test Async Slab + Controllable OS Host Harness ----
 
@@ -602,6 +602,7 @@ pub fn type_test_id(
     let node_id = module.surface().store().find_by_test_id(test_id);
     assert!(node_id.is_some(), "missing textinput testID='{test_id}'");
     let node_id = node_id.expect("checked above");
+    use nve_text_input::TextInputEventBufExt;
     let mut batch = EventBatchBuf::new();
     batch.push_text_change(
         SurfaceId::ROOT,

@@ -5,6 +5,7 @@ use nve_abi::hash::HashMap;
 use nve_abi::{NodeId, ROOT_NODE_ID};
 
 use crate::hydrate::{ssr_select_base_value, SsrSelectOption};
+use crate::streaming::NVE_STREAM_SLOT_PREFIX;
 
 /// A parsed `<select>`: its list of options, resolved to the markup base value after parsing.
 struct SelectScratch {
@@ -533,7 +534,7 @@ fn promote_dsd_in_native_tree(tree: &mut NativeSsrTree, top_level: &[usize]) {
                         && let Some(slot_id) = tree.arena[cid]
                             .slot_name
                             .as_deref()
-                            .and_then(|n| n.strip_prefix("nve-slot-"))
+                            .and_then(|n| n.strip_prefix(NVE_STREAM_SLOT_PREFIX))
                             .map(str::to_owned)
                     {
                         changed = true;

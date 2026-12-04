@@ -6,8 +6,7 @@ use nve_abi::{
     ColorRgba, EventBatchBuf, FrameId, InteractionEvent, SurfaceId, TimestampUs,
 };
 use nve_tables::tables::{
-    Accessibility, AriaRole, Interaction, Layout, StreamBoundary, TextContent, TextInput,
-    Typography, Visual,
+    Accessibility, AriaRole, Interaction, Layout, TextContent, Typography, Visual,
 };
 use nve_engine::HotPatchMsg;
 use nve_store::wire::WireDecoder;
@@ -49,10 +48,10 @@ fn CounterApp() -> Element {
                 onpress: move |_| count += 1,
                 text { "Count: {count}" }
             }
-            textinput {
-                test_id: "name-input",
-                placeholder: "Your name",
-                value: "Ada",
+            view {
+                test_id: "name-box",
+                accessibility_role: "textbox",
+                accessibility_label: "Your name",
             }
         }
     }
@@ -68,7 +67,7 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
 
     let card = surface.store().get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
     let btn = surface.store().get_by_test_id("inc-btn").unwrap_or_else(|e| panic!("{e}"));
-    let input = surface.store().get_by_test_id("name-input").unwrap_or_else(|e| panic!("{e}"));
+    let name_box = surface.store().get_by_test_id("name-box").unwrap_or_else(|e| panic!("{e}"));
 
     assert_eq!(
         surface.store().try_row::<Layout>(card).unwrap().width(),
@@ -100,9 +99,9 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
     );
     let btn_view = ComponentView::<Interaction>::from_store(surface.store(), btn).unwrap();
     assert!(btn_view.is_listening(InteractionEvent::Press));
-    let ti = surface.store().try_row::<TextInput>(input).unwrap();
-    assert_eq!(ti.value(), "Ada");
-    assert_eq!(ti.placeholder(), "Your name");
+    let a11y = surface.store().try_row::<Accessibility>(name_box).unwrap();
+    assert_eq!(a11y.role(), Some(AriaRole::TextBox));
+    assert_eq!(a11y.label(), "Your name");
 
     // Replicate frame 1 into an independent NodeStore via NVE2 WireDecoder.
     let mut replica = NodeStore::replica();
@@ -290,54 +289,6 @@ fn drive_loop_settles_multi_hop_sync_error_boundary_cascade_without_async_wakeup
     // Settled: a further reconcile emits no mutations.
     surface.reconcile(FrameId(99));
     assert!(surface.last_changes().is_empty(), "{:?}", surface.last_changes());
-}
-
-#[component]
-fn SlotRoleApp() -> Element {
-    let mut phase = use_signal(|| 0u8);
-    let p = phase();
-    rsx! {
-        view {
-            pressable { test_id: "next", onpress: move |_| phase += 1, text { "next" } }
-            if p == 0 {
-                NveStreamSlot { slot_id: "draft", role: StreamSlotRole::Input, test_id: "slot",
-                    text { "form" }
-                }
-            } else if p == 1 {
-                NveStreamSlot { slot_id: "draft", test_id: "slot", text { "out" } }
-            }
-        }
-    }
-}
-
-#[test]
-fn stream_slot_role_is_a_typed_boundary_column_that_updates_and_clears() {
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, SlotRoleApp);
-    surface.reconcile(FrameId(1));
-    let role = |s: &DioxusSurface| {
-        let slot = s.store().get_by_test_id("slot").unwrap_or_else(|e| panic!("{e}"));
-        let b = s.store().try_row::<StreamBoundary>(slot).expect("boundary row");
-        (b.stream_slot().to_owned(), b.slot_role())
-    };
-    assert_eq!(role(&surface), ("draft".to_owned(), Some(StreamSlotRole::Input)));
-
-    let press = |s: &mut DioxusSurface, frame| {
-        let btn = s.store().get_by_test_id("next").unwrap_or_else(|e| panic!("{e}"));
-        let mut evs = EventBatchBuf::new();
-        evs.push_press(SurfaceId::ROOT, btn, TimestampUs::ZERO, 1.0, 1.0);
-        assert!(s.dispatch_events(evs.as_validated()));
-        s.reconcile(FrameId(frame));
-    };
-    press(&mut surface, 2);
-    assert_eq!(role(&surface), ("draft".to_owned(), Some(StreamSlotRole::Output)));
-
-    press(&mut surface, 3);
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        assert!(!surface.store().has::<StreamBoundary>(id), "slot removed: no boundary left");
-        stack.extend_from_slice(surface.store().children(id));
-    }
-    assert_eq!(StreamSlotRole::from_attr("bogus"), None);
 }
 
 #[test]

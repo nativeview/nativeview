@@ -180,7 +180,6 @@ void main() {
         final id = table.resource(row, InteractionTable.stateRules);
         if (id != 0) {
           sizes.add(c.resources.payload(id, expectedKind: stateRulesKind)?.length ?? -1);
-          expect(c.resources.payload(id, expectedKind: imageSrcResourceKind), isNull);
           expect(c.resources.payload(id, expectedKind: otherKind), isNull);
         }
       }
@@ -238,7 +237,8 @@ void main() {
 
   testWidgets('NveCanvasView updates tablePainters/layerPainters in place and disposes owned painter on unmount', (tester) async {
     final pA = _StubTablePainter('a');
-    final pB = _StubTablePainter('b');
+    final tableRepaint = ChangeNotifier();
+    final pB = _StubTablePainter('b', repaint: tableRepaint);
     final repaint = ChangeNotifier();
     final lA = _StubLayerPainter('la', repaint: repaint);
 
@@ -255,17 +255,24 @@ void main() {
     expect(owned.layerPainters, isEmpty);
     expect(render.alwaysNeedsCompositing, isFalse);
 
-    // Updating tablePainters/layerPainters keeps the owned NveScenePainter instance (preserving caches).
+    // Updating tablePainters/layerPainters keeps the owned NveScenePainter instance (preserving caches)
+    // and binds both table and layer repaint listenables.
     await tester.pumpWidget(host(tablePainters: [pA, pB], layerPainters: [lA]));
     expect(render.painter, same(owned), reason: 'owned painter updated in place without cache thrashing');
     expect(owned.tablePainters, [pA, pB]);
     expect(owned.layerPainters, [lA]);
     expect(render.alwaysNeedsCompositing, isTrue);
     expect(owned.isDisposed, isFalse);
+    expect(render.debugNeedsPaint, isFalse);
+    tableRepaint.notifyListeners();
+    expect(render.debugNeedsPaint, isTrue, reason: 'NveTablePainter.repaint schedules RenderNveCanvas paint');
+    await tester.pump();
+    expect(render.debugNeedsPaint, isFalse);
 
-    // Unmount disposes the owned painter cleanly.
+    // Unmount disposes the owned painter and unsubscribes repaint listenables cleanly.
     await tester.pumpWidget(const SizedBox());
     expect(owned.isDisposed, isTrue);
+    tableRepaint.dispose();
     repaint.dispose();
   });
 
@@ -364,11 +371,14 @@ void main() {
   });
 }
 
-final class _StubTablePainter implements NveTablePainter {
-  _StubTablePainter(String name) : tableKey = constId('test.stub.$name');
+final class _StubTablePainter extends NveTablePainter {
+  _StubTablePainter(String name, {this.repaint}) : tableKey = constId('test.stub.$name');
 
   @override
   final Key64 tableKey;
+
+  @override
+  final Listenable? repaint;
 
   @override
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}

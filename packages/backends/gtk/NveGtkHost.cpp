@@ -127,14 +127,18 @@ NveGtkHost::~NveGtkHost() {
   }
   g_signal_handlers_disconnect_by_data(press_gesture_, this);
   gtk_widget_remove_controller(overlay_wrapper_, press_gesture_);
+  if (live_paint_timer_id_ != 0u) {
+    g_source_remove(live_paint_timer_id_);
+    live_paint_timer_id_ = 0u;
+  }
   if (tick_id_ != 0u) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
   syncing_ = true;
   clear_top_layer_scrims();
   tree_.clear(adapter_);
   components_.clear_plugins();
+  components_.reset_binding();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
-  textures_.clear();
   if (display_ != nullptr) {
     gtk_style_context_remove_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_));
     g_object_unref(display_);
@@ -201,13 +205,42 @@ void NveGtkHost::hibernate() noexcept {
     gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
     tick_id_ = 0u;
   }
-  textures_.clear();
+  update_live_paint_timer();
+  components_.prune_resources();
 }
 
 void NveGtkHost::resume() noexcept {
   if (tick_id_ == 0u && overlay_wrapper_ != nullptr) {
     tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NveGtkHost::on_tick, this, nullptr);
   }
+  update_live_paint_timer();
+}
+
+bool NveGtkHost::tick_live_paint() noexcept {
+  if (!components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<NveGtkHost*>(ctx)->invalidate_node_paint(nid); }, this};
+  components_.invalidate_live_nodes(inv);
+  return components_.has_live_paint();
+}
+
+void NveGtkHost::update_live_paint_timer() noexcept {
+  const bool want = !is_hibernated() && components_.has_live_paint();
+  if (want && live_paint_timer_id_ == 0u) {
+    live_paint_timer_id_ = g_timeout_add_seconds(1u, &NveGtkHost::on_live_paint_tick, this);
+  } else if (!want && live_paint_timer_id_ != 0u) {
+    g_source_remove(live_paint_timer_id_);
+    live_paint_timer_id_ = 0u;
+  }
+}
+
+gboolean NveGtkHost::on_live_paint_tick(gpointer user_data) noexcept {
+  auto* self = static_cast<NveGtkHost*>(user_data);
+  if (self == nullptr || !self->tick_live_paint()) {
+    if (self != nullptr) self->live_paint_timer_id_ = 0u;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 bool NveGtkHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
@@ -263,7 +296,6 @@ bool NveGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, 
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
   focused_node_id_ = 0u;
   pending_blur_id_ = 0u;
-  pending_compose_end_id_ = 0u;
   (void)pump();
   return true;
 }
@@ -272,7 +304,6 @@ bool NveGtkHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t a
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
   focused_node_id_ = 0u;
   pending_blur_id_ = 0u;
-  pending_compose_end_id_ = 0u;
   (void)pump();
   return true;
 }
@@ -309,8 +340,12 @@ void NveGtkHost::sync_views() {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       scene_ = &*guard;
-      (void)tree_.sync(guard->reader(), tables_, adapter_);
+      const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
       modal_focus_.update(tree_.top_layer(), focused_node_id_);
+      if (const uint32_t n = guard->reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
+        focusable_facts_.resize(n);
+        for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
+      }
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;
@@ -349,12 +384,13 @@ void NveGtkHost::sync_views() {
   }
   sync_aria_relations();
   flush_css();
+  update_live_paint_timer();
   syncing_ = false;
-  const uint32_t end_compose = std::exchange(pending_compose_end_id_, 0u);
+  auto post_actions = std::exchange(post_sync_actions_, {});
   const uint32_t blur_id = std::exchange(pending_blur_id_, 0u);
   const auto alive = alive_;
-  if (end_compose != 0u) {
-    (void)dispatch_composition(end_compose, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+  for (auto& fn : post_actions) {
+    if (fn) fn();
     if (!alive->load(std::memory_order_acquire)) return;
   }
   if (blur_id != 0u) {
@@ -375,13 +411,23 @@ bool NveGtkHost::dispatch(const NveEvent& ev) {
   return changed;
 }
 
-bool NveGtkHost::dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
+bool NveGtkHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
+                                           std::string_view text, uint32_t flags) {
   if (syncing_) return false;
   const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const bool changed = session_->dispatch_text(node_id, kind, text);
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
   if (!alive->load(std::memory_order_acquire)) return changed;
   sync_views();
   return changed;
+}
+
+void NveGtkHost::defer_post_sync(std::function<void()> fn) {
+  if (!fn) return;
+  if (syncing_) {
+    post_sync_actions_.push_back(std::move(fn));
+  } else {
+    fn();
+  }
 }
 
 bool NveGtkHost::simulate_press(uint32_t node_id, float x, float y) {
@@ -397,14 +443,6 @@ bool NveGtkHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32
   return changed;
 }
 
-bool NveGtkHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
-  return dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-}
-
-bool NveGtkHost::dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
-  return dispatch_text(node_id, kind, text);
-}
-
 bool NveGtkHost::dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code,
                               uint32_t flags, uint32_t key_code) {
   if (syncing_) return false;
@@ -413,10 +451,6 @@ bool NveGtkHost::dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::s
   if (!alive->load(std::memory_order_acquire)) return changed;
   sync_views();
   return changed;
-}
-
-bool NveGtkHost::dispatch_submit(uint32_t node_id, std::string_view text) {
-  return dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
 }
 
 bool NveGtkHost::dispatch_focus(uint32_t node_id, bool focused) {
@@ -583,18 +617,15 @@ void NveGtkHost::on_viewport_realize(GtkWidget*, gpointer user_data) {
   host->sync_surface_size_from_widget();
 }
 
-void NveGtkHost::on_viewport_unrealize(GtkWidget*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->detach_surface_scale();
-}
+void NveGtkHost::on_viewport_unrealize(GtkWidget*, gpointer u) { static_cast<NveGtkHost*>(u)->detach_surface_scale(); }
 
-void NveGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->sync_surface_size_from_widget();
+void NveGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer u) {
+  static_cast<NveGtkHost*>(u)->sync_surface_size_from_widget();
 }
 
 void NveGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer user_data) {
   auto* host = static_cast<NveGtkHost*>(user_data);
-  int w = 0;
-  int h = 0;
+  int w = 0, h = 0;
   gtk_window_get_default_size(GTK_WINDOW(object), &w, &h);
   if (w > 0 && h > 0) {
     const double scale =
@@ -608,8 +639,6 @@ void NveGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer us
   }
 }
 
-void NveGtkHost::on_window_destroy(GtkWidget*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->window_binding_ = WindowBinding{};
-}
+void NveGtkHost::on_window_destroy(GtkWidget*, gpointer u) { static_cast<NveGtkHost*>(u)->window_binding_ = {}; }
 
 }  // namespace nve::gtk

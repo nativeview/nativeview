@@ -13,7 +13,6 @@ let package = Package(
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("CoreText"),
-                .linkedFramework("ImageIO"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
                 .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
             ]

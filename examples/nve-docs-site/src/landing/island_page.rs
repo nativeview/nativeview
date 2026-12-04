@@ -192,7 +192,7 @@ pub fn ExampleIslandPage(slug: &'static str) -> Element {
                     pressable {
                         test_id: "portal-back-examples",
                         accessibility_role: "link",
-                        "href": "{examples_href}",
+                        nve_table: nve_ui::link_href_attr(examples_href),
                         nve_style: btn_style.clone(),
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/examples"));
@@ -218,7 +218,7 @@ pub fn ExampleIslandPage(slug: &'static str) -> Element {
                     pressable {
                         test_id: "portal-switch-studio",
                         accessibility_role: "link",
-                        "href": "{studio_href}",
+                        nve_table: nve_ui::link_href_attr(studio_href),
                         nve_style: tab_style(studio_active),
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/examples/studio"));
@@ -229,7 +229,7 @@ pub fn ExampleIslandPage(slug: &'static str) -> Element {
                     pressable {
                         test_id: "portal-switch-kitchen-sink",
                         accessibility_role: "link",
-                        "href": "{kitchen_sink_href}",
+                        nve_table: nve_ui::link_href_attr(kitchen_sink_href),
                         nve_style: tab_style(kitchen_sink_active),
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/examples/kitchen-sink"));

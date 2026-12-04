@@ -9,8 +9,8 @@
 use nve_dioxus::prelude::*;
 use nve_dioxus::use_direct_host;
 use nve_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, TabList,
-    TabTrigger, TabsRoot,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit,
+    Input, TabList, TabTrigger, TabsRoot,
 };
 
 use crate::assets::avatar_for_author;
@@ -294,18 +294,20 @@ fn TaskCard(task: TaskItem, focused: bool) -> Element {
             text { nve_style: text_style(s.t.text.primary, 12.0), "{task.title}" }
             view {
                 nve_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
-                image {
-                    test_id: "task-avatar-{tid}",
-                    src: "{avatar_src}",
-                    alt: "{task.assignee}",
-                    resize_mode: "cover",
-                    accessibility_label: "Assignee avatar {task.assignee}",
-                    nve_style: TypedStyle::new()
-                        .width_px(18.0)
-                        .height_px(18.0)
-                        .flex_shrink(0.0)
-                        .radius(9.0)
-                        .border(1.0, s.t.border.default),
+                Image {
+                    test_id: Some(format!("task-avatar-{tid}")),
+                    src: avatar_src,
+                    alt: Some(task.assignee.clone()),
+                    fit: ImageFit::Cover,
+                    accessibility_label: Some(format!("Assignee avatar {}", task.assignee)),
+                    nve_style: Some(
+                        TypedStyle::new()
+                            .width_px(18.0)
+                            .height_px(18.0)
+                            .flex_shrink(0.0)
+                            .radius(9.0)
+                            .border(1.0, s.t.border.default),
+                    ),
                 }
                 text { nve_style: text_style(muted, 11.0), "{meta_line}" }
             }

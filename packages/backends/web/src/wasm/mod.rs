@@ -7,3 +7,24 @@ pub(crate) mod focus_recovery;
 pub(crate) mod inline;
 pub mod microtask;
 pub(crate) mod scroll_dom;
+
+/// Live `.value` of an `<input>`, `<textarea>`, or `<select>` (`None` for any other element).
+pub fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
+    use wasm_bindgen::JsCast;
+    el.dyn_ref::<web_sys::HtmlInputElement>().map(web_sys::HtmlInputElement::value)
+        .or_else(|| el.dyn_ref::<web_sys::HtmlTextAreaElement>().map(web_sys::HtmlTextAreaElement::value))
+        .or_else(|| el.dyn_ref::<web_sys::HtmlSelectElement>().map(web_sys::HtmlSelectElement::value))
+}
+
+/// Writes `.value` on a live `<input>`, `<textarea>`, or `<select>` only when it differs, so an
+/// unchanged value never resets the caret or selection.
+pub fn write_dom_control_value(el: &web_sys::Element, val: &str) {
+    use wasm_bindgen::JsCast;
+    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        if inp.value() != val { inp.set_value(val); }
+    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+        if ta.value() != val { ta.set_value(val); }
+    } else if let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>() && sel.value() != val {
+        sel.set_value(val);
+    }
+}

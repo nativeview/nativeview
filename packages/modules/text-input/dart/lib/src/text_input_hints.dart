@@ -1,0 +1,154 @@
+/// Pure-Dart `nve.text_input` hint resolution and controlled-text sync helpers consuming generated
+/// `TextInputTable`, `NveInputKind`, `NveInputMode`, and `NveAutofillHint` constants.
+library;
+
+import 'nve_text_input_tables.generated.dart';
+import 'nve_text_input_values.generated.dart';
+
+/// Resolves effective `NveInputMode` (`mode` wins when non-`text`, else falls back to `kind`).
+int effectiveInputMode(int mode, int kind) {
+  if (mode != NveInputMode.text) return mode;
+  return switch (kind) {
+    NveInputKind.email => NveInputMode.email,
+    NveInputKind.tel => NveInputMode.tel,
+    NveInputKind.url => NveInputMode.url,
+    NveInputKind.number => NveInputMode.decimal,
+    NveInputKind.search => NveInputMode.search,
+    _ => NveInputMode.text,
+  };
+}
+
+/// Returns `true` when input masking is active (`secure` flag set or `kind == NveInputKind.password`).
+bool isSecureInput(bool secure, int kind) => secure || kind == NveInputKind.password;
+
+/// Single-bit `TextInputTable.listener*` mask for `eventId`, or `0` when unknown.
+int textInputEventBit(int eventId) => switch (eventId) {
+  TextInputTable.eventChange => TextInputTable.listenerChange,
+  TextInputTable.eventSubmit => TextInputTable.listenerSubmit,
+  TextInputTable.eventCompositionStart => TextInputTable.listenerCompositionStart,
+  TextInputTable.eventCompositionUpdate => TextInputTable.listenerCompositionUpdate,
+  TextInputTable.eventCompositionEnd => TextInputTable.listenerCompositionEnd,
+  _ => 0,
+};
+
+/// Pure-Dart controlled-text state machine matching C++ `nve::text_input::ControlledText` and
+/// Swift `NveControlledTextState` (web-safe, zero platform dependencies).
+final class NveControlledText {
+  static const int maxInFlight = 32;
+
+  String _appValue = '';
+  String _dispatched = '';
+  final List<String> _inFlight = [];
+  int _lastValueGen = 0;
+  bool _synced = false;
+  bool _writing = false;
+  String? _pendingAppValue;
+  int? _pendingValueGen;
+
+  String get appValue => _appValue;
+  int get lastValueGen => _lastValueGen;
+  bool get writing => _writing;
+  bool get hasPendingPublish => _pendingAppValue != null;
+
+  /// Records an app publish received while IME composition is active without advancing
+  /// [appValue] or [lastValueGen] until composition ends or cancels.
+  void deferAppValue(String value, {int? valueGen}) {
+    _pendingAppValue = value;
+    _pendingValueGen = valueGen != null ? (valueGen & 0xFFFFFFFF) : null;
+  }
+
+  /// Clears any publish deferred during active IME composition.
+  void clearPendingPublish() {
+    _pendingAppValue = null;
+    _pendingValueGen = null;
+  }
+
+  /// Replays a publish deferred during active IME composition once composition ends without
+  /// emitting a new user edit; returns `true` when [appValue] must be written into the widget.
+  bool replayPendingPublish(String shown) {
+    final pending = _pendingAppValue;
+    if (pending == null) return false;
+    final gen = _pendingValueGen;
+    _pendingAppValue = null;
+    _pendingValueGen = null;
+    return appPublished(pending, shown, valueGen: gen);
+  }
+
+  /// Runs [body] inside a host-write guard so native change callbacks are not dispatched as edits.
+  R withHostWrite<R>(R Function() body) {
+    final prev = _writing;
+    _writing = true;
+    try {
+      return body();
+    } finally {
+      _writing = prev;
+    }
+  }
+
+  /// Returns `true` when [text] is a new user edit to dispatch as `TextInputTable.eventChange`.
+  bool userEdited(String text) {
+    if (_writing || text == _dispatched) return false;
+    _dispatched = text;
+    clearPendingPublish();
+    if (_inFlight.length == maxInFlight) _inFlight.removeAt(0);
+    _inFlight.add(text);
+    return true;
+  }
+
+  /// Decides whether the host must write [value] into the widget while it currently displays [shown].
+  ///
+  /// IMPORTANT: [valueGen] is strictly an explicit app-reset counter (unsigned 32-bit) — never feed
+  /// a per-mutation echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if
+  /// [value] differs from [_appValue] and matches an in-flight user edit, that lagging echo is
+  /// absorbed without clobbering newer typing; unrelated frames carrying unchanged [_appValue]
+  /// never evict [_inFlight].
+  bool appPublished(String value, String shown, {int? valueGen}) {
+    clearPendingPublish();
+    final gen = valueGen != null ? (valueGen & 0xFFFFFFFF) : _lastValueGen;
+    if (_synced && gen != _lastValueGen) {
+      _lastValueGen = gen;
+      if (value != _appValue) {
+        final echo = _inFlight.indexOf(value);
+        if (echo != -1) {
+          _inFlight.removeRange(0, echo + 1);
+          _appValue = value;
+          return false;
+        }
+      }
+      _dispatched = value;
+      _inFlight.clear();
+      _appValue = value;
+      return value != shown;
+    }
+    _lastValueGen = gen;
+
+    if (_synced && value == _appValue) return false;
+
+    var write = false;
+    final echo = _inFlight.indexOf(value);
+    if (echo != -1) {
+      _inFlight.removeRange(0, echo + 1);
+    } else if (!_synced || value != shown) {
+      _dispatched = value;
+      _inFlight.clear();
+      write = true;
+    }
+    _appValue = value;
+    _synced = true;
+    return write;
+  }
+
+  /// Reconciles a synchronous app answer (and optional explicit reset [valueGen]) after dispatching
+  /// an edit; returns `true` when [value] must be written back to the widget (transformed or
+  /// rejected edit).
+  bool appAnswered(String value, {int? valueGen}) {
+    clearPendingPublish();
+    if (valueGen != null) _lastValueGen = valueGen & 0xFFFFFFFF;
+    _synced = true;
+    _inFlight.clear();
+    final write = value != _dispatched;
+    if (write) _dispatched = value;
+    _appValue = value;
+    return write;
+  }
+}

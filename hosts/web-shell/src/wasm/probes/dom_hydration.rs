@@ -2,25 +2,54 @@
 //! base-value parity (`SELECT_BASE_CASES`) and container-as-root hydration
 //! (`<div id="app" data-nve-id="1">` adopted vs `<main data-nve-id="1">` demoted).
 
-use nve_test_support::web_fixtures::SELECT_BASE_CASES;
-use nve_backend_web::{WebBackend, WebTableSystem};
+use std::sync::{Arc, Mutex};
+
+use nve_abi::{EventBatchBuf, SurfaceId};
+use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot, Transaction};
 use nve_tables::tables::{TextContent, TextInput};
+use nve_test_support::web_fixtures::SELECT_BASE_CASES;
 use nve_web_html::HtmlDataAttrs;
 use wasm_bindgen::prelude::*;
 
 use super::{body, check, commit, document, element_value, new_store, query, report, ProbeResult};
 
-/// Test plugin rendering any `HtmlDataAttrs` node as `<select>` (`<select>` is plugin-only).
-struct SelectProbeSystem;
+/// Test plugin rendering any `HtmlDataAttrs` node as a value-controlled `<select>` (`<select>`
+/// is plugin-only) and recording every 3-way hydration reconciliation callback.
+#[derive(Clone, Default)]
+struct SelectProbeSystem {
+    reconciled: Arc<Mutex<Vec<(NodeId, String, bool)>>>,
+}
 
 impl WebTableSystem for SelectProbeSystem {
     fn slot(&self) -> TableSlot {
         HtmlDataAttrs::slot()
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::VALUE_CONTROL
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("select")
+    }
+
+    fn control_value<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        store.try_row::<TextInput>(node).map(|t| t.value())
+    }
+
+    fn on_hydrated_control(
+        &self,
+        node: NodeId,
+        resolved: &str,
+        emit_upstream: bool,
+        _surface_id: SurfaceId,
+        _events: &mut EventBatchBuf,
+    ) {
+        self.reconciled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((node, resolved.to_owned(), emit_upstream));
     }
 }
 
@@ -62,7 +91,8 @@ fn hydrate_select_case(mount: &web_sys::Element, expected: &str) -> Result<(), S
         &format!("Chrome select.value {browser:?}"),
     )?;
     let mut client = WebBackend::hydrate_into(mount.clone());
-    client.register_table_system(SelectProbeSystem);
+    let probe = SelectProbeSystem::default();
+    client.register_table_system(probe.clone());
     let mut store = new_store();
     let select_n = NodeId::new(2, 0);
     let incoming = format!("{expected}__client");
@@ -78,6 +108,11 @@ fn hydrate_select_case(mount: &web_sys::Element, expected: &str) -> Result<(), S
     check(
         report.reconciled_dirty_controls == 0,
         "SSR base value differs from the browser's select.value (false dirty control)",
+    )?;
+    let reconciled = probe.reconciled.lock().unwrap_or_else(|e| e.into_inner());
+    check(
+        reconciled.as_slice() == [(select_n, incoming, false)],
+        &format!("3-way <select> hydration reconciliation did not run as expected: {reconciled:?}"),
     )
 }
 

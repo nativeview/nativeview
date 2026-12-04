@@ -111,7 +111,6 @@ impl SurfaceState {
                 crate::scene_facts::FactFrame {
                     scene,
                     store,
-                    changes: &self.empty_changes,
                     box_kinds: &self.delta.box_kinds,
                 },
                 v.node_capacity as usize,
@@ -244,7 +243,6 @@ impl SurfaceState {
         let frame = crate::scene_facts::FactFrame {
             scene,
             store,
-            changes,
             box_kinds: &self.delta.box_kinds,
         };
         let (facts, fact_count) =

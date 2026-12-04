@@ -24,12 +24,13 @@ use dioxus_core::{AnyValue, ElementId, TemplateAttribute, TemplateNode};
 use nve_abi::SurfaceId;
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
-    self, AriaRole, FontStyle, Image, Interaction, Link, Scroll, TextContent, TextDecoration,
-    TextInput, Typography, VerticalAlign,
+    self, AriaRole, FontStyle, Interaction, Scroll, TextContent, TextDecoration, Typography,
+    VerticalAlign,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
 pub use drag_attrs::{DropAccept, DropEffectAttr};
+pub use listeners::{table_listener_attr, TableListenerAttr};
 
 use crate::hot_patch::{HotPatchIndex, NVE_TEMPLATE_ATTR};
 use crate::typed_style::TypedStyle;
@@ -92,7 +93,7 @@ pub struct NveMutationWriter {
     pub(crate) attached_tables: NodeSlotTable<TableAttrList>,
     /// Tracks active [`TypedStyle`] by `Rc` so updates diff cleanly with zero deep clones.
     pub(crate) typed_styles: NodeSlotTable<StoredTypedStyle>,
-    /// Tracks nodes whose static RSX tag (`pressable`/`button`/`a`) defaults to `CursorKind::Pointer`
+    /// Tracks nodes whose static RSX tag (`pressable`/`button`) defaults to `CursorKind::Pointer`
     /// so clearing an overriding `TypedStyle::cursor` restores the tag default instead of `Auto`.
     pub(crate) default_pointer_nodes: NodeSlotTable<()>,
     /// Tracks numeric standalone style attributes (`width`, `padding`, `opacity`, `z-index`, ...).
@@ -101,6 +102,9 @@ pub struct NveMutationWriter {
     pub(crate) buffer_pool: BufferPool,
     /// Dense node-index flags for non-table Dioxus listeners (bit 0 = `ontableevent`, bit 1 = custom).
     pub(crate) aux_event_flags: Vec<u8>,
+    /// Active nodes carrying `Interaction::global_key_target == true` so
+    /// [`Self::resolve_shortcuts_listener`] exits in 1 branch O(1) on the common 0-target path.
+    pub(crate) global_key_targets: Vec<NodeId>,
     /// Live template anchor index (`__nve_tpl`) and zero-alloc hot-patch scratch buffers.
     pub(crate) hot_patch: HotPatchIndex,
     #[cfg(test)]
@@ -126,6 +130,7 @@ impl NveMutationWriter {
             standalone_style_attrs: NodeSlotTable::new(),
             buffer_pool: BufferPool::default(),
             aux_event_flags: Vec::new(),
+            global_key_targets: Vec::new(),
             hot_patch: HotPatchIndex::new(),
             #[cfg(test)]
             standalone_replay_count: 0,
@@ -162,6 +167,12 @@ impl NveMutationWriter {
         self.elements.element_of(node_id)
     }
 
+    /// Number of tracked active `Interaction::global_key_target` nodes (0 on the O(1) fast path).
+    #[inline]
+    pub fn global_key_target_count(&self) -> usize {
+        self.global_key_targets.len()
+    }
+
     /// Resets the writer to an empty root-only store, recycling pooled style/table buffers and
     /// releasing every per-node side table and element mapping.
     pub fn reset(&mut self) {
@@ -181,6 +192,7 @@ impl NveMutationWriter {
         self.standalone_style_attrs
             .reset_with(|list| pool.recycle_list(list));
         self.aux_event_flags = Vec::new();
+        self.global_key_targets.clear();
         self.hot_patch.reset();
         #[cfg(test)]
         {
@@ -207,6 +219,7 @@ impl NveMutationWriter {
             standalone_style_attrs,
             buffer_pool,
             aux_event_flags,
+            global_key_targets,
             hot_patch,
             #[cfg(test)]
             standalone_replay_count,
@@ -234,6 +247,7 @@ impl NveMutationWriter {
             f(&mut mtx)
         };
         tx.commit_into(changes);
+        listeners::sync_global_key_targets(store, changes, global_key_targets);
         out
     }
 
@@ -389,7 +403,7 @@ impl StoreMutationTx<'_, '_> {
         self.replay_standalone_styles(node, layers);
     }
 
-    /// Restores the tag's default pointer cursor (`pressable`/`button`/`a`) after a `TypedStyle`
+    /// Restores the tag's default pointer cursor (`pressable`/`button`) after a `TypedStyle`
     /// update or clear dropped an explicit cursor override.
     #[inline]
     pub(crate) fn restore_tag_default_cursor(&mut self, node: NodeId) {
@@ -409,15 +423,6 @@ impl StoreMutationTx<'_, '_> {
             "scrollview" => {
                 let _ = self.tx.edit::<Scroll>(node);
             }
-            "image" => {
-                let _ = self.tx.edit::<Image>(node);
-            }
-            "textinput" | "input" => {
-                let _ = self.tx.edit::<TextInput>(node);
-            }
-            "textarea" => {
-                self.tx.edit::<TextInput>(node).multiline(true);
-            }
             "pressable" | "button" => {
                 self.tx
                     .edit::<Interaction>(node)
@@ -426,13 +431,6 @@ impl StoreMutationTx<'_, '_> {
                 self.tx
                     .edit::<tables::Accessibility>(node)
                     .role(Some(AriaRole::Button));
-                self.default_pointer_nodes.insert(node, ());
-            }
-            "a" => {
-                let _ = self.tx.edit::<Link>(node);
-                self.tx
-                    .edit::<Interaction>(node)
-                    .cursor(CursorKind::Pointer);
                 self.default_pointer_nodes.insert(node, ());
             }
             "b" | "strong" => {

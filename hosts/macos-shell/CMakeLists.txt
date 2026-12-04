@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;camera;blur;video;webview)")
+set(NVE_MODULES "svg;canvas;image;text-input" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;image;text-input;camera;blur;video;webview)")
 
 # `nve::host_cxx` + `nve::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
@@ -72,12 +72,12 @@ target_compile_definitions(nve_macos_shell_test PRIVATE
   NVE_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nve_test_dylib_stateful>"
   NVE_TEST_CREATE_FAIL_DYLIB="$<TARGET_FILE:nve_test_dylib_create_fail>"
 )
-target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell nve::svg_apple)
+target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell nve::svg_apple nve::image_apple nve::text_input_apple)
 add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 
-foreach(_suite parity hit_test svg top_layer external_drag text_fit)
+foreach(_suite parity hit_test svg paint_components top_layer external_drag text_fit)
   add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_test_macos_shell)
@@ -86,6 +86,10 @@ foreach(_suite parity hit_test svg top_layer external_drag text_fit)
 endforeach()
 target_link_libraries(nve_macos_parity_test PRIVATE nve::canvas_apple nve::canvas_cxx)
 target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_apple nve::svg_cxx_fixture)
+target_link_libraries(nve_macos_top_layer_test PRIVATE nve::text_input_apple)
+target_link_libraries(nve_macos_text_fit_test PRIVATE nve::text_input_apple)
+target_link_libraries(nve_macos_paint_components_test PRIVATE
+  nve::toggle_apple nve::gauge_apple nve::progress_apple nve::date_text_apple nve::charts_apple)
 
 add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -108,7 +112,12 @@ target_compile_options(nve_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wa
 target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_test_macos_shell)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nve_apple_mobile_hints_insets_test)
 
+# Compile the `dlopen`'d test fixture with `OBJCXX` so it always uses the exact same compiler and
+# ASan runtime as `nve_macos_os_modules_test` even when `CMAKE_CXX_COMPILER` (AppleClang) differs
+# from `CMAKE_OBJCXX_COMPILER` (Homebrew LLVM).
+set_source_files_properties(tests/test_direct_ffi_app.cpp PROPERTIES LANGUAGE OBJCXX)
 add_library(nve_test_dylib_direct_ffi SHARED tests/test_direct_ffi_app.cpp)
+set_target_properties(nve_test_dylib_direct_ffi PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_compile_options(nve_test_dylib_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
 target_link_libraries(nve_test_dylib_direct_ffi PRIVATE
   nve::clipboard_cxx
@@ -147,10 +156,24 @@ target_link_libraries(nve_macos_app_scene_test PRIVATE nve_test_macos_shell ${NV
 nve_configure_host_modules(TARGET nve_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_test(NAME macos_app_scene_test COMMAND nve_macos_app_scene_test)
 
-add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)
+add_executable(nve_apple_image_cache_test "${NVE_MODULES_DIR}/image/apple/Tests/apple_image_cache_test.mm")
 target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_apple_image_cache_test PRIVATE nve_test_macos_shell "-framework UniformTypeIdentifiers")
+target_link_libraries(nve_apple_image_cache_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_cache_test COMMAND nve_apple_image_cache_test)
+
+add_executable(nve_apple_image_plugin_test "${NVE_MODULES_DIR}/image/apple/Tests/apple_image_plugin_test.mm")
+target_compile_options(nve_apple_image_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_apple_image_plugin_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
+add_test(NAME apple_image_plugin_test COMMAND nve_apple_image_plugin_test)
+
+add_executable(nve_apple_text_input_plugin_test
+  "${NVE_MODULES_DIR}/text-input/apple/Tests/apple_text_input_plugin_test.mm"
+  "${NVE_MODULES_DIR}/text-input/apple/Tests/apple_text_input_lifecycle_test.mm"
+)
+target_compile_options(nve_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_include_directories(nve_apple_text_input_plugin_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(nve_apple_text_input_plugin_test PRIVATE nve::text_input_apple nve_test_macos_shell)
+add_test(NAME apple_text_input_plugin_test COMMAND nve_apple_text_input_plugin_test)
 
 nve_host_sanitize(
   nve_backend_apple
@@ -163,6 +186,13 @@ nve_host_sanitize(
   nve_haptics_apple
   nve_svg_apple
   nve_canvas_apple
+  nve_image_apple
+  nve_text_input_apple
+  nve_toggle_apple
+  nve_gauge_apple
+  nve_progress_apple
+  nve_date_text_apple
+  nve_charts_apple
   nve_blur_apple
   nve_video_apple
   nve_video_view_apple
@@ -183,4 +213,6 @@ nve_host_sanitize(
   nve_macos_desktop_menu_test
   nve_macos_app_scene_test
   nve_apple_image_cache_test
+  nve_apple_image_plugin_test
+  nve_apple_text_input_plugin_test
 )

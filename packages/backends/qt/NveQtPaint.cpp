@@ -69,65 +69,26 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   p.restore();
 }
 
-bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst, QRectF& out_src) noexcept {
-  const qreal dw = box.width(), dh = box.height(), iw = image.width(), ih = image.height();
-  if (dw <= 0.0 || dh <= 0.0 || iw <= 0.0 || ih <= 0.0) return false;
-  const auto centered = [&](qreal w, qreal h) {
-    return QRectF(box.x() + (dw - w) * 0.5, box.y() + (dh - h) * 0.5, w, h);
-  };
-  const auto natural = [&] {  // unscaled, centered, cropped to the box
-    const qreal w = std::min(dw, iw), h = std::min(dh, ih);
-    out_dst = centered(w, h);
-    out_src = QRectF((iw - w) * 0.5, (ih - h) * 0.5, w, h);
-  };
-  const auto contain = [&] {
-    const qreal s = std::min(dw / iw, dh / ih);
-    out_dst = centered(iw * s, ih * s);
-    out_src = QRectF(0.0, 0.0, iw, ih);
-  };
-  switch (fit) {
-    case NVE_IMAGE_FIT_FILL:
-      out_dst = box;
-      out_src = QRectF(0.0, 0.0, iw, ih);
-      return true;
-    case NVE_IMAGE_FIT_CONTAIN: contain(); return true;
-    case NVE_IMAGE_FIT_NONE: natural(); return true;
-    case NVE_IMAGE_FIT_SCALE_DOWN:
-      if (iw > dw || ih > dh) {
-        contain();
-      } else {
-        natural();
-      }
-      return true;
-    default: {  // cover
-      const qreal s = std::max(dw / iw, dh / ih);
-      const qreal cw = std::min(iw, dw / s), ch = std::min(ih, dh / s);
-      out_dst = box;
-      out_src = QRectF((iw - cw) * 0.5, (ih - ch) * 0.5, cw, ch);
-      return true;
-    }
-  }
-}
+namespace {
 
-QImage tinted_image(const QImage& image, const QColor& tint) {
-  QImage out = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-  QPainter p(&out);
-  p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-  p.fillRect(out.rect(), tint);
-  return out;
-}
-
-void paint_image(QPainter& p, const QRectF& box, qreal radius, const QImage& image, uint8_t fit) {
-  QRectF dst, src;
-  if (image.isNull() || !image_fit_rects(fit, box, QSizeF(image.size()) / image.devicePixelRatio(), dst, src)) return;
-  src = QRectF(src.topLeft() * image.devicePixelRatio(), src.size() * image.devicePixelRatio());
+void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components,
+                      host::PaintLayer layer) {
+  if (components == nullptr || n.active_paint.empty()) return;
+  const host::SlotMask128 mask =
+      layer == host::PaintLayer::Foreground ? components->paint_foreground_mask() : components->paint_before_mask();
+  if ((n.active_paint & mask).empty()) return;
+  const QRectF content = n.content_box.translated(box.topLeft());
+  if (!(content.width() > 0.0 && content.height() > 0.0)) return;
   p.save();
-  p.setRenderHint(QPainter::Antialiasing, true);
-  p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-  p.setClipPath(rounded_path(box, radius), Qt::IntersectClip);
-  p.drawImage(dst, image, src);
+  p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
+  p.translate(content.topLeft());
+  QtPaintContext ctx{&p};
+  const NveLayoutRect local{0.0f, 0.0f, static_cast<float>(content.width()), static_cast<float>(content.height())};
+  (void)components->paint_node(ctx, n.node_id, n.primary_slot, n.active_paint, layer, local);
   p.restore();
 }
+
+}  // namespace
 
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {
   p.setRenderHint(QPainter::Antialiasing, true);
@@ -142,23 +103,16 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
         (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft(), n.text_formats);
         p.restore();
         break;
-      case NodeContent::Image: paint_image(p, content, n.visual.radius, n.image, n.fit); break;
       case NodeContent::None: break;
     }
   }
-  const auto paint_layer = [&](host::PaintLayer layer, host::SlotMask128 mask) {
-    if (components == nullptr || (n.active_paint & mask).empty() || !(content.width() > 0.0 && content.height() > 0.0)) return;
-    p.save();
-    p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
-    p.translate(content.topLeft());
-    QtPaintContext ctx{&p};
-    const NveLayoutRect local{0.0f, 0.0f, static_cast<float>(content.width()), static_cast<float>(content.height())};
-    (void)components->paint_node(ctx, n.node_id, n.primary_slot, n.active_paint, layer, local);
-    p.restore();
-  };
-  if (components != nullptr && n.active_paint.any()) paint_layer(host::PaintLayer::BeforeBorders, components->paint_before_mask());
+  paint_node_layer(p, box, n, components, host::PaintLayer::BeforeBorders);
   paint_box_border(p, box, n.visual);
-  if (components != nullptr && n.active_paint.any()) paint_layer(host::PaintLayer::Foreground, components->paint_foreground_mask());
+}
+
+void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {
+  p.setRenderHint(QPainter::Antialiasing, true);
+  paint_node_layer(p, box, n, components, host::PaintLayer::Foreground);
 }
 
 }  // namespace nve::qt

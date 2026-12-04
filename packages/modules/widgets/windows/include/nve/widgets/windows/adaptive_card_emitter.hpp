@@ -1,14 +1,8 @@
-// Portable `nve::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter.
-//
-// Lowering rules (`docs/design/widgets.md` §3.1, §3.2 #3, §3.3):
-// - Maps `WidgetSize::{Small,Medium,Large}` 1:1 to `WidgetFamily` (`ExtraLarge`/`Accessory*`
-//   cleanly rejected by default or degraded when `allow_degraded_family = true`).
-// - Dispatches registered module tables (`svg`, `gauge`, `progress`, `date-text`, `toggle`) via an
-//   immutable `TableAdapterMap` (`Key64 -> TableAdapterFn`); unconditionally skips `nve.toggle`
-//   fallback descendants and NEVER emits `Input.Toggle`.
-// - Enforces `MAX_WIDGET_TREE_DEPTH = 8`, `MAX_ADAPTIVE_CARD_BYTES = 24 KiB`, `wrap: true` (unless
-//   `WhiteSpace::NoWrap`), explicit `style` paired with every `showBorder: true`, and rejects
-//   `ms-appx:///` and inline raw raster bitmaps.
+// Portable `nve::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter (`docs/design/widgets.md`).
+// Maps `WidgetSize` 1:1 to `WidgetFamily` (optional degraded fallback), dispatches module tables
+// (`svg`, `gauge`, `progress`, `date-text`, `toggle`) via immutable `TableAdapterMap` (never emits
+// `Input.Toggle`), and enforces depth (8), size (24 KiB), `wrap: true`, explicit border `style`,
+// and rejection of `ms-appx:///` and inline raw raster bitmaps.
 #pragma once
 
 #include <cstddef>
@@ -19,9 +13,13 @@
 #include <utility>
 #include <vector>
 
+#include <nve/adaptive_paint/nve_adaptive_paint_tables.generated.h>
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
+#include <nve/image/nve_image_tables.generated.h>
+#include <nve/linking/nve_linking_tables.generated.h>
+#include <nve/media_fit/nve_media_fit_values.generated.h>
 #include <nve/widgets/nve_widgets_tables.generated.h>
 #include <nve/widgets/windows/color_map.hpp>
 #include <nve/widgets/windows/detail/emitter_helpers.hpp>
@@ -553,20 +551,15 @@ class AdaptiveCardEmitter {
           }
         }
         writer.begin_object();
-        writer.key("type");
-        writer.str("Container");
+        writer.key("type"); writer.str("Container");
         write_container_chrome(writer, idx, spacing, {});
         if (child0_is_img) {
-          writer.key("backgroundImage");
-          writer.begin_object();
-          writer.key("url");
-          writer.str(bg_url);
-          writer.key("fillMode");
-          writer.str("cover");
+          writer.key("backgroundImage"); writer.begin_object();
+          writer.key("url"); writer.str(bg_url);
+          writer.key("fillMode"); writer.str("cover");
           writer.end_object();
         }
-        writer.key("items");
-        writer.begin_array();
+        writer.key("items"); writer.begin_array();
         for (size_t i = child0_is_img ? 1u : 0u; i < kids.size(); ++i) {
           bool child_emitted = false;
           if (const EmitError e = emit_node(writer, kids[i], depth + 1u, {}, eff_style, child_emitted);
@@ -586,11 +579,9 @@ class AdaptiveCardEmitter {
         emitted_out = true;
         if (!has_visual_card_box(idx)) return emit_row_column_set(writer, idx, kids, depth, spacing, eff_style);
         writer.begin_object();
-        writer.key("type");
-        writer.str("Container");
+        writer.key("type"); writer.str("Container");
         write_container_chrome(writer, idx, spacing, {});
-        writer.key("items");
-        writer.begin_array();
+        writer.key("items"); writer.begin_array();
         if (const EmitError e = emit_row_column_set(writer, idx, kids, depth, {}, eff_style); e != EmitError::None) {
           return e;
         }
@@ -604,11 +595,9 @@ class AdaptiveCardEmitter {
       const std::string_view row_spacing = column_row_spacing(idx);
 
       writer.begin_object();
-      writer.key("type");
-      writer.str("Container");
+      writer.key("type"); writer.str("Container");
       write_container_chrome(writer, idx, spacing, v_align);
-      writer.key("items");
-      writer.begin_array();
+      writer.key("items"); writer.begin_array();
       bool emitted_any = false;
       for (size_t i = 0u; i < kids.size(); ++i) {
         const uint32_t child = kids[reverse ? (kids.size() - 1u - i) : i];

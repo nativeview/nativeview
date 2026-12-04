@@ -4,6 +4,7 @@
 // opener, keep-alive close / reopen, Escape forwarded as a plain key (consumed iff an overlay
 // closes; never a host close), pointer-down light dismiss (modal swallows, popover lets the press
 // through, anchor excluded), and mounted overlays exposed under the accessible root.
+#include "nve_host_modules.generated.h"
 #include "qt_quick_helpers.hpp"
 
 #include <nve/host/testing/top_layer_scene.hpp>
@@ -53,6 +54,7 @@ void test_quick_top_layer_contract() {
   (void)app.w.set_str(S::kModalBtn, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Confirm");
   QuickHarness q(QSize(640, 420));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   q.window.requestActivate();
   item.forceActiveFocus();
@@ -127,6 +129,7 @@ void test_quick_modal_focus_contract() {
   S::mount_nested(app.w);
   QuickHarness q(QSize(640, 420));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   q.window.requestActivate();
   item.forceActiveFocus();

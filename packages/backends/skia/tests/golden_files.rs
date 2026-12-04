@@ -13,11 +13,10 @@
 use std::sync::Arc;
 
 use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::image_cache::{decode_png as skia_decode_png, encode_rgba_png};
 use nve_backend_skia::text::CosmicTextEngine;
 use nve_backend_skia::{PixelBuffer, SkiaBackend};
 use nve_engine::{StoreBackend, Viewport};
-use nve_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, assert_golden, diff_rgba, encode_png};
+use nve_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, assert_golden, decode_png, diff_rgba, encode_png};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{Layout, TextContent, Visual};
 
@@ -178,10 +177,8 @@ fn pixel_buffer_rgba_conversion_round_trips_and_the_image_decoder_reads_golden_p
     assert_eq!(PixelBuffer::from_rgba8(2, 2, &src).expect("from").to_rgba8(), src);
     assert!(PixelBuffer::from_rgba8(2, 2, &src[..15]).is_none());
 
-    // The production decoder reads harness-written PNGs losslessly; its encoder rejects bad input.
+    // Harness PNG round-trip is lossless.
     let png = encode_png(RgbaImage::from_rgba(2, 2, src.to_vec()).expect("image").view()).expect("encode");
-    let decoded = skia_decode_png(&png).expect("decode");
-    assert_eq!((decoded.width(), decoded.height(), decoded.rgba()), (2, 2, &src[..]));
-    assert!(encode_rgba_png(4, 4, &[0u8; 10]).is_err());
-    assert!(encode_rgba_png(0, 4, &[]).is_err());
+    let decoded = decode_png(&png).expect("decode");
+    assert_eq!((decoded.width(), decoded.height(), decoded.as_bytes()), (2, 2, &src[..]));
 }

@@ -21,11 +21,13 @@ nve-clipboard = { workspace = true }
 nve-engine = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-haptics = { workspace = true }
+nve-image = { workspace = true }
 nve-linking = { workspace = true }
 nve-secure-store = { workspace = true }
 nve-store = { workspace = true }
 nve-system-env = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 
 [lints]
 workspace = true

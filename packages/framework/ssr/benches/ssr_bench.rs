@@ -111,7 +111,11 @@ fn bench_nve_ssr(c: &mut Criterion) {
 
     let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(2))
         .expect("pool init");
-    let page = SsrPageOptions::new("Bench SSR", WebBackend::new)
+    let page = SsrPageOptions::new("Bench SSR", || {
+        let mut backend = WebBackend::new();
+        nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+        backend
+    })
         .with_style_nonce("benchNonce1234567890==")
         .with_modulepreload_src("/app.js")
         .with_async_boot_src("/app.js");

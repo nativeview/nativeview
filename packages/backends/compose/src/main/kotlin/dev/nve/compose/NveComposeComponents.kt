@@ -38,6 +38,9 @@ class NveImmutableBytes(val bytes: ByteArray) {
 interface NveComponentSnapshot {
     /** Resource id tracked by [NveSceneState] for `dirty_resources` re-capture (`0`: none). */
     val resourceId: Int get() = 0
+
+    /** Secondary resource id tracked by [NveSceneState] for `dirty_resources` re-capture (`0`: none). */
+    val secondaryResourceId: Int get() = 0
 }
 
 /** Paint layer of an [NveComposePaintComponent] inside a node's `Box`. */
@@ -53,6 +56,12 @@ enum class NveComposePaintLayer {
 sealed interface NveComposeComponent {
     /** Published word-table key this component owns (e.g. `NveSvgTables.Svg.KEY`). */
     val tableKey: Key64
+
+    /** True when captured snapshots depend on inherited `nve.typography` and must re-capture on `Typography` deltas. */
+    val watchesTypography: Boolean get() = false
+
+    /** True when captured snapshots depend on direct children and must re-capture on child deltas. */
+    val watchesChildren: Boolean get() = false
 
     /**
      * Captures an immutable [NveComponentSnapshot] for node [nodeIndex] while [scene] is acquired.
@@ -81,7 +90,7 @@ interface NveComposePaintComponent : NveComposeComponent {
     fun createPainter(): NveComposeComponentPainter
 }
 
-/** Native-view Compose component (e.g. `AndroidView`-backed video, webview, camera leaves). */
+/** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NveComposeNativeViewComponent : NveComposeComponent {
     @Composable
     fun Content(
@@ -90,6 +99,18 @@ interface NveComposeNativeViewComponent : NveComposeComponent {
         modifier: Modifier,
         children: @Composable () -> Unit,
     )
+
+    @Composable
+    fun Content(
+        node: NveNode,
+        snapshot: NveComponentSnapshot,
+        modifier: Modifier,
+        controller: NveSurfaceController,
+        visible: Boolean,
+        children: @Composable () -> Unit,
+    ) {
+        Content(node, snapshot, modifier, children)
+    }
 }
 
 /**
@@ -99,29 +120,35 @@ interface NveComposeNativeViewComponent : NveComposeComponent {
  * registrations change). Plain nodes pay one bitmask test; component nodes index directly in O(1).
  */
 @Stable
-class NveComposeComponentRegistry {
+class NveComposeComponentRegistry private constructor(private val immutable: Boolean) {
+    constructor() : this(immutable = false)
+
     private val slots = SlotRegistry<NveComposeComponent>()
 
-    fun register(component: NveComposeComponent): NveComposeComponentRegistry {
-        slots.register(component.tableKey, component)
-        return this
+    private fun requireMutable() {
+        if (immutable) throw UnsupportedOperationException("NveComposeComponentRegistry.EMPTY is immutable")
     }
 
-    fun registerAll(other: NveComposeComponentRegistry): NveComposeComponentRegistry {
+    fun register(component: NveComposeComponent): NveComposeComponentRegistry = apply {
+        requireMutable()
+        slots.register(component.tableKey, component)
+    }
+
+    fun registerAll(other: NveComposeComponentRegistry): NveComposeComponentRegistry = apply {
+        requireMutable()
         slots.registerAll(other.slots)
-        return this
     }
 
     val isEmpty: Boolean get() = slots.isEmpty
     val size: Int get() = slots.size()
 
-    internal fun bind(scene: SceneReader) { slots.bind(scene) }
+    internal fun bind(scene: SceneReader): Boolean = slots.bind(scene)
     internal fun resolveSlot(scene: SceneReader, index: Int): Int = slots.resolveSlot(scene, index)
     fun componentAtSlot(slot: Int): NveComposeComponent? = slots.atSlot(slot)
     internal fun activeCount(): Int = slots.activeCount()
     internal fun activeSlot(k: Int): Int = slots.activeSlot(k)
 
     companion object {
-        val EMPTY = NveComposeComponentRegistry()
+        val EMPTY = NveComposeComponentRegistry(immutable = true)
     }
 }

@@ -84,16 +84,23 @@ impl<A: DesktopApp> DesktopSession<A> {
             if storage.row_count == 0 {
                 return false;
             }
+            let probe = nve_engine::LayoutRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+            let active = |id| s.external_texture(store, id, probe, &mut nve_backend_skia::ExternalTextureQuery::fixed_size(1, 1)).is_some();
             if !storage.owners.is_empty() {
-                storage
-                    .owners
-                    .iter()
-                    .any(|&id| store.is_live(id) && s.external_texture(store, id).is_some())
+                storage.owners.iter().any(|&id| store.is_live(id) && active(id))
             } else {
-                store
-                    .live_nodes()
-                    .any(|id| store.has_slot(id, s.slot()) && s.external_texture(store, id).is_some())
+                store.live_nodes().any(|id| store.has_slot(id, s.slot()) && active(id))
             }
+        })
+    }
+
+    /// Returns `true` when this session's store contains at least one row for a registered
+    /// direct-paint plugin (`SkiaTableSystem::paints_directly`), gating `PluginInvalidated` redraws.
+    pub fn has_direct_paint_ops(&self) -> bool {
+        let (_, reg) = self.replica.backend().scene_paint_parts();
+        let store = self.replica.store();
+        reg.any_in_mask(reg.paints_directly_mask(), |s| {
+            store.table_storage(s.slot()).is_some_and(|st| st.row_count > 0)
         })
     }
 

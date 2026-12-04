@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include <nve/adaptive_paint/nve_adaptive_paint_tables.generated.h>
 #include <nve/date_text/windows/adaptive_card.hpp>
 #include <nve/gauge/windows/adaptive_card.hpp>
 #include <nve/generated/nve_tables.generated.h>

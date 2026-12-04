@@ -109,3 +109,35 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
         "linking steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
     );
 }
+
+#[test]
+fn link_drag_contributor_is_zero_alloc_on_non_link_and_empty_href() {
+    use nve_engine::drag::DragPayloadRegistry;
+    use nve_linking::{register_link_drag_contributor, Link};
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (plain, empty_link) = {
+        let mut tx = store.tx();
+        let plain = tx.create();
+        let empty_link = tx.create();
+        tx.edit::<Link>(empty_link).href("");
+        tx.set_children(NodeId::ROOT, &[plain, empty_link]);
+        tx.commit_into(&mut changes);
+        (plain, empty_link)
+    };
+    let mut reg = DragPayloadRegistry::new();
+    register_link_drag_contributor(&mut reg);
+
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            assert_eq!(reg.contribute(&store, black_box(plain)), None);
+            assert_eq!(reg.contribute(&store, black_box(empty_link)), None);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "LinkDragContributor must allocate 0 times for non-link / empty-href nodes"
+    );
+}

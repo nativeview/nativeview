@@ -56,9 +56,9 @@ void runEventBatch(Check c) {
       keyCode: 219,
       timestampUs: 108,
     ),
-    const RuntimeEvent.textChange(16, '\uFEFFhéllo 🚀', timestampUs: 109),
-    const RuntimeEvent.submit(16, 'done', timestampUs: 110),
-    RuntimeEvent.composition(NveTextInputEvent.compositionUpdate, 16, '漢', timestampUs: 111),
+    RuntimeEvent.tableText(customTable, 0, '\uFEFFhéllo 🚀', nodeId: 16, timestampUs: 109),
+    RuntimeEvent.tableText(customTable, 1, 'done', nodeId: 16, timestampUs: 110),
+    RuntimeEvent.tableText(customTable, 3, '漢', nodeId: 16, timestampUs: 111),
     const RuntimeEvent.scroll(17, 10.0, 20.5, 300.0, 900.0, timestampUs: 112),
     const RuntimeEvent.layout(18, 4.0, 8.0, 120.0, 48.0, timestampUs: 113),
     const RuntimeEvent.custom(1, 'props', value: {'n': 2, 'ok': true, 'ratio': 0.5}, timestampUs: 114),
@@ -74,8 +74,49 @@ void runEventBatch(Check c) {
       3,
       surfaceId: 9,
       nodeId: 20,
+      flags: nveEventFlagModShift | nveEventFlagUtf8Bytes | nveEventFlagCustomNamed,
       payload: const [11, 22, 33, 44, 55, 66],
       data: Uint8List.fromList([1, 2, 3]),
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.tableText(
+      customTable,
+      4,
+      'status: café 🚀',
+      surfaceId: 9,
+      nodeId: 21,
+      flags: nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagCustomNamed,
+      payload: const [101, 202, 303, 404, 505, 606],
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.tableText(
+      nveTableScroll,
+      0,
+      'built-in café',
+      surfaceId: 9,
+      nodeId: 22,
+      flags: nveEventFlagModShift,
+      payload: const [1, 2, 3, 4, 5, 6],
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.table(
+      nveTableInteraction,
+      0,
+      surfaceId: 9,
+      nodeId: 23,
+      flags: nveEventFlagModAlt,
+      payload: const [10, 20, 30, 40, 50, 60],
+      data: Uint8List.fromList([0xAA, 0xBB]),
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.tableText(
+      customTable,
+      6,
+      '',
+      surfaceId: 9,
+      nodeId: 24,
+      flags: nveEventFlagModAlt,
+      payload: const [7, 8, 9, 10, 11, 12],
       timestamp: tsBig,
     ),
   ];
@@ -129,11 +170,11 @@ void runEventBatch(Check c) {
   c.that((kSplit.flags & nveEventFlagKeySplitBytes) != 0, 'split key flag');
   c.eq((kSplit.key, kSplit.code, kSplit.keyCode), ('DeadCircumflexKey123', 'BracketLeft', 219), 'split key');
 
-  // TextInput.
-  c.eq(decoded[9].textInput, NveTextInputEvent.change, 'textChange');
-  c.eq(decoded[9].text, '\uFEFFhéllo 🚀', 'textChange preserves BOM + emoji');
-  c.eq((decoded[10].textInput, decoded[10].text), (NveTextInputEvent.submit, 'done'), 'submit');
-  c.eq((decoded[11].textInput, decoded[11].text), (NveTextInputEvent.compositionUpdate, '漢'), 'composition');
+  // Table UTF-8 text events.
+  c.eq((decoded[9].table, decoded[9].event), (customTable, 0), 'tableText 0');
+  c.eq(decoded[9].text, '\uFEFFhéllo 🚀', 'tableText preserves BOM + emoji');
+  c.eq((decoded[10].table, decoded[10].event, decoded[10].text), (customTable, 1, 'done'), 'tableText 1');
+  c.eq((decoded[11].table, decoded[11].event, decoded[11].text), (customTable, 3, '漢'), 'tableText 3');
 
   // Scroll + Layout.
   c.eq(decoded[12].scrollEvent, NveScrollEvent.scroll, 'scroll');
@@ -159,15 +200,57 @@ void runEventBatch(Check c) {
   // Generic table event + exact 64-bit timestamp.
   final gen = decoded[17];
   c.eq((gen.table, gen.event, gen.surfaceId, gen.nodeId), (customTable, 3, 9, 20), 'generic table event');
+  c.eq(gen.flags, nveEventFlagModShift, 'generic table event strips internal framing bits');
   c.eq(gen.timestamp, tsBig, '64-bit timestamp exact above 2^53');
   c.eq(gen.rawPayload?.join(','), '11,22,33,44,55,66', 'raw payload preserved');
   c.eq(gen.data?.join(','), '1,2,3', 'generic data preserved');
+  c.that(!gen.hasUtf8Text, 'raw binary table event hasUtf8Text == false');
+
+  final genText = decoded[18];
+  c.eq((genText.table, genText.event, genText.surfaceId, genText.nodeId), (customTable, 4, 9, 21), 'generic tableText');
+  c.eq(
+    genText.flags,
+    nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagUtf8Bytes,
+    'tableText preserves caller flags + sets UTF8_BYTES',
+  );
+  c.that(genText.hasUtf8Text && !genText.bubbles, 'tableText hasUtf8Text & non-bubbling');
+  c.eq(genText.rawPayload?.join(','), '101,202,303,404,505,606', 'tableText 6 words preserved');
+  c.eq(genText.text, 'status: café 🚀', 'tableText UTF-8 round-trip');
+
+  // Built-in table keys via RuntimeEvent.tableText / RuntimeEvent.table preserve all 6 payload words + text/bytes!
+  final builtinText = decoded[19];
+  c.eq((builtinText.table, builtinText.event, builtinText.surfaceId, builtinText.nodeId),
+      (nveTableScroll, 0, 9, 22), 'tableText on nveTableScroll');
+  c.eq(builtinText.flags, nveEventFlagModShift | nveEventFlagUtf8Bytes, 'tableText on built-in table flags');
+  c.that(builtinText.hasUtf8Text, 'tableText on built-in table hasUtf8Text');
+  c.eq(builtinText.rawPayload?.join(','), '1,2,3,4,5,6', 'tableText on nveTableScroll preserves all 6 words');
+  c.eq(builtinText.text, 'built-in café', 'tableText on nveTableScroll preserves UTF-8 bytes');
+
+  final builtinRaw = decoded[20];
+  c.eq((builtinRaw.table, builtinRaw.event, builtinRaw.surfaceId, builtinRaw.nodeId),
+      (nveTableInteraction, 0, 9, 23), 'table on nveTableInteraction');
+  c.eq(builtinRaw.flags, nveEventFlagModAlt, 'table on built-in table flags');
+  c.eq(builtinRaw.rawPayload?.join(','), '10,20,30,40,50,60', 'table on nveTableInteraction preserves all 6 words');
+  c.eq(builtinRaw.data?.join(','), '170,187', 'table on nveTableInteraction preserves raw bytes');
+
+  // Empty-string tableText sets UTF8_BYTES, bytesLen == 0, text == ''.
+  final emptyText = decoded[21];
+  final emptyRecView = ByteData.sublistView(batch.records, 21 * nveEventSize, 22 * nveEventSize);
+  c.eq(emptyRecView.getUint32(60, Endian.little), 0, 'empty tableText bytesLen == 0');
+  c.eq(emptyText.flags, nveEventFlagModAlt | nveEventFlagUtf8Bytes, 'empty tableText sets UTF8_BYTES');
+  c.that(emptyText.hasUtf8Text && emptyText.text == '' && emptyText.data == null, 'empty tableText text == ""');
+  c.eq(emptyText.rawPayload?.join(','), '7,8,9,10,11,12', 'empty tableText preserves all 6 words');
+
+  c.throwsA<BinCodecException>(
+    () => EventBatch.encode([RuntimeEvent.tableText(customTable, 5, '\uD800')]),
+    'lone surrogate tableText',
+  );
 
   // Empty batch round-trip.
   c.eq(EventBatch.fromWireBytes(EventBatch.empty.toWireBytes()).decodeEvents().length, 0, 'empty wire round-trip');
 
   // Lone surrogate rejected on encode.
-  c.throwsA<BinCodecException>(() => EventBatch.encode([const RuntimeEvent.textChange(1, '\uD800')]), 'lone surrogate text');
+  c.throwsA<BinCodecException>(() => EventBatch.encode([RuntimeEvent.tableText(customTable, 0, '\uD800', nodeId: 1)]), 'lone surrogate text');
   c.throwsA<BinCodecException>(() => EventBatch.encode([RuntimeEvent.key(NveInteractionEvent.keyDown, 1, '\uD800', '')]), 'lone surrogate key');
 
   // Wire / validation error cases.

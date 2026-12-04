@@ -6,7 +6,7 @@
 //! attach/detach without child-list edits).
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{TextContent, TextInput};
+use nve_tables::tables::TextContent;
 use wasm_bindgen::JsCast;
 
 use crate::html::is_void_html_tag;
@@ -25,8 +25,8 @@ impl WebBackend {
     /// - For container/paragraph nodes with element children, maintains at most one leading
     ///   `TEXT_NODE` before `first_element_child` for non-empty own text and removes stray text
     ///   nodes elsewhere.
-    /// - Void HTML tags (e.g. `<br>`, `<img>`, `<input>`) and `TextInput` / plugin-inner-HTML
-    ///   nodes are never given text-node children.
+    /// - Void HTML tags (e.g. `<br>`, `<img>`, `<input>`) and plugin-owned-children /
+    ///   plugin-inner-HTML nodes are never given text-node children.
     pub(crate) fn sync_own_text_node(
         &self,
         doc: &web_sys::Document,
@@ -36,7 +36,6 @@ impl WebBackend {
         tag: &str,
     ) {
         if is_void_html_tag(tag)
-            || store.has::<TextInput>(id)
             || self.renderer.plugin_inner_html(id).is_some()
             || self.renderer.registry().owns_children(store, id)
             || el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
@@ -122,7 +121,7 @@ impl WebBackend {
                 } else {
                     (existing, false)
                 };
-                self.sync_full_element(store, nid, &el, tag);
+                self.sync_full_element(store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();
                 }

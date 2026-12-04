@@ -6,7 +6,6 @@
 #endif
 
 #include "NveWinHost.hpp"
-#include "NveWinTextInputs.hpp"
 
 #include <d2d1_1.h>
 #include <windows.h>
@@ -15,7 +14,6 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <list>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -25,28 +23,8 @@
 #include <vector>
 
 struct IDropTarget;
-struct IWICImagingFactory;
 
 namespace nve::win {
-
-enum class WinA11yActionKind : uint32_t {
-  Unknown = 0,
-  Click = 1,
-  Focus = 2,
-  Blur = 3,
-  SetValue = 4,
-  SetNumericValue = 5,
-  ReplaceSelectedText = 6,
-  SetTextSelection = 7,
-  ScrollIntoView = 8,
-  ScrollBy = 9,
-  SetScrollOffset = 10,
-  Increment = 11,
-  Decrement = 12,
-  Expand = 13,
-  Collapse = 14,
-  ShowContextMenu = 15,
-};
 
 struct WinA11yAction {
   uint32_t node_id = 0u;
@@ -87,8 +65,8 @@ using WinMessageTranslator = std::function<bool(MSG& msg)>;
 
 /// Runtime wake (any thread) -> `NveWinHost::pump()` on the UI thread.
 inline constexpr UINT WM_APP_WAKE = WM_APP + 1u;
-/// Re-place the native `EDIT` overlays after the visual tree changed (coalesced, never inline).
-inline constexpr UINT WM_APP_SYNC_INPUTS = WM_APP + 2u;
+/// Re-place native child-HWND views after the visual tree changed (coalesced, never inline).
+inline constexpr UINT WM_APP_SYNC_NATIVE_VIEWS = WM_APP + 2u;
 /// UIA assistive-technology action marshaled from a COM worker thread onto the UI thread.
 inline constexpr UINT WM_APP_A11Y_ACTION = WM_APP + 3u;
 
@@ -115,9 +93,8 @@ struct WinWindowHooks {
 };
 
 /// Device resources of ONE render target, owned next to it (window member, screenshot local) and
-/// released deterministically with it: WIC-decoded bitmaps (bounded LRU, own WIC factory) and
-/// per-node DirectWrite layouts (rebuilt when text / style / box change, dropped with the node).
-/// UI-thread only.
+/// released deterministically with it: per-node DirectWrite layouts, solid brushes, and Direct2D
+/// box-shadow effect graphs. UI-thread only.
 class D2DPaintCache {
  public:
   D2DPaintCache() = default;
@@ -125,9 +102,6 @@ class D2DPaintCache {
   D2DPaintCache(const D2DPaintCache&) = delete;
   D2DPaintCache& operator=(const D2DPaintCache&) = delete;
 
-  /// Bitmap of `src` on `rt` (decoded on a miss; `nullptr` when it does not decode or is not a
-  /// local / inline image). Borrowed until `release()` or eviction.
-  ID2D1Bitmap* bitmap(ID2D1RenderTarget* rt, const WinImageSource& src);
   /// Layout of node `node`'s `text` in a `width` x `height` box. Borrowed until the next call
   /// for the node or `prune`.
   IDWriteTextLayout* layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
@@ -168,17 +142,11 @@ class D2DPaintCache {
     ShadowGraphs outer;  // around the border box
     ShadowGraphs inset;  // into the padding box
   };
-  static void evict_bitmap(uintptr_t handle, void* ctx) noexcept;
-  void clear_bitmaps() noexcept;
   void bind_target(ID2D1RenderTarget* rt) noexcept;
-  ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);
   /// A second context on `dc`'s device that records shadow shapes into command lists.
   ID2D1DeviceContext* recorder(ID2D1DeviceContext* dc);
 
-  ID2D1RenderTarget* target_ = nullptr;  // the bitmaps' owner
-  IWICImagingFactory* wic_ = nullptr;
-  bool com_ = false;  // this cache's `CoInitializeEx` succeeded (S_OK / S_FALSE): balanced in `release`
-  void* bitmap_cache_ = nullptr;  // owned `NveImageCache*`
+  ID2D1RenderTarget* target_ = nullptr;  // target owning brushes and shadow effects
   std::unordered_map<uint32_t, Layout> layouts_;
   std::unordered_map<uint32_t, ID2D1SolidColorBrush*> run_brushes_;
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
@@ -191,10 +159,10 @@ class D2DPaintCache {
 /// belongs to `rt`. With `dirty` (DIPs), only that area is cleared and repainted.
 HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, const NveWinVisualTree& tree,
                               const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
-                              const Rect* dirty = nullptr);
+                              const Rect* dirty = nullptr, bool offscreen = false);
 
 /// Headless: paints `tree` into a 32-bit DIB and writes `out_bmp_path` (no window needed).
-bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
+bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
                                uint32_t height_px, float scale_factor, std::string_view out_bmp_path,
                                std::string* out_error = nullptr);
 
@@ -202,7 +170,7 @@ bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTe
 [[nodiscard]] LPCWSTR system_cursor(uint8_t kind) noexcept;
 
 /// Per-monitor-DPI-aware top-level window showing one `NveWinHost` surface: Direct2D painting,
-/// press / link / wheel / hover / cursor input, native `EDIT` text inputs, queued runtime wakes.
+/// press / link / wheel / hover / cursor input, native component child views, queued runtime wakes.
 class NveWinHostWindow {
  public:
   explicit NveWinHostWindow(WinHostWindowOptions options = {}, WinWindowHooks hooks = {});
@@ -231,7 +199,7 @@ class NveWinHostWindow {
   }
 
   /// Renders the current tree to a `.bmp` (client size x DPI scale).
-  bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr) const;
+  bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr);
 
   void set_title(std::string_view title);
   /// Moves the window to screen `(x, y)` with a client area of `width` x `height` DIPs.
@@ -257,7 +225,6 @@ class NveWinHostWindow {
   [[nodiscard]] float dpi_scale() const noexcept;
   [[nodiscard]] NveWinHost& host() noexcept { return *host_; }
   [[nodiscard]] const NveWinHost& host() const noexcept { return *host_; }
-  [[nodiscard]] const WinTextInputs& text_inputs() const noexcept { return inputs_; }
   /// Called by the injected `WinA11yProvider` action callback (may run on a COM worker thread).
   void enqueue_a11y_action(WinA11yAction action);
 
@@ -272,16 +239,18 @@ class NveWinHostWindow {
   void sync_surface_size(float scale_override = 0.0f);
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
+  static void on_native_tab(void* user, bool reverse);
+  static bool on_native_focus(void* user, uint32_t node_id);
   void sync_native_focus(uint32_t focused_node);
   void on_change();
-  void schedule_input_sync();
+  void sync_live_paint_timer() noexcept;
+  void schedule_native_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
   void execute_a11y_action(const WinA11yAction& action);
   void drain_a11y_actions();
   void destroy_a11y() noexcept;
   void revoke_drop_target() noexcept;
-  void open_link(const std::string& href);
   [[nodiscard]] float effective_dpi_scale() const noexcept;
   [[nodiscard]] float dip(int device_px) const noexcept {
     return static_cast<float>(device_px) / effective_dpi_scale();
@@ -294,7 +263,6 @@ class NveWinHostWindow {
   WinMessageHook message_hook_;
   std::function<void(uint32_t, HWND)> on_hwnd_ready_;
   std::function<void(uint32_t)> on_hwnd_teardown_;
-  WinTextInputs inputs_;
   D2DPaintCache cache_;
   HWND hwnd_ = nullptr;
   std::atomic<HWND> wake_hwnd_{nullptr};  // read by wake posters on any thread; null once destroyed
@@ -309,9 +277,11 @@ class NveWinHostWindow {
   float active_scale_ = 0.0f;
   bool ole_initialized_ = false;
   bool tracking_leave_ = false;
-  bool input_sync_posted_ = false;
+  bool native_sync_posted_ = false;
   bool in_dpi_change_ = false;
-  bool syncing_inputs_inline_ = false;
+  bool syncing_native_inline_ = false;
+  bool live_paint_timer_active_ = false;
+  static constexpr UINT_PTR kLivePaintTimerId = 1u;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
   std::function<void(uint32_t)> on_deactivate_;

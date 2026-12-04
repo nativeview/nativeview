@@ -10,10 +10,10 @@ extension NveSceneRenderer {
         store: NveSceneStore,
         into context: inout GraphicsContext,
         viewportSize: CGSize,
-        skipTextInputIds: Set<NodeId> = [],
+        skipOverlayIds: Set<NodeId> = [],
         skipTextIds: Set<NodeId> = [],
         displayScale: CGFloat = 1,
-        asyncImages: Bool = false
+        asyncAllowed: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
@@ -27,8 +27,8 @@ extension NveSceneRenderer {
                 ovCtx.translateBy(x: CGFloat(ov.x) - base.minX, y: CGFloat(ov.y) - base.minY)
                 drawNode(
                     tables, idx, store: store, inheritedVisible: true,
-                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                    displayScale: scale, asyncImages: asyncImages, into: &ovCtx
+                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncAllowed: asyncAllowed, into: &ovCtx
                 )
             }
         }

@@ -1,6 +1,5 @@
 #import <UIKit/UIKit.h>
 
-#import "NveAppleImageCache.h"
 #import "NveIosOsModules.h"
 #import "RCTNveComponentView.h"
 
@@ -148,11 +147,6 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 - (void)viewSafeAreaInsetsDidChange {
   [super viewSafeAreaInsetsDidChange];
   [self.componentView setNeedsLayout];
-}
-
-- (void)didReceiveMemoryWarning {
-  [super didReceiveMemoryWarning];
-  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
 }
 
 - (void)applyPairURL:(NSURL *)url {
@@ -346,11 +340,6 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   [window makeKeyAndVisible];
 }
 
-- (void)sceneDidEnterBackground:(UIScene *)scene {
-  (void)scene;
-  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Background);
-}
-
 - (void)sceneDidDisconnect:(UIScene *)scene {
   @autoreleasepool {
     UIViewController *root = self.window.rootViewController;
@@ -454,11 +443,6 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
       }
     }
   }
-}
-
-- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
-  (void)application;
-  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application {

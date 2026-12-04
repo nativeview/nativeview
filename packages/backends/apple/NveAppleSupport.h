@@ -21,7 +21,6 @@ typedef UIFont NvePlatformFont;
 - (void)setNveContentBox:(CGRect)contentBox;
 @end
 
-#import "NveAppleImageCache.h"
 #import "NveAppleValueBridge.h"
 
 #include <nve/generated/nve_abi.generated.h>
@@ -37,12 +36,10 @@ typedef UIFont NvePlatformFont;
 namespace nve::apple {
 
 /// Native view class realized for a core runtime node, derived from its attached core tables
-/// (`nve.text_input` > `nve.image` > `nve.scroll` > leaf `nve.text` > container).
+/// (`nve.scroll` > leaf `nve.text` > container).
 enum class NodeKind : uint8_t {
   Container = 0,
   Text,
-  TextInput,
-  Image,
   Scroll,
 };
 
@@ -62,7 +59,7 @@ enum class A11yRole : uint8_t {
   Link,
 };
 
-/// Accessibility + text-input semantics of one node (from `nve.accessibility`, `nve.text_input`).
+/// Accessibility and interaction semantics of one node (from `nve.accessibility`, `nve.interaction`).
 struct NodeSemantics {
   A11yRole role{A11yRole::Group};
   bool explicit_role{false};
@@ -72,16 +69,8 @@ struct NodeSemantics {
   std::string value;
   bool has_explicit_value{false};
   bool disabled{false};
-  bool read_only{false};
   bool hidden{false};
   bool modal{false};
-  std::string placeholder;
-  bool secure_text_entry{false};
-  bool multiline{false};
-  uint8_t input_kind{NVE_INPUT_KIND_TEXT};
-  uint8_t input_mode{NVE_INPUT_MODE_TEXT};
-  std::optional<uint8_t> autofill{std::nullopt};
-  uint32_t max_length{0u};
 };
 
 /// Paint style of one node resolved from `nve.visual` + inherited `nve.typography`.
@@ -136,15 +125,12 @@ struct NodeView {
   CGRect frame{};        // absolute surface coordinates
   NodeStyle style{};
   NodeSemantics semantics{};
-  std::string text;      // leaf text, or the text-input value
+  std::string text;      // leaf text content
   NSAttributedString * _Nullable attributed_text{nil};  // multi-run / styled paragraph text when present
   bool interactive{false};
   uint32_t drag_events{0u};
   uint8_t drag_accept{0u};
   uint8_t drop_effect{0u};
-  uint32_t image_resource{0u};
-  ImageResizeMode image_fit{ImageResizeMode::Cover};
-  uint32_t image_tint_rgba{0u};
   uint8_t scroll_axes{NVE_SCROLL_AXES_VERTICAL};
   uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
   uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};
@@ -236,19 +222,5 @@ void apply_corner_radius(CALayer *_Nullable layer, float border_radius, CGSize b
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvePlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
-
-/// `YES` while a native text input (`NSTextField`/`UITextField`/`UITextView`) has active IME composition.
-BOOL is_text_input_composing_ime(NvePlatformView *_Nullable view);
-
-/// Writes `text` into a native text input while preserving and clamping its caret/selection.
-void write_text_input_preserving_selection(NvePlatformView *_Nullable view, NSString *_Nonnull text);
-
-/// Placeholder, secure entry, multiline, read-only, enabled state, and optional IME-safe text write.
-void apply_text_input_props(NvePlatformView *_Nullable view, std::string_view text, const NodeSemantics &sem,
-                            bool apply_text = true);
-
-/// Applies native autofill (`UITextContentType`/`NSTextContentType`), keyboard, return-key,
-/// autocapitalization, and autocorrection traits from `sem` (`NveAppleTextInputHints.mm`).
-void apply_text_input_hints(NvePlatformView *_Nullable view, const NodeSemantics &sem);
 
 }  // namespace nve::apple

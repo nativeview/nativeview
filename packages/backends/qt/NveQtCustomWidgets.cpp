@@ -1,5 +1,5 @@
-// The widgets a `NveQtWidget` node view is made of: the painted node frame, the outer-shadow
-// sibling, and the two text inputs.
+// The widgets a `NveQtWidget` node view is made of: the painted node frame, foreground overlay,
+// and the outer-shadow sibling.
 #include "NveQtWidgetInternal.hpp"
 
 #include <nve/host/drag_events.hpp>
@@ -9,7 +9,6 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFocusEvent>
-#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -100,6 +99,7 @@ void NveQtNodeWidget::set_visual(const BoxVisual& visual, const QRectF& content_
   n.clip_rounded = clip_rounded;
   if (mask_changed) update_mask();
   update();
+  if (view_ != nullptr && view_->foreground != nullptr) view_->foreground->update();
 }
 
 const NodeSemantics& NveQtNodeWidget::semantics() const noexcept {
@@ -132,6 +132,7 @@ void NveQtNodeWidget::update_mask() {
 void NveQtNodeWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   if (paint_.clip_rounded) update_mask();
+  if (view_ != nullptr && view_->foreground != nullptr) view_->foreground->setGeometry(rect());
 }
 
 void NveQtNodeWidget::paintEvent(QPaintEvent*) {
@@ -305,6 +306,21 @@ void NveQtNodeWidget::dropEvent(QDropEvent* event) {
   }
 }
 
+// --- NveQtForegroundWidget ---------------------------------------------------------------------
+
+NveQtForegroundWidget::NveQtForegroundWidget(QtNodeView* view, QWidget* parent) : QWidget(parent), view_(view) {
+  setAttribute(Qt::WA_TransparentForMouseEvents, true);
+  setAttribute(Qt::WA_NoSystemBackground, true);
+  setAutoFillBackground(false);
+  setFocusPolicy(Qt::NoFocus);
+}
+
+void NveQtForegroundWidget::paintEvent(QPaintEvent*) {
+  if (view_ == nullptr || view_->host == nullptr || view_->frame == nullptr) return;
+  QPainter p(this);
+  paint_node_foreground(p, QRectF(rect()), view_->frame->paint(), &view_->host->paint_components());
+}
+
 // --- NveQtShadowWidget -------------------------------------------------------------------------
 
 NveQtShadowWidget::NveQtShadowWidget(QWidget* parent) : QWidget(parent) {
@@ -327,182 +343,6 @@ void NveQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
 void NveQtShadowWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
   paint_outer_shadows(p, box_.translated(-QPointF(pos())), visual_.radius, visual_.shadows);
-}
-
-// --- Text inputs -------------------------------------------------------------------------------
-
-NveQtLineEdit::NveQtLineEdit(QtNodeView* view, QWidget* parent) : QLineEdit(parent), view_(view) {
-  setAttribute(Qt::WA_InputMethodEnabled, true);
-  setFrame(false);
-  connect(this, &QLineEdit::textEdited, this, [this](const QString&) {
-    if (view_ != nullptr && !composing_ && !in_ime_) view_->host->on_text_edited(*view_);
-  });
-  connect(this, &QLineEdit::returnPressed, this, [this] {
-    if (view_ != nullptr && !composing_) view_->host->on_submit(*view_);
-  });
-}
-
-void NveQtLineEdit::inputMethodEvent(QInputMethodEvent* event) {
-  const QPointer<NveQtLineEdit> self(this);
-  const bool was_composing = composing_;
-  const QString preedit = event->preeditString();
-  const QString commit = event->commitString();
-  const bool now_composing = !preedit.isEmpty();
-  const bool commits = !commit.isEmpty() || event->replacementLength() > 0;
-  composing_ = now_composing;
-  if (!was_composing && now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    if (self.isNull()) return;
-  }
-  if (now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
-    if (self.isNull()) return;
-  }
-  in_ime_ = true;
-  QLineEdit::inputMethodEvent(event);
-  if (self.isNull()) return;
-  in_ime_ = false;
-  if (was_composing && !now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
-    if (self.isNull()) return;
-  }
-  if (commits && composing_) {
-    pending_change_after_compose_ = true;
-  } else if (!composing_ && (commits || std::exchange(pending_change_after_compose_, false)) && view_ != nullptr) {
-    view_->host->on_text_edited(*view_);
-  }
-}
-
-void NveQtLineEdit::keyPressEvent(QKeyEvent* event) {
-  const QPointer<NveQtLineEdit> self(this);
-  if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_DOWN, *event, composing_);
-  if (self.isNull()) return;
-  QLineEdit::keyPressEvent(event);
-}
-
-void NveQtLineEdit::keyReleaseEvent(QKeyEvent* event) {
-  const QPointer<NveQtLineEdit> self(this);
-  if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_UP, *event, composing_);
-  if (self.isNull()) return;
-  QLineEdit::keyReleaseEvent(event);
-}
-
-void NveQtLineEdit::focusInEvent(QFocusEvent* event) {
-  QLineEdit::focusInEvent(event);
-  view_focus(view_, true);
-}
-
-void NveQtLineEdit::focusOutEvent(QFocusEvent* event) {
-  const QPointer<NveQtLineEdit> self(this);
-  const bool was_composing = std::exchange(composing_, false);
-  const bool flush_pending = std::exchange(pending_change_after_compose_, false);
-  QLineEdit::focusOutEvent(event);
-  if (self.isNull()) return;
-  if (was_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (self.isNull()) return;
-  }
-  if (flush_pending && view_ != nullptr) {
-    view_->host->on_text_edited(*view_);
-    if (self.isNull()) return;
-  }
-  view_focus(view_, false);
-}
-
-void NveQtLineEdit::enterEvent(QEnterEvent* event) {
-  view_hover(view_, NVE_INTERACTION_EVENT_POINTER_ENTER, event->position());
-  QLineEdit::enterEvent(event);
-}
-
-void NveQtLineEdit::leaveEvent(QEvent* event) {
-  view_hover(view_, NVE_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
-  QLineEdit::leaveEvent(event);
-}
-
-NveQtTextEdit::NveQtTextEdit(QtNodeView* view, QWidget* parent) : QPlainTextEdit(parent), view_(view) {
-  setAttribute(Qt::WA_InputMethodEnabled, true);
-  setFrameShape(QFrame::NoFrame);
-  setLineWrapMode(QPlainTextEdit::WidgetWidth);
-  connect(this, &QPlainTextEdit::textChanged, this, [this] {
-    if (view_ != nullptr && !composing_ && !in_ime_ && !view_->text.writing()) view_->host->on_text_edited(*view_);
-  });
-}
-
-void NveQtTextEdit::inputMethodEvent(QInputMethodEvent* event) {
-  const QPointer<NveQtTextEdit> self(this);
-  const bool was_composing = composing_;
-  const QString preedit = event->preeditString();
-  const QString commit = event->commitString();
-  const bool now_composing = !preedit.isEmpty();
-  const bool commits = !commit.isEmpty() || event->replacementLength() > 0;
-  composing_ = now_composing;
-  if (!was_composing && now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    if (self.isNull()) return;
-  }
-  if (now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
-    if (self.isNull()) return;
-  }
-  in_ime_ = true;
-  QPlainTextEdit::inputMethodEvent(event);
-  if (self.isNull()) return;
-  in_ime_ = false;
-  if (was_composing && !now_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
-    if (self.isNull()) return;
-  }
-  if (commits && composing_) {
-    pending_change_after_compose_ = true;
-  } else if (!composing_ && (commits || std::exchange(pending_change_after_compose_, false)) && view_ != nullptr) {
-    view_->host->on_text_edited(*view_);
-  }
-}
-
-void NveQtTextEdit::keyPressEvent(QKeyEvent* event) {
-  const QPointer<NveQtTextEdit> self(this);
-  if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_DOWN, *event, composing_);
-  if (self.isNull()) return;
-  QPlainTextEdit::keyPressEvent(event);
-}
-
-void NveQtTextEdit::keyReleaseEvent(QKeyEvent* event) {
-  const QPointer<NveQtTextEdit> self(this);
-  if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_UP, *event, composing_);
-  if (self.isNull()) return;
-  QPlainTextEdit::keyReleaseEvent(event);
-}
-
-void NveQtTextEdit::focusInEvent(QFocusEvent* event) {
-  QPlainTextEdit::focusInEvent(event);
-  view_focus(view_, true);
-}
-
-void NveQtTextEdit::focusOutEvent(QFocusEvent* event) {
-  const QPointer<NveQtTextEdit> self(this);
-  const bool was_composing = std::exchange(composing_, false);
-  const bool flush_pending = std::exchange(pending_change_after_compose_, false);
-  QPlainTextEdit::focusOutEvent(event);
-  if (self.isNull()) return;
-  if (was_composing && view_ != nullptr) {
-    (void)view_->host->dispatch_composition(view_->id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (self.isNull()) return;
-  }
-  if (flush_pending && view_ != nullptr) {
-    view_->host->on_text_edited(*view_);
-    if (self.isNull()) return;
-  }
-  view_focus(view_, false);
-}
-
-void NveQtTextEdit::enterEvent(QEnterEvent* event) {
-  view_hover(view_, NVE_INTERACTION_EVENT_POINTER_ENTER, event->position());
-  QPlainTextEdit::enterEvent(event);
-}
-
-void NveQtTextEdit::leaveEvent(QEvent* event) {
-  view_hover(view_, NVE_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
-  QPlainTextEdit::leaveEvent(event);
 }
 
 }  // namespace nve::qt

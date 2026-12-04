@@ -199,6 +199,12 @@ pub(crate) fn is_node_excluded(
     if geo.is_display_none(store, id) {
         return true;
     }
+    if store
+        .try_row::<nve_text_input::TextInput>(id)
+        .is_some_and(|ti| ti.input_kind() == nve_text_input::InputKind::Hidden)
+    {
+        return true;
+    }
     store
         .try_row::<Accessibility>(id)
         .is_some_and(|a| a.hidden())

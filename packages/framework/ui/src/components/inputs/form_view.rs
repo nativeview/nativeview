@@ -17,6 +17,9 @@ use nve_dioxus::prelude::*;
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
+use crate::components::inputs::text_input::{
+    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputTable,
+};
 use crate::form_draft::FormController;
 use crate::components::roles::error_text;
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
@@ -163,6 +166,13 @@ pub fn Form(
         ctrl_read.is_dirty(),
         ctrl_read.has_restored_draft(),
     );
+    #[cfg(target_arch = "wasm32")]
+    let form_table = TableAttr::chain_opt(
+        form_table,
+        Some(table_listener_attr::<TextInputTable>(
+            nve_abi::EventSet::one(TextInputEvent::Submit),
+        )),
+    );
     let form_error = ctrl_read.form_error().map(str::to_owned);
     drop(ctrl_read);
 
@@ -173,8 +183,13 @@ pub fn Form(
             nve_table: form_table,
             accessibility_role: "form",
             nve_style: form_style,
-            onsubmit: move |_: SubmitEvent| {
-                dispatch_form_submit(ctx);
+            ontableevent: move |ev: TableEvent| {
+                let data = ev.data();
+                if data.table_key == TextInputTable::KEY
+                    && TextInputEvent::from_event_id(data.event_id) == Some(TextInputEvent::Submit)
+                {
+                    dispatch_form_submit(ctx);
+                }
             },
             if let Some(ref err_msg) = form_error {
                 text {
@@ -352,10 +367,10 @@ pub(crate) fn CheckedFormField(
 #[component]
 pub(crate) fn HiddenInput(name: String, value: String) -> Element {
     rsx! {
-        textinput {
+        TextInput {
             nve_table: crate::components::html_tables::html_form_control_name(Some(name)),
-            input_type: "hidden",
-            value: "{value}",
+            input_kind: InputKind::Hidden,
+            value: value,
         }
     }
 }

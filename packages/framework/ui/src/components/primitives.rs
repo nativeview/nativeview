@@ -1,12 +1,15 @@
-//! Themed cross-platform data & live-time display primitives: [`Gauge`], [`Progress`], and
-//! [`DateText`].
+//! Themed cross-platform media, linking, data & live-time display primitives: [`Image`], [`Link`],
+//! [`Gauge`], [`Progress`], [`DateText`], and [`ChartView`].
 //!
-//! Each component writes its standalone capability table (`nve.gauge`, `nve.progress`,
-//! `nve.date_text`) via value-keyed [`table_attr`] and composes caller [`TableAttr`]s via
-//! [`TableAttr::chain_opt`] with zero extra wrapper nodes.
+//! Each component writes its standalone capability table (`nve.image`, `nve.link`, `nve.gauge`,
+//! `nve.progress`, `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes
+//! caller [`TableAttr`]s via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
 
+use std::sync::Arc;
+
+use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::ColorRgba;
+use nve_abi::{ColorRgba, SurfaceToken};
 pub use nve_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartHeatmapCell, ChartKind, ChartPalette, ChartPoint,
     ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
@@ -15,14 +18,187 @@ pub use nve_charts::{
 use nve_charts::ChartRow;
 use nve_date_text::DateTextRow;
 pub use nve_date_text::DateTextMode;
+use nve_dioxus::dioxus_elements::events as nve_events;
 use nve_dioxus::prelude::*;
 use nve_gauge::GaugeRow;
 pub use nve_gauge::GaugeStyle;
+use nve_image::ImageRow;
+pub use nve_image::{ImageFit, ImageSampling, ImageSrc};
+use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nve_linking::DirectLinkingClient;
+pub use nve_linking::{LinkRel, LinkRow, LinkTarget, LinkingBackend};
 use nve_progress::ProgressRow;
 use nve_store::Rgba;
 
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Value-keyed [`TableAttr`] attaching `nve.link` (`nve_linking::Link`) onto any RSX node with
+/// zero extra wrapper nodes.
+#[inline]
+pub fn link_table_attr(
+    href: impl Into<String>,
+    target: LinkTarget,
+    rel: LinkRel,
+) -> TableAttr {
+    let row = LinkRow {
+        href: href.into(),
+        target,
+        rel,
+    };
+    table_attr::<nve_linking::Link, _>(row, LinkRow::write)
+}
+
+/// Convenience shorthand for [`link_table_attr`] with default target and empty `rel`.
+#[inline]
+pub fn link_href_attr(href: impl Into<String>) -> TableAttr {
+    link_table_attr(href, LinkTarget::Default, LinkRel::EMPTY)
+}
+
+/// Provides a [`LinkingBackend`] into the current Dioxus scope for [`Link`] and
+/// [`open_external_url`].
+#[inline]
+pub fn provide_linking_backend(backend: Arc<dyn LinkingBackend>) {
+    dioxus_core::provide_context(backend);
+}
+
+/// Opens a safe external hyperlink (`http://`, `https://`, `mailto:`, `tel:`) via the registered
+/// `nve-linking` backend:
+///
+/// 1. Dioxus context `Arc<dyn LinkingBackend>` (via [`provide_linking_backend`]),
+/// 2. Bound `DirectHostHandle` (`DirectLinkingClient::from_env`),
+/// 3. Process-global `DirectLinkingClient::from_global` (e.g. `skia-shell` / `web-shell`).
+///
+/// Rejects unsafe or non-external URLs and no-ops gracefully (returning `false`) when no linking
+/// backend is registered.
+pub fn open_external_url(url: &str) -> bool {
+    let Ok(url) = nve_linking::validate_external_link_url(url) else {
+        return false;
+    };
+    if dioxus_core::Runtime::try_current().is_some() {
+        if let Some(backend) = dioxus_core::try_consume_context::<Arc<dyn LinkingBackend>>() {
+            return backend.open_url(url).is_ok();
+        }
+        if let Some(handle) = nve_dioxus::direct_host::try_use_direct_host()
+            && let Some(env) = handle.peek_env()
+            // SAFETY: `DirectHostHandle` guarantees `env` remains valid while bound to the
+            // surface, and `client` is dropped synchronously before returning.
+            && let Some(client) = unsafe {
+                DirectLinkingClient::from_env(env, Arc::clone(handle.local_async()))
+            }
+        {
+            return GeneratedLinkingBackend::open_url(&client, url).is_ok();
+        }
+    }
+    if let Some(client) = DirectLinkingClient::from_global(SurfaceToken::NULL) {
+        return GeneratedLinkingBackend::open_url(&client, url).is_ok();
+    }
+    false
+}
+
+/// Returns native `onpress` listener attributes opening `href` via [`open_external_url`] when
+/// `href` is a safe external URL on non-WASM targets (empty on `wasm32`, where `<a href>` uses
+/// native browser navigation).
+pub fn external_link_listeners(href: &str) -> Vec<Attribute> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if nve_linking::is_safe_external_link_url(href) {
+        let ext_url = href.to_owned();
+        return vec![nve_events::onpress(move |_| {
+            open_external_url(&ext_url);
+        })];
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = href;
+    Vec::new()
+}
+
+/// Cross-platform hyperlink (`nve.link`) backed by `nve-linking`.
+///
+/// Attaches [`nve_linking::Link`] via value-keyed [`table_attr`], `Interaction { cursor: Pointer,
+/// focusable: true }`, and `Accessibility { role: Some(AriaRole::Link) }` on a single `pressable`
+/// node, composing any caller [`TableAttr`] via [`TableAttr::chain_opt`]. When `onpress` is `None`
+/// on native targets and `href` is a safe external URL (`http://`, `https://`, `mailto:`, `tel:`),
+/// attaches a default `onpress` handler calling [`open_external_url`] so native hosts subscribe
+/// `InteractionEvent::Press` and open the URL on click or Enter.
+#[component]
+pub fn Link(
+    #[props(into)] href: String,
+    #[props(default)] target: LinkTarget,
+    #[props(default)] rel: LinkRel,
+    #[props(default)] onpress: Option<EventHandler<PressEvent>>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] accessibility_hint: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+    children: Element,
+) -> Element {
+    let listeners = if let Some(cb) = onpress {
+        vec![nve_events::onpress(move |ev| cb.call(ev))]
+    } else {
+        external_link_listeners(&href)
+    };
+    let combined_table = TableAttr::chain_opt(Some(link_table_attr(href, target, rel)), nve_table);
+    let style = nve_style.unwrap_or_default();
+
+    rsx! {
+        pressable {
+            test_id: test_id,
+            accessibility_role: "link",
+            accessibility_label: accessibility_label,
+            accessibility_hint: accessibility_hint,
+            nve_table: combined_table,
+            nve_style: style,
+            ..listeners,
+            {children}
+        }
+    }
+}
+
+/// Cross-platform raster image (`nve.image`) backed by `nve-image`.
+#[component]
+pub fn Image(
+    #[props(into)] src: ImageSrc,
+    #[props(default)] alt: Option<String>,
+    #[props(default = ImageFit::Cover)] fit: ImageFit,
+    #[props(default = ImageSampling::Auto)] sampling: ImageSampling,
+    #[props(default)] tint: Option<ColorRgba>,
+    #[props(default)] intrinsic_width: Option<u16>,
+    #[props(default)] intrinsic_height: Option<u16>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let decorative = alt.as_deref() == Some("") && accessibility_label.is_none();
+    let role = if decorative { "presentation" } else { "img" };
+    let label = accessibility_label.or_else(|| alt.clone().filter(|s| !s.is_empty()));
+    let src_opt = match src {
+        ImageSrc::Url(u) if u.is_empty() => None,
+        other => Some(other),
+    };
+    let row = ImageRow {
+        src: src_opt,
+        alt: alt.unwrap_or_default(),
+        fit,
+        sampling,
+        tint: tint.map(Rgba::from),
+        intrinsic_width,
+        intrinsic_height,
+    };
+    let image_table = table_attr::<nve_image::Image, _>(row, ImageRow::write);
+    let combined_table = TableAttr::chain_opt(Some(image_table), nve_table);
+
+    rsx! {
+        view {
+            test_id: test_id,
+            accessibility_role: role,
+            accessibility_label: label,
+            nve_table: combined_table,
+            nve_style: nve_style.unwrap_or_default(),
+        }
+    }
+}
 
 /// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
 /// (`nve.gauge`).
@@ -215,5 +391,99 @@ pub fn ChartView(
             nve_table: combined_table,
             nve_style: base_style,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use nve_abi::{ColorRgba, FrameId, SurfaceId};
+    use nve_backend_headless::HeadlessBackend;
+    use nve_image::{read_image_src, Image as ImageTable, ImageFit, ImageSampling, ImageSrc, ImageSrcView};
+    use nve_store::Rgba;
+    use nve_tables::tables::{Accessibility, AriaRole};
+    use nve_tables::TestIdExt;
+
+    use super::*;
+
+    #[test]
+    fn image_component_handles_decorative_a11y_labelled_a11y_and_image_src_variants() {
+        #[component]
+        fn App() -> Element {
+            let bytes = ImageSrc::EncodedBytes(Arc::from(&b"\x89PNG\r\n"[..]));
+            rsx! {
+                view {
+                    Image {
+                        test_id: Some("img-decorative".to_owned()),
+                        src: "https://example.com/bg.png",
+                        alt: Some(String::new()),
+                    }
+                    Image {
+                        test_id: Some("img-labelled".to_owned()),
+                        src: String::from("https://example.com/photo.png"),
+                        alt: Some("Photo".to_owned()),
+                        fit: ImageFit::Contain,
+                        sampling: ImageSampling::High,
+                        tint: Some(ColorRgba::rgba(10, 20, 30, 255)),
+                        intrinsic_width: Some(640),
+                        intrinsic_height: Some(480),
+                    }
+                    Image {
+                        test_id: Some("img-explicit-a11y".to_owned()),
+                        src: bytes,
+                        alt: Some(String::new()),
+                        accessibility_label: Some("Explicit Hero".to_owned()),
+                    }
+                    Image {
+                        test_id: Some("img-empty-src".to_owned()),
+                        src: "",
+                    }
+                }
+            }
+        }
+
+        let mut surface = DioxusSurface::new(SurfaceId::ROOT, App);
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("commit");
+        let store = surface.store();
+
+        let dec_id = store.find_by_test_id("img-decorative").expect("decorative");
+        let dec_a11y = store.try_row::<Accessibility>(dec_id).expect("a11y");
+        assert_eq!(dec_a11y.role(), Some(AriaRole::Presentation));
+        assert_eq!(dec_a11y.label(), "");
+        let dec_img = store.try_row::<ImageTable>(dec_id).expect("img");
+        assert_eq!(
+            read_image_src(store, dec_img.src()),
+            Some(ImageSrcView::Url("https://example.com/bg.png"))
+        );
+
+        let lbl_id = store.find_by_test_id("img-labelled").expect("labelled");
+        let lbl_a11y = store.try_row::<Accessibility>(lbl_id).expect("a11y");
+        assert_eq!(lbl_a11y.role(), Some(AriaRole::Image));
+        assert_eq!(lbl_a11y.label(), "Photo");
+        let lbl_img = store.try_row::<ImageTable>(lbl_id).expect("img");
+        assert_eq!(lbl_img.alt(), "Photo");
+        assert_eq!(lbl_img.fit(), ImageFit::Contain);
+        assert_eq!(lbl_img.sampling(), ImageSampling::High);
+        assert_eq!(lbl_img.tint(), Some(Rgba::new(10, 20, 30, 255)));
+        assert_eq!(lbl_img.intrinsic_width(), Some(640));
+        assert_eq!(lbl_img.intrinsic_height(), Some(480));
+
+        let exp_id = store.find_by_test_id("img-explicit-a11y").expect("explicit");
+        let exp_a11y = store.try_row::<Accessibility>(exp_id).expect("a11y");
+        assert_eq!(exp_a11y.role(), Some(AriaRole::Image));
+        assert_eq!(exp_a11y.label(), "Explicit Hero");
+        let exp_img = store.try_row::<ImageTable>(exp_id).expect("img");
+        assert_eq!(
+            read_image_src(store, exp_img.src()),
+            Some(ImageSrcView::EncodedBytes(&b"\x89PNG\r\n"[..]))
+        );
+
+        let empty_id = store.find_by_test_id("img-empty-src").expect("empty");
+        let empty_img = store.try_row::<ImageTable>(empty_id).expect("img");
+        assert_eq!(read_image_src(store, empty_img.src()), None);
+        let empty_a11y = store.try_row::<Accessibility>(empty_id).expect("a11y");
+        assert_eq!(empty_a11y.role(), Some(AriaRole::Image));
     }
 }

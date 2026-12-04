@@ -3,8 +3,8 @@ use nve_store::{ChangeSet, NodeId, NodeStore, RowPatch, Transaction};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
 use nve_tables::tables::{
-    Display, InputKind, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
-    ResponsiveRules, StateRules, TextContent, TextInput, TopLayerState,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
+    ResponsiveRules, StateRules, TextContent, TopLayerState,
 };
 
 use super::TopLayerIndex;
@@ -138,12 +138,12 @@ fn unrelated_display_toggle_skips_recompute_but_ancestor_toggle_unhoists() {
 }
 
 #[test]
-fn display_contents_hidden_input_and_paragraph_ancestors_never_hoist() {
+fn display_contents_display_none_and_paragraph_ancestors_never_hoist() {
     let mut t = tree();
     let (ov_b, a) = (t.ov_b, t.a);
     assert!(t.sync(|tx| {
         tx.edit::<Layout>(ov_b).display(Display::Contents);
-        tx.edit::<TextInput>(a).input_kind(InputKind::Hidden);
+        tx.edit::<Layout>(a).display(Display::None);
     }));
     assert!(t.index.hoisted().is_empty());
 }

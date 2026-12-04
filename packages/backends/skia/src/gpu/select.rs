@@ -274,6 +274,22 @@ impl GpuSwapchain {
         }
     }
 
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.inspect_direct_cache(slot, f),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.inspect_direct_cache(slot, f),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.inspect_direct_cache(slot, f),
+            Self::CpuSkia(cpu) => cpu.inspect_direct_cache(slot, f),
+        }
+    }
+
     /// Reads back the last rendered frame into `target` (CPU raster and offscreen GPU surfaces).
     pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
         match self {
@@ -312,6 +328,12 @@ macro_rules! dispatch_swapchain_ref {
             }
         }
     };
+}
+
+impl GpuSwapchain {
+    pub fn renderer(&self) -> &crate::SkiaCanvasRenderer {
+        dispatch_swapchain_ref!(self, sw => sw.renderer())
+    }
 }
 
 macro_rules! dispatch_swapchain_mut {

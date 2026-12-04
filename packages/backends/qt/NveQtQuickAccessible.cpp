@@ -100,7 +100,10 @@ class RecordAccessible : public QAccessibleInterface,
       case QAccessible::Description: return s.hint;
       case QAccessible::Value: {
         const QuickNodeView* v = record();
-        if (v != nullptr && v->is_input) return s.secure ? QString(v->input.edit.size(), QChar(0x2022)) : v->input.edit;
+        if (v != nullptr && v->native_item != nullptr) {
+          const QVariant prop = v->native_item->property("nveAccessibleValue");
+          if (prop.isValid()) return prop.toString();
+        }
         return accessible_value(s);
       }
       default: return {};
@@ -127,8 +130,7 @@ class RecordAccessible : public QAccessibleInterface,
   void doAction(const QString& name) override {
     const QuickNodeView* v = record();
     if (v == nullptr || !is_press_action(v->sem, name)) return;
-    const std::string href = v->href;
-    (void)impl()->activate(v->id, v->wants_press, href, static_cast<float>(v->local.width() * 0.5),
+    (void)impl()->activate(v->id, v->wants_press, static_cast<float>(v->local.width() * 0.5),
                            static_cast<float>(v->local.height() * 0.5));
   }
 

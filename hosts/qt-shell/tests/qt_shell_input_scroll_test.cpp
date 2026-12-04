@@ -4,12 +4,14 @@
 // offset, programmatic scroll applied once and never echoed, overflow views), hover / pointer
 // events, cursors, links (native open vs. Press), and a node removed by its own press handler.
 #include "NveQtWidgetInternal.hpp"
+#include "nve_host_modules.generated.h"
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/drag_events.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
 
-#include <QDesktopServices>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
@@ -33,15 +35,7 @@ using namespace nve::qt;
 using namespace nve::qt::test;
 namespace h = nve::host;
 
-class UrlSink : public QObject {
-  Q_OBJECT
- public:
-  std::vector<QUrl> opened;
- public slots:
-  void open(const QUrl& url) { opened.push_back(url); }
-};
-
-void type(QWidget* w, Qt::Key key, const QString& text) {
+[[maybe_unused]] void type(QWidget* w, Qt::Key key, const QString& text) {
   QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, text);
   QApplication::sendEvent(w, &ev);
 }
@@ -88,15 +82,21 @@ void test_controlled_text_inputs() {
 
   NveQtWidget widget(QtHostConfig{.width = 400.0f, .height = 400.0f});
   QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+#if !NVE_MOD_TEXT_INPUT
+  NVE_CHECK(dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kEcho)) == nullptr);
+  NVE_CHECK(dynamic_cast<QPlainTextEdit*>(widget.nativeWidgetForNodeId(kNotes)) == nullptr);
+  return;
+#else
   widget.show();
   widget.activateWindow();
-  auto* echo = dynamic_cast<NveQtLineEdit*>(widget.nativeWidgetForNodeId(kEcho));
-  auto* upper = dynamic_cast<NveQtLineEdit*>(widget.nativeWidgetForNodeId(kUpper));
-  auto* reject = dynamic_cast<NveQtLineEdit*>(widget.nativeWidgetForNodeId(kReject));
-  auto* notes = dynamic_cast<NveQtTextEdit*>(widget.nativeWidgetForNodeId(kNotes));
-  auto* secret = dynamic_cast<NveQtLineEdit*>(widget.nativeWidgetForNodeId(kSecret));
-  auto* huge = dynamic_cast<NveQtLineEdit*>(widget.nativeWidgetForNodeId(kHuge));
+  auto* echo = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kEcho));
+  auto* upper = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kUpper));
+  auto* reject = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kReject));
+  auto* notes = dynamic_cast<QPlainTextEdit*>(widget.nativeWidgetForNodeId(kNotes));
+  auto* secret = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kSecret));
+  auto* huge = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kHuge));
   NVE_CHECK(echo && upper && reject && notes && secret && huge);
 
   // Attributes, sanitized text, clamped lengths, style sheet with finite numbers only.
@@ -160,7 +160,7 @@ void test_controlled_text_inputs() {
   const size_t before_ime = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
   QInputMethodEvent preedit(QStringLiteral("ni"), {});
   QApplication::sendEvent(echo, &preedit);
-  NVE_CHECK(echo->composing() && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime);
+  NVE_CHECK(widget.isComposingNode(kEcho) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 1u);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEcho) == 1u &&
             app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ni");
@@ -170,7 +170,7 @@ void test_controlled_text_inputs() {
   QInputMethodEvent commit;
   commit.setCommitString(QStringLiteral("你"));
   QApplication::sendEvent(echo, &commit);
-  NVE_CHECK(!echo->composing() && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
+  NVE_CHECK(!widget.isComposingNode(kEcho) && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_ime + 1u);  // single CHANGE, no double-fire
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 1u &&
             app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "你");
@@ -179,10 +179,10 @@ void test_controlled_text_inputs() {
   // Starting a second composition then blurring clears `composing_` and emits `CompositionEnd`.
   QInputMethodEvent preedit2(QStringLiteral("ha"), {});
   QApplication::sendEvent(echo, &preedit2);
-  NVE_CHECK(echo->composing());
+  NVE_CHECK(widget.isComposingNode(kEcho));
   echo->clearFocus();
   spin();
-  NVE_CHECK(!echo->composing());
+  NVE_CHECK(!widget.isComposingNode(kEcho));
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 2u);
   echo->setFocus();
   spin();
@@ -199,20 +199,20 @@ void test_controlled_text_inputs() {
   flush(host);
   NVE_CHECK(notes->toPlainText() == "x\ny" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
 
-  // Multi-line (`NveQtTextEdit`) IME: Start/Update/End, single CHANGE on commit, zero CHANGE on cancel.
+  // Multi-line (`QPlainTextEdit`) IME: Start/Update/End, single CHANGE on commit, zero CHANGE on cancel.
   notes->setFocus();
   spin();
   notes->moveCursor(QTextCursor::End);
   QInputMethodEvent m_preedit(QStringLiteral("ka"), {});
   QApplication::sendEvent(notes, &m_preedit);
-  NVE_CHECK(notes->composing() && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
+  NVE_CHECK(widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kNotes) == 1u);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kNotes) == 1u &&
             app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ka");
   QInputMethodEvent m_commit;
   m_commit.setCommitString(QStringLiteral("漢"));
   QApplication::sendEvent(notes, &m_commit);
-  NVE_CHECK(!notes->composing() && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
+  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 1u &&
             app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "漢");
   NVE_CHECK(notes->toPlainText() == "x\ny漢");
@@ -220,7 +220,7 @@ void test_controlled_text_inputs() {
   QApplication::sendEvent(notes, &m_cancel_start);
   QInputMethodEvent m_cancel_end;
   QApplication::sendEvent(notes, &m_cancel_end);
-  NVE_CHECK(!notes->composing() && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
+  NVE_CHECK(!widget.isComposingNode(kNotes) && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNotes) == notes_edits + 1u);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kNotes) == 2u);
   echo->setFocus();
   spin();
@@ -234,6 +234,7 @@ void test_controlled_text_inputs() {
   spin();
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_BLUR, kReject) == 1u);
   widget.hide();
+#endif
 }
 
 void test_scroll_views() {
@@ -345,9 +346,11 @@ void test_pointer_cursor_links_and_removal() {
              NVE_INTERACTION_EVENT_POINTER_MOVE});
   w.set(kHover, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_GRAB);
   text_node(w, kLink, "docs");
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_POINTER);
+  subscribe(w, kLink, {NVE_INTERACTION_EVENT_PRESS});
   text_node(w, kPressLink, "app link");
-  (void)w.set_str(kPressLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/never");
+  w.set(kPressLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
   subscribe(w, kPressLink, {NVE_INTERACTION_EVENT_PRESS});
   w.create(kSelfRemove);
   size_node(w, kSelfRemove, 30.0f, 30.0f);
@@ -364,8 +367,6 @@ void test_pointer_cursor_links_and_removal() {
     }
   };
 
-  UrlSink sink;
-  QDesktopServices::setUrlHandler(QStringLiteral("https"), &sink, "open");
   NveQtWidget widget;
   QtHost& host = widget.host();
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
@@ -394,13 +395,12 @@ void test_pointer_cursor_links_and_removal() {
   QApplication::sendEvent(widget.nativeWidgetForNodeId(kText), &enter);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_POINTER_ENTER) == 1u);
 
-  // A link without a Press subscription opens natively; with one, the app gets Press instead.
+  // Pressable links deliver Press to the app and expose QAccessible::Link.
   click(widget.nativeWidgetForNodeId(kLink), QPointF(2, 2));
-  NVE_CHECK(sink.opened.size() == 1u && sink.opened[0] == QUrl("https://example.com/docs"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kLink) == 1u);
   NVE_CHECK(widget.accessibilityInfoForNodeId(kLink)->role == QAccessible::Link);
   click(widget.nativeWidgetForNodeId(kPressLink), QPointF(2, 2));
-  NVE_CHECK(sink.opened.size() == 1u && app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
-  QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
 
   // A press whose handler removes the pressed node: the widget dies later, safely.
   QPointer<QWidget> doomed = widget.nativeWidgetForNodeId(kSelfRemove);
@@ -497,13 +497,79 @@ void test_external_drag_and_drop() {
   widget.hide();
 }
 
+#if NVE_MOD_TEXT_INPUT
+void test_text_input_chrome_only_updates() {
+  constexpr uint32_t kWrap = 2u, kInput = 3u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kWrap);
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(10, 20, 30));
+  w.create(kInput);
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hi");
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Email");
+  w.set_bool(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_SECURE, true);
+  w.set_bool(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_READ_ONLY, true);
+  const uint32_t w_kids[] = {kInput};
+  w.set_children(kWrap, w_kids);
+  const uint32_t r_kids[] = {kWrap};
+  w.set_children(1u, r_kids);
+
+  NveQtWidget widget(QtHostConfig{.width = 320.0f, .height = 120.0f});
+  QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto* edit = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kInput));
+  NVE_CHECK(edit != nullptr && edit->isEnabled());
+
+  const auto check_semantics = [&](const char* expected_label, bool expected_disabled) {
+    const auto sem = widget.accessibilityInfoForNodeId(kInput);
+    NVE_CHECK(sem.has_value());
+    NVE_CHECK(sem->role == QAccessible::EditableText && sem->placeholder == "Email");
+    NVE_CHECK(sem->secure && sem->read_only && !sem->multiline && sem->focusable);
+    NVE_CHECK(sem->disabled == expected_disabled && sem->label == expected_label);
+  };
+  check_semantics("Email", false);
+
+  // 1. Chrome-only `interaction.disabled` toggles enabled state without wiping native semantics.
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NVE_CHECK(!edit->isEnabled());
+  check_semantics("Email", true);
+
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  NVE_CHECK(edit->isEnabled());
+  check_semantics("Email", false);
+
+  // 2. Chrome-only `visual.background` and `accessibility.label`.
+  w.set(kInput, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(11, 22, 33));
+  (void)w.set_str(kInput, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Secret");
+  flush(host);
+  NVE_CHECK(edit->styleSheet().contains("background-color: rgba(11, 22, 33, 255)"));
+  check_semantics("Secret", false);
+
+  // 3. Direct `nve.typography` and inherited ancestor `nve.typography` update font & stylesheet color.
+  w.set_f32(kInput, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f);
+  flush(host);
+  NVE_CHECK(edit->font().pixelSize() == 22);
+  check_semantics("Secret", false);
+
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(200, 40, 50));
+  flush(host);
+  NVE_CHECK(edit->styleSheet().contains("color: rgba(200, 40, 50, 255)"));
+  check_semantics("Secret", false);
+}
+#endif
+
 }  // namespace
 
 void nve_test_qt_input_and_scroll() {
   test_controlled_text_inputs();
+#if NVE_MOD_TEXT_INPUT
+  test_text_input_chrome_only_updates();
+#endif
   test_scroll_views();
   test_pointer_cursor_links_and_removal();
   test_external_drag_and_drop();
 }
-
-#include "qt_shell_input_scroll_test.moc"

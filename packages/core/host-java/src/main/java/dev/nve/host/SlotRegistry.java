@@ -27,7 +27,7 @@ public final class SlotRegistry<T> {
     private long registeredHi;
     private int version;
     private int boundEpoch = Integer.MIN_VALUE;
-    private int boundTableCount = -1;
+    private long boundLayoutHash;
     private int boundVersion = -1;
 
     public void register(Key64 key, T value) {
@@ -44,22 +44,19 @@ public final class SlotRegistry<T> {
     public int size() { return registered.size(); }
     public Collection<T> values() { return registered.values(); }
 
-    /** Rebinds active slots once per scene epoch / table-set change; returns true if rebound. */
+    /** Rebinds active slots once per scene epoch / table-layout / registration change; returns true if rebound. */
     public boolean bind(SceneReader scene) {
         if (registered.isEmpty()) {
-            final boolean changed = activeCount != 0;
-            if (changed) clearBound();
+            if (activeCount == 0) return false;
+            clearBound();
             boundEpoch = scene.sceneEpoch();
-            boundTableCount = scene.tableCount();
+            boundLayoutHash = scene.tableLayoutHash();
             boundVersion = version;
-            return changed;
+            return true;
         }
-        if (scene.sceneEpoch() == boundEpoch
-                && scene.tableCount() == boundTableCount
-                && version == boundVersion
-                && activeSlotsStillMatch(scene)) {
-            return false;
-        }
+        final int epoch = scene.sceneEpoch();
+        final long layoutHash = scene.tableLayoutHash();
+        if (epoch == boundEpoch && layoutHash == boundLayoutHash && version == boundVersion) return false;
         clearBound();
         for (Map.Entry<Key64, T> e : registered.entrySet()) {
             final TableReader tr = scene.findTable(e.getKey());
@@ -71,18 +68,9 @@ public final class SlotRegistry<T> {
             if (slot < 64) registeredLo |= 1L << slot;
             else registeredHi |= 1L << (slot - 64);
         }
-        boundEpoch = scene.sceneEpoch();
-        boundTableCount = scene.tableCount();
+        boundEpoch = epoch;
+        boundLayoutHash = layoutHash;
         boundVersion = version;
-        return true;
-    }
-
-    private boolean activeSlotsStillMatch(SceneReader scene) {
-        for (int k = 0; k < activeCount; k++) {
-            final int slot = activeSlots[k];
-            final TableReader tr = scene.tableAtSlot(slot);
-            if (tr == null || registered.get(tr.key()) != bySlot[slot]) return false;
-        }
         return true;
     }
 
@@ -104,7 +92,14 @@ public final class SlotRegistry<T> {
         final long lo = scene.tableSetLo(index) & registeredLo;
         final long hi = scene.tableSetHi(index) & registeredHi;
         if ((lo | hi) == 0L) return -1;
-        return lo != 0L ? Long.numberOfTrailingZeros(lo) : 64 + Long.numberOfTrailingZeros(hi);
+        if (((lo & (lo - 1L)) | (hi & (hi - 1L))) == 0L && (lo == 0L || hi == 0L)) {
+            return lo != 0L ? Long.numberOfTrailingZeros(lo) : 64 + Long.numberOfTrailingZeros(hi);
+        }
+        for (int k = 0; k < activeCount; k++) {
+            final int slot = activeSlots[k];
+            if ((slot < 64 ? (lo & (1L << slot)) : (hi & (1L << (slot - 64)))) != 0L) return slot;
+        }
+        return -1;
     }
 
     @SuppressWarnings("unchecked")

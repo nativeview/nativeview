@@ -5,12 +5,14 @@
 mod common;
 
 use std::path::Path;
-use std::process::Command;
 
+use common::table_desc::{
+    compile_and_run_c_check, compile_c_and_cpp_cases, compile_java_table_sources, desc_check, event_table,
+};
 use nve_abi::table::{FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc, ValueSetDesc};
 use nve_abi::InteractionEvent;
 use nve_codegen::abi::spell::screaming;
-use nve_codegen::{CodegenError, generate_module_table_header, generate_table_files};
+use nve_codegen::{CodegenError, generate_c_abi_header, generate_module_table_header, generate_table_files};
 use nve_tables::tables::{AriaRole, CORE_TABLE_DESCS, CursorKind, TextDecoration};
 
 fn core_header() -> String {
@@ -19,7 +21,7 @@ fn core_header() -> String {
 }
 
 fn module_header(tables: &[&TableDesc]) -> Result<String, CodegenError> {
-    generate_module_table_header("demo_cap", tables, &[], "demo/nve_demo_cap_tables.generated.h".into())
+    generate_module_table_header("demo_cap", tables, &[], &[], "demo/nve_demo_cap_tables.generated.h".into())
         .map(|f| f.content)
 }
 
@@ -169,19 +171,16 @@ fn value_sets_reach_swift_and_dart() {
     }
     for set in [
         "CursorKind",
-        "StreamSlotRole",
         "BoxSizing",
         "Direction",
-        "InputMode",
         "InteractionEventSet",
-        "TextInputEventSet",
         "ScrollEventSet",
         "LayoutEventSet",
         "TextDecoration",
     ] {
         assert!(swift.contains(&format!("public enum Nve{set}")), "Swift {set}");
     }
-    assert!(swift.contains("case none_ = 3") && swift.contains("case scaleDown = 4"), "escaped + camel");
+    assert!(swift.contains("case none_ = 1") && swift.contains("case wrapReverse = 2"), "escaped + camel");
     assert!(swift.contains("public enum NveTextDecoration {\n    public static let underline: UInt32 = 0x1\n"));
 }
 
@@ -194,48 +193,6 @@ fn module_header_mirrors_only_the_given_tables() {
     assert!(h.contains("NVE_TABLE_CONST NveTableDesc NVE_TABLE_VISUAL_DESC = {"));
     assert!(!h.contains("NVE_TABLE_LAYOUT_KEY"), "only the given tables");
     assert!(!h.contains("NVE_TABLE_COUNT") && !h.contains("NVE_TABLE_LIST"), "core-only lists");
-}
-
-/// A program returning the number of `_DESC` fields that differ from the Rust descriptors.
-fn desc_check(tables: &[&TableDesc], include: &str) -> String {
-    let mut body = format!("#include {include}\n#include <stdio.h>\nint main(void) {{\n  int bad = 0;\n");
-    for d in tables {
-        let t = d.name.trim_start_matches("nve.").replace('.', "_").to_ascii_uppercase();
-        let last = d.word_effects.len() - 1;
-        body.push_str(&format!(
-            "  bad += NVE_TABLE_{t}_DESC.key != {}ULL || NVE_TABLE_{t}_DESC.schema_hash != {}ULL\n    \
-             || NVE_TABLE_{t}_DESC.name_len != {}u || NVE_TABLE_{t}_DESC.name[0] != 'n'\n    \
-             || NVE_TABLE_{t}_DESC.storage != {}u || NVE_TABLE_{t}_DESC.flags != {}u\n    \
-             || NVE_TABLE_{t}_DESC.words != {}u || NVE_TABLE_{t}_DESC.str_words != {}u\n    \
-             || NVE_TABLE_{t}_DESC.resource_words != {}u || NVE_TABLE_{t}_DESC.defaults[{last}] != {}u\n    \
-             || NVE_TABLE_{t}_DESC.word_effects[{last}] != {}u;\n",
-            d.key.0,
-            d.schema_hash,
-            d.name.len(),
-            d.storage as u8,
-            d.flags,
-            d.words(),
-            d.str_words,
-            d.resource_words,
-            d.defaults[last],
-            d.word_effects[last],
-        ));
-    }
-    body.push_str("  printf(\"bad %d\\n\", bad);\n  return bad;\n}\n");
-    body
-}
-
-fn compile_and_run(dir: &Path, src: &str, compiler: &str, std: &str) {
-    let bin = dir.join(format!("{src}.{compiler}.bin"));
-    let out = Command::new(compiler)
-        .current_dir(dir)
-        .args([std, "-Wall", "-Wextra", "-Werror", "-pedantic", "-I.", src, "-o"])
-        .arg(&bin)
-        .output()
-        .expect("spawn compiler");
-    assert!(out.status.success(), "{compiler} {src}:\n{}", String::from_utf8_lossy(&out.stderr));
-    let run = Command::new(&bin).output().expect("run check");
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "bad 0", "{compiler} {src}");
 }
 
 #[test]
@@ -260,21 +217,21 @@ fn desc_aggregates_match_rust_in_c11_and_cxx20() {
         for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
             let src = format!("{name}.{ext}");
             std::fs::write(dir.join(&src), &program).unwrap();
-            compile_and_run(&dir, &src, compiler, std);
+            compile_and_run_c_check(&dir, &src, compiler, std);
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-static SHARED_SAMPLING: ValueSetDesc = ValueSetDesc {
-    name: "ImageSampling",
+static SHARED_OVERFLOW: ValueSetDesc = ValueSetDesc {
+    name: "Overflow",
     flags: false,
-    values: &[("Auto", 0), ("Nearest", 1), ("Linear", 2), ("High", 3)],
+    values: &[("Visible", 0), ("Hidden", 1), ("Scroll", 2), ("Auto", 3)],
 };
-static CONFLICTING_SAMPLING: ValueSetDesc = ValueSetDesc {
-    name: "ImageSampling",
+static CONFLICTING_OVERFLOW: ValueSetDesc = ValueSetDesc {
+    name: "Overflow",
     flags: false,
-    values: &[("Auto", 0), ("Nearest", 1), ("Linear", 2), ("Cubic", 3)],
+    values: &[("Visible", 0), ("Hidden", 1), ("Scroll", 2), ("Clip", 3)],
 };
 static MOD_ONLY: ValueSetDesc = ValueSetDesc {
     name: "ModOnlyMode",
@@ -284,170 +241,246 @@ static MOD_ONLY: ValueSetDesc = ValueSetDesc {
 static MOD_USING_CORE_SET: TableDesc = table(
     "nve.demo.media",
     &[
-        field("sampling", 0, 2, &SHARED_SAMPLING),
+        field("overflow", 0, 2, &SHARED_OVERFLOW),
         field("mode", 2, 2, &MOD_ONLY),
     ],
 );
 static MOD_USING_CORE_SET_B: TableDesc = table(
     "nve.demo.media_b",
-    &[field("sampling", 0, 2, &SHARED_SAMPLING)],
+    &[field("overflow", 0, 2, &SHARED_OVERFLOW)],
 );
 static MOD_CONFLICTING_CORE_SET: TableDesc = table(
     "nve.demo.bad_media",
-    &[field("sampling", 0, 2, &CONFLICTING_SAMPLING)],
+    &[field("overflow", 0, 2, &CONFLICTING_OVERFLOW)],
 );
 
 #[test]
 fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
-    // 1. Swift: `NveTables.generated.swift` defines `NveImageSampling`; per-module Swift table file omits it.
-    let swift_mod = nve_codegen::generate_swift_module_table_file(
-        "NveDemoTables",
-        &[&MOD_USING_CORE_SET],
-        CORE_TABLE_DESCS,
-        "demo/NveDemoTables.generated.swift".into(),
-    )
-    .expect("swift module tables");
-    assert!(
-        !swift_mod.content.contains("enum ImageSampling") && !swift_mod.content.contains("enum NveImageSampling"),
-        "Swift module tables must omit core-shared ImageSampling"
-    );
-    assert!(
-        swift_mod.content.contains("public enum ModOnlyMode: UInt32"),
-        "Swift module tables must keep module-only value sets"
-    );
+    let swift_mod = nve_codegen::generate_swift_module_table_file("NveDemoTables", &[&MOD_USING_CORE_SET], CORE_TABLE_DESCS, &[], "demo/NveDemoTables.generated.swift".into()).expect("swift module tables");
+    assert!(!swift_mod.content.contains("enum Overflow") && !swift_mod.content.contains("enum NveOverflow"));
+    assert!(swift_mod.content.contains("public enum ModOnlyMode: UInt32"));
 
-    // 2. Dart: `nve_tables.generated.dart` defines `NveImageSampling`; per-module Dart tables omit it.
-    let dart_mod = nve_codegen::generate_dart_module_table_file(
-        "NveDemoTables",
-        "nveDemoTables",
-        &[&MOD_USING_CORE_SET],
-        CORE_TABLE_DESCS,
-        "packages/modules/demo/dart/lib/src/nve_demo_tables.generated.dart".into(),
-    )
-    .expect("dart module tables");
-    assert!(
-        !dart_mod.content.contains("class NveImageSampling"),
-        "Dart module tables must omit core-shared NveImageSampling"
-    );
-    assert!(
-        dart_mod.content.contains("abstract final class NveModOnlyMode"),
-        "Dart module tables must keep module-only value sets"
-    );
+    let dart_mod = nve_codegen::generate_dart_module_table_file("NveDemoTables", "nveDemoTables", &[&MOD_USING_CORE_SET], CORE_TABLE_DESCS, &[], "packages/modules/demo/dart/lib/src/nve_demo_tables.generated.dart".into()).expect("dart module tables");
+    assert!(!dart_mod.content.contains("class NveOverflow") && dart_mod.content.contains("abstract final class NveModOnlyMode"));
 
-    // 3. Java: `NveTables.java` defines `Values.ImageSampling`; per-module Java tables omit it.
-    let java_mod = nve_codegen::generate_java_module_table_file(
-        "dev.nve.modules.demo.generated",
-        "NveDemoTables",
-        &[&MOD_USING_CORE_SET],
-        CORE_TABLE_DESCS,
-        "demo/NveDemoTables.java".into(),
-    )
-    .expect("java module tables")
-    .content;
-    assert!(
-        !java_mod.contains("class ImageSampling"),
-        "Java module tables must omit core-shared Values.ImageSampling"
-    );
-    assert!(
-        java_mod.contains("public static final class ModOnlyMode"),
-        "Java module tables must keep module-only value sets"
-    );
+    let java_mod = nve_codegen::generate_java_module_table_file("dev.nve.modules.demo.generated", "NveDemoTables", &[&MOD_USING_CORE_SET], CORE_TABLE_DESCS, &[], "demo/NveDemoTables.java".into()).expect("java module tables").content;
+    assert!(!java_mod.contains("class Overflow") && java_mod.contains("public static final class ModOnlyMode"));
 
-    // 4. C/C++: module headers guard `#define NVE_IMAGE_SAMPLING_*` with `#ifndef` so standalone
-    //    AND combined inclusion (in either order) compiles cleanly under `-Wall -Wextra -Werror -pedantic`.
-    let c_mod_a = generate_module_table_header(
-        "demo_a",
-        &[&MOD_USING_CORE_SET],
-        CORE_TABLE_DESCS,
-        "demo/a.generated.h".into(),
-    )
-    .expect("c module header a")
-    .content;
-    let c_mod_b = generate_module_table_header(
-        "demo_b",
-        &[&MOD_USING_CORE_SET_B],
-        CORE_TABLE_DESCS,
-        "demo/b.generated.h".into(),
-    )
-    .expect("c module header b")
-    .content;
-    assert!(c_mod_a.contains("#define NVE_IMAGE_SAMPLING_NEAREST 1u\n"));
-    assert!(!c_mod_a.contains("#ifndef NVE_IMAGE_SAMPLING_NEAREST"));
-    assert!(c_mod_b.contains("#define NVE_IMAGE_SAMPLING_HIGH 3u\n"));
+    let c_mod_a = generate_module_table_header("demo_a", &[&MOD_USING_CORE_SET], CORE_TABLE_DESCS, &[], "demo/a.generated.h".into()).expect("c module header a").content;
+    let c_mod_b = generate_module_table_header("demo_b", &[&MOD_USING_CORE_SET_B], CORE_TABLE_DESCS, &[], "demo/b.generated.h".into()).expect("c module header b").content;
+    assert!(c_mod_a.contains("#ifndef NVE_OVERFLOW_HIDDEN\n#define NVE_OVERFLOW_HIDDEN 1u\n#endif\n"));
+    assert!(c_mod_b.contains("#ifndef NVE_OVERFLOW_AUTO\n#define NVE_OVERFLOW_AUTO 3u\n#endif\n"));
 
-    // 5. Conflicting definition against core must be rejected across every target!
     for (label, res) in [
-        ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, "bad.h".into()).map(|_| ())),
-        (
-            "swift",
-            nve_codegen::generate_swift_module_table_file(
-                "NveBadTables",
-                &[&MOD_CONFLICTING_CORE_SET],
-                CORE_TABLE_DESCS,
-                "bad/NveBadTables.generated.swift".into(),
-            )
-            .map(|_| ()),
-        ),
-        (
-            "dart",
-            nve_codegen::generate_dart_module_table_file(
-                "NveBadTables",
-                "nveBadTables",
-                &[&MOD_CONFLICTING_CORE_SET],
-                CORE_TABLE_DESCS,
-                "bad.generated.dart".into(),
-            )
-            .map(|_| ()),
-        ),
-        (
-            "java",
-            nve_codegen::generate_java_module_table_file(
-                "dev.nve.modules.bad.generated",
-                "NveBadTables",
-                &[&MOD_CONFLICTING_CORE_SET],
-                CORE_TABLE_DESCS,
-                "bad/NveBadTables.java".into(),
-            )
-            .map(|_| ()),
-        ),
+        ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, &[], "bad.h".into()).map(|_| ())),
+        ("swift", nve_codegen::generate_swift_module_table_file("NveBadTables", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, &[], "bad/NveBadTables.generated.swift".into()).map(|_| ())),
+        ("dart", nve_codegen::generate_dart_module_table_file("NveBadTables", "nveBadTables", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, &[], "bad.generated.dart".into()).map(|_| ())),
+        ("java", nve_codegen::generate_java_module_table_file("dev.nve.modules.bad.generated", "NveBadTables", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, &[], "bad/NveBadTables.java".into()).map(|_| ())),
     ] {
         match res {
-            Err(CodegenError::Validation(m)) => assert!(
-                m.contains("defined twice differently"),
-                "{label}: unexpected validation error: {m}"
-            ),
+            Err(CodegenError::Validation(m)) => assert!(m.contains("defined twice differently"), "{label}: unexpected validation error: {m}"),
             other => panic!("{label}: expected conflict error, got {other:?}"),
         }
     }
 
-    // 6. Compile combined core + module headers in both include orders in C11 and C++20.
-    if common::require_tool("clang") && common::require_tool("clang++") {
-        let dir = std::env::temp_dir().join(format!("nve_shared_enum_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        common::copy_tree(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
-            &dir.join("nve/host"),
-        );
-        std::fs::create_dir_all(dir.join("nve/generated")).unwrap();
-        std::fs::create_dir_all(dir.join("demo")).unwrap();
-        std::fs::write(dir.join("nve/generated/nve_tables.generated.h"), core_header()).unwrap();
-        std::fs::write(dir.join("demo/a.generated.h"), &c_mod_a).unwrap();
-        std::fs::write(dir.join("demo/b.generated.h"), &c_mod_b).unwrap();
+    let core_h = core_header();
+    compile_c_and_cpp_cases(
+        "shared_enum",
+        &[("nve/generated/nve_tables.generated.h", &core_h), ("demo/a.generated.h", &c_mod_a), ("demo/b.generated.h", &c_mod_b)],
+        &[
+            ("core_first", "#include <nve/generated/nve_tables.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_HIDDEN != 1u) + (NVE_OVERFLOW_AUTO != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("mod_first", "#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_HIDDEN != 1u) + (NVE_OVERFLOW_AUTO != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("standalone", "#include <demo/a.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_HIDDEN != 1u) + (NVE_OVERFLOW_AUTO != 3u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+        ],
+    );
+}
 
-        let core_first = "#include <nve/generated/nve_tables.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        let mod_first = "#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        let standalone = "#include <demo/a.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        for (name, program) in [
-            ("core_first", core_first),
-            ("mod_first", mod_first),
-            ("standalone", standalone),
-        ] {
-            for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
-                let src = format!("{name}.{ext}");
-                std::fs::write(dir.join(&src), program).unwrap();
-                compile_and_run(&dir, &src, compiler, std);
-            }
+#[test]
+fn cross_module_shared_value_sets_emit_once_and_omit_in_consumers() {
+    let shared: &[&ValueSetDesc] = &[&SHARED_OVERFLOW];
+
+    let c_shared = nve_codegen::generate_shared_value_sets_c("media_fit", shared, "media_fit/nve_media_fit_values.generated.h".into()).expect("c shared values").content;
+    assert!(c_shared.contains("#ifndef NVE_MEDIA_FIT_VALUES_GENERATED_H") && c_shared.contains("#ifndef NVE_OVERFLOW_AUTO\n#define NVE_OVERFLOW_AUTO 3u\n#endif\n"));
+
+    let swift_shared = nve_codegen::generate_shared_value_sets_swift(shared, "media_fit/NveMediaFitValues.generated.swift".into()).expect("swift shared values").content;
+    assert!(swift_shared.contains("public enum NveOverflow: UInt32, Sendable, CaseIterable") && swift_shared.contains("case auto = 3"));
+
+    let java_shared = nve_codegen::generate_shared_value_sets_java("dev.nve.mediafit.generated", "NveMediaFitValues", shared, "media_fit/NveMediaFitValues.java".into()).expect("java shared values").content;
+    assert!(java_shared.contains("package dev.nve.mediafit.generated;") && java_shared.contains("public static final class Overflow") && java_shared.contains("public static final int AUTO = 3;"));
+
+    let dart_shared = nve_codegen::generate_shared_value_sets_dart(shared, "media_fit/nve_media_fit_values.generated.dart".into()).expect("dart shared values").content;
+    assert!(dart_shared.contains("abstract final class NveOverflow") && dart_shared.contains("static const int auto = 3;"));
+
+    let ts_shared = nve_codegen::generate_shared_value_sets_ts(shared, "media_fit/nve_media_fit_values.generated.ts".into()).expect("ts shared values").content;
+    assert!(ts_shared.contains("export const NveOverflow = Object.freeze({") && ts_shared.contains("AUTO: 3,"));
+
+    let swift_consumer = nve_codegen::generate_swift_module_table_file("NveDemoTables", &[&MOD_USING_CORE_SET], &[], shared, "demo/NveDemoTables.generated.swift".into()).expect("swift consumer").content;
+    assert!(!swift_consumer.contains("Overflow") && swift_consumer.contains("public enum ModOnlyMode: UInt32"));
+
+    let java_consumer = nve_codegen::generate_java_module_table_file("dev.nve.modules.demo.generated", "NveDemoTables", &[&MOD_USING_CORE_SET], &[], shared, "demo/NveDemoTables.java".into()).expect("java consumer").content;
+    assert!(!java_consumer.contains("class Overflow") && java_consumer.contains("public static final class ModOnlyMode"));
+
+    let dart_consumer = nve_codegen::generate_dart_module_table_file("NveDemoTables", "nveDemoTables", &[&MOD_USING_CORE_SET], &[], shared, "demo/nve_demo_tables.generated.dart".into()).expect("dart consumer").content;
+    assert!(!dart_consumer.contains("class NveOverflow") && dart_consumer.contains("abstract final class NveModOnlyMode"));
+
+    let ts_consumer = nve_codegen::generate_ts_module_table_file("NVE_DEMO_TABLES", &[&MOD_USING_CORE_SET], &[], shared, "demo/nve_demo_tables.generated.ts".into()).expect("ts consumer").content;
+    assert!(!ts_consumer.contains("NveOverflow") && ts_consumer.contains("export const NveModOnlyMode"));
+
+    let conflict = nve_codegen::generate_dart_module_table_file("NveBadTables", "nveBadTables", &[&MOD_CONFLICTING_CORE_SET], &[], shared, "bad.generated.dart".into());
+    assert!(matches!(conflict, Err(CodegenError::Validation(m)) if m.contains("defined twice differently")));
+
+    let c_consumer_a = generate_module_table_header("demo_a", &[&MOD_USING_CORE_SET], &[], shared, "demo/a.generated.h".into()).expect("c consumer a").content;
+    let c_consumer_b = generate_module_table_header("demo_b", &[&MOD_USING_CORE_SET_B], &[], shared, "demo/b.generated.h".into()).expect("c consumer b").content;
+    let c_dup_core = core_header();
+    let dup_scroll = CORE_TABLE_DESCS.iter().find(|d| d.name == "nve.scroll").expect("core nve.scroll");
+    let c_dup_mod = generate_module_table_header("scroll", &[dup_scroll], CORE_TABLE_DESCS, shared, "nve/scroll/nve_scroll_tables.generated.h".into()).expect("c transitional dup").content;
+    assert!(c_dup_mod.contains("#ifndef NVE_TABLE_SCROLL_DEFINED"));
+    compile_c_and_cpp_cases(
+        "shared_mod_values",
+        &[
+            ("media_fit/nve_media_fit_values.generated.h", &c_shared),
+            ("demo/a.generated.h", &c_consumer_a),
+            ("demo/b.generated.h", &c_consumer_b),
+            ("nve/generated/nve_tables.generated.h", &c_dup_core),
+            ("nve/scroll/nve_scroll_tables.generated.h", &c_dup_mod),
+        ],
+        &[
+            ("shared_a_b", "#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_AUTO != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("a_shared_b", "#include <demo/a.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_AUTO != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("b_a_shared", "#include <demo/b.generated.h>\n#include <demo/a.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_OVERFLOW_AUTO != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("dup_core_first", "#include <nve/generated/nve_tables.generated.h>\n#include <nve/scroll/nve_scroll_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_TABLE_SCROLL_DESC.words != NVE_TABLE_SCROLL_WORDS) + (NVE_TABLE_SCROLL_WORD_EFFECTS[0] != NVE_TABLE_SCROLL_DESC.word_effects[0]); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("dup_mod_first", "#include <nve/scroll/nve_scroll_tables.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_TABLE_SCROLL_DESC.words != NVE_TABLE_SCROLL_WORDS) + (NVE_TABLE_SCROLL_WORD_EFFECTS[0] != NVE_TABLE_SCROLL_DESC.word_effects[0]); printf(\"bad %d\\n\", bad); return bad; }\n"),
+        ],
+    );
+}
+
+static MOD_EVENTS: ValueSetDesc = ValueSetDesc {
+    name: "ModInputEventSet",
+    flags: true,
+    values: &[("Change", 1), ("Submit", 2), ("CompositionEnd", 16)],
+};
+static MOD_EVENT_FIELDS: &[FieldDesc] = &[FieldDesc {
+    name: "mode",
+    kind: FieldKind::Enum,
+    opt_encoding: OptEncoding::Required,
+    word: 1,
+    shift: 0,
+    bits: 2,
+    effects: 0x04,
+    val_word: NO_VAL_WORD,
+    no_inherit: false,
+    values: Some(&MOD_ONLY),
+}];
+static MOD_EVENT_TABLE: TableDesc = event_table("nve.mod_input", &MOD_EVENTS, MOD_EVENT_FIELDS);
+
+static BIT31_EVENTS: ValueSetDesc =
+    ValueSetDesc { name: "NveHighBitEventSet", flags: true, values: &[("Low", 1), ("High", 1u32 << 31)] };
+static BIT31_FLAGS: ValueSetDesc =
+    ValueSetDesc { name: "HighBitFlags", flags: true, values: &[("A", 1), ("Top", 1u32 << 31)] };
+static BIT31_TABLE: TableDesc = event_table(
+    "nve.high_bit",
+    &BIT31_EVENTS,
+    &[FieldDesc {
+        name: "mask",
+        kind: FieldKind::U32,
+        opt_encoding: OptEncoding::Required,
+        word: 1,
+        shift: 0,
+        bits: 32,
+        effects: 0x04,
+        val_word: NO_VAL_WORD,
+        no_inherit: false,
+        values: Some(&BIT31_FLAGS),
+    }],
+);
+
+static EV_EMPTY: ValueSetDesc = ValueSetDesc { name: "EmptyEventSet", flags: true, values: &[] };
+static EV_ZERO: ValueSetDesc = ValueSetDesc { name: "ZeroBitEventSet", flags: true, values: &[("Bad", 0)] };
+static EV_MULTI: ValueSetDesc = ValueSetDesc { name: "MultiBitEventSet", flags: true, values: &[("Bad", 3)] };
+static EV_DUP_BIT: ValueSetDesc =
+    ValueSetDesc { name: "DupBitEventSet", flags: true, values: &[("First", 2), ("Second", 2)] };
+static EV_DUP_NAME: ValueSetDesc =
+    ValueSetDesc { name: "DupNameEventSet", flags: true, values: &[("FooBar", 1), ("foo_bar", 2)] };
+static EV_ESC_CLASH: ValueSetDesc =
+    ValueSetDesc { name: "EscEventSet", flags: true, values: &[("Default", 1), ("DefaultValue", 2)] };
+
+static T_EV_EMPTY: TableDesc = event_table("nve.ev_empty", &EV_EMPTY, &[]);
+static T_EV_ZERO: TableDesc = event_table("nve.ev_zero", &EV_ZERO, &[]);
+static T_EV_MULTI: TableDesc = event_table("nve.ev_multi", &EV_MULTI, &[]);
+static T_EV_DUP_BIT: TableDesc = event_table("nve.ev_dup_bit", &EV_DUP_BIT, &[]);
+static T_EV_DUP_NAME: TableDesc = event_table("nve.ev_dup_name", &EV_DUP_NAME, &[]);
+static T_EV_ESC_CLASH: TableDesc = event_table("nve.ev_esc", &EV_ESC_CLASH, &[]);
+
+#[test]
+fn module_table_events_bit31_java_and_validation() {
+    let c_mod = generate_module_table_header("mod_input", &[&MOD_EVENT_TABLE], CORE_TABLE_DESCS, &[], "mod/nve_mod_input_tables.generated.h".into())
+        .expect("c mod events").content;
+    assert!(c_mod.contains("#ifndef NVE_TABLE_MOD_INPUT_DEFINED") && c_mod.contains("#ifndef NVE_ENUM_NVE_MOD_INPUT_EVENT_DEFINED"));
+    assert!(c_mod.contains("NVE_MOD_INPUT_EVENT_CHANGE = 0,") && c_mod.contains("NVE_MOD_INPUT_EVENT_COMPOSITION_END = 4,"));
+    assert!(c_mod.contains("#define NVE_MOD_INPUT_EVENT_SET_CHANGE 1u") && c_mod.contains("#define NVE_MOD_INPUT_EVENT_SET_COMPOSITION_END 16u"));
+
+    let swift_mod = nve_codegen::generate_swift_module_table_file("NveModInputTables", &[&MOD_EVENT_TABLE], CORE_TABLE_DESCS, &[], "mod/NveModInputTables.generated.swift".into())
+        .expect("swift mod events").content;
+    assert!(swift_mod.contains("public enum Event: UInt32, Sendable, CaseIterable") && swift_mod.contains("case compositionEnd = 4"));
+    assert!(swift_mod.contains("public enum Listeners") && swift_mod.contains("public static let compositionEnd: UInt32 = 0x10"));
+
+    let java_mod = nve_codegen::generate_java_module_table_file("dev.nve.modules.modinput.generated", "NveModInputTables", &[&MOD_EVENT_TABLE], CORE_TABLE_DESCS, &[], "mod/NveModInputTables.java".into())
+        .expect("java mod events").content;
+    assert!(java_mod.contains("public static final class Event") && java_mod.contains("public static final int COMPOSITION_END = 4;"));
+    assert!(java_mod.contains("public static final class Listeners") && java_mod.contains("public static final int COMPOSITION_END = 0x00000010;"));
+
+    let dart_mod = nve_codegen::generate_dart_module_table_file("NveModInputTables", "nveModInputTables", &[&MOD_EVENT_TABLE], CORE_TABLE_DESCS, &[], "mod/nve_mod_input_tables.generated.dart".into())
+        .expect("dart mod events").content;
+    assert!(dart_mod.contains("static const int eventCompositionEnd = 4;") && dart_mod.contains("static const int listenerCompositionEnd = 16;"));
+
+    let ts_mod = nve_codegen::generate_ts_module_table_file("NVE_MOD_INPUT_TABLES", &[&MOD_EVENT_TABLE], CORE_TABLE_DESCS, &[], "mod/nve_mod_input_tables.generated.ts".into())
+        .expect("ts mod events").content;
+    assert!(ts_mod.contains("COMPOSITION_END: 4,") && ts_mod.contains("COMPOSITION_END: 16,"));
+
+    // Bit-31 hex literals in Java (`Listeners`, `Values`, `NveSharedValues`) + no `NveNve*` double prefix in C.
+    let c_bit31 = generate_module_table_header("high_bit", &[&BIT31_TABLE], &[], &[], "mod/nve_high_bit.generated.h".into())
+        .expect("c bit31").content;
+    assert!(c_bit31.contains("#ifndef NVE_ENUM_NVE_HIGH_BIT_EVENT_DEFINED") && c_bit31.contains("typedef enum NveHighBitEvent {"));
+    assert!(c_bit31.contains("NVE_HIGH_BIT_EVENT_HIGH = 31,") && !c_bit31.contains("NveNve") && !c_bit31.contains("NVE_ENUM_NVE_NVE_") && !c_bit31.contains("NVE_NVE_HIGH_BIT_EVENT_HIGH"));
+
+    let java_bit31 = nve_codegen::generate_java_module_table_file("dev.nve.modules.highbit.generated", "NveHighBitTables", &[&BIT31_TABLE], &[], &[], "mod/NveHighBitTables.java".into())
+        .expect("java bit31").content;
+    assert!(java_bit31.contains("public static final int HIGH = 0x80000000;") && java_bit31.contains("public static final int TOP = 0x80000000;"));
+    let java_shared_bit31 = nve_codegen::generate_shared_value_sets_java("dev.nve.modules.highbit.generated", "NveHighBitSharedValues", &[&BIT31_FLAGS], "mod/NveHighBitSharedValues.java".into())
+        .expect("java shared bit31").content;
+    assert!(java_shared_bit31.contains("public static final int TOP = 0x80000000;"));
+    compile_java_table_sources("bit31_tables", &[
+        ("dev/nve/modules/highbit/generated/NveHighBitTables.java", &java_bit31),
+        ("dev/nve/modules/highbit/generated/NveHighBitSharedValues.java", &java_shared_bit31),
+    ]);
+
+    // Negative `event_enum_model` validation tests.
+    for (t, why) in [
+        (&T_EV_EMPTY, "at least one variant"),
+        (&T_EV_ZERO, "not a single bit"),
+        (&T_EV_MULTI, "not a single bit"),
+        (&T_EV_DUP_BIT, "duplicate event bit mask"),
+        (&T_EV_DUP_NAME, "duplicate event variant name"),
+        (&T_EV_ESC_CLASH, "collides with another variant"),
+    ] {
+        match module_header(&[t]) {
+            Err(CodegenError::Validation(m)) => assert!(m.contains(why), "{}: {m}", t.name),
+            other => panic!("{}: expected `{why}`, got {other:?}", t.name),
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // C/C++ include-order coexistence between core headers and a module table header with events.
+    let (core_abi, core_tbl) = (generate_c_abi_header().expect("core abi"), core_header());
+    let body = "int main(void) { int bad = (NVE_MOD_INPUT_EVENT_CHANGE != 0) + (NVE_MOD_INPUT_EVENT_COMPOSITION_END != 4) + (NVE_MOD_INPUT_EVENT_SET_COMPOSITION_END != 16u); printf(\"bad %d\\n\", bad); return bad; }\n";
+    let abi_then_mod = format!("#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <mod/nve_mod_input_tables.generated.h>\n#include <stdio.h>\n{body}");
+    let mod_then_abi = format!("#include <mod/nve_mod_input_tables.generated.h>\n#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\n{body}");
+    compile_c_and_cpp_cases(
+        "mod_events_coexist",
+        &[
+            ("nve/generated/nve_abi.generated.h", &core_abi),
+            ("nve/generated/nve_tables.generated.h", &core_tbl),
+            ("mod/nve_mod_input_tables.generated.h", &c_mod),
+        ],
+        &[("abi_then_mod", &abi_then_mod), ("mod_then_abi", &mod_then_abi)],
+    );
 }

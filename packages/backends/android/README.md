@@ -4,9 +4,8 @@ Module-free pure Android Views backend (`dev.nve:nve-backend-android`, Java 11 b
 
 ## Contents
 
-- `NveAndroidViewSurface`, `NveSceneRenderer`, `NveViewNode`, `NveViewStyle`, `NveTextMeasurer`, `NveTextInputs`, `NveEditText`, `NveOverlayLayer`, `NveBackCloseRequest`, `NveWindowInsetsBridge`
-- `NveBitmapCache`, `NveNativeImageCache`, `NveResourceViews` (X9 `NveImageCache` bridge)
-- Transitional `NveCanvasView` and `NveSvgView` (evicted to `packages/modules/{canvas,svg}/android` in M4-2)
+- `NveAndroidViewSurface`, `NveSceneRenderer`, `NveComponentSync`, `NveViewNode`, `NveViewStyle`, `NveTextMeasurer`, `NveOverlayLayer`, `NveBackCloseRequest`, `NveWindowInsetsBridge`
+- Pluggable component registry (`NveAndroidComponentRegistry`, `NveAndroidPaintComponent`, `NveAndroidNativeViewComponent`, `NveAndroidPaintView`, `ResourcePaintTableCache`); standard component leaves (`image`, `svg`, `canvas`, `toggle`, `gauge`, `progress`, `date-text`, `charts`) live in `packages/modules/*/android`
 
 ## Tests
 

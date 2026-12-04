@@ -5,7 +5,9 @@
 //! caches, boxes, rects, hoisted lists, `inherit_dirty`, or `layout_dirty`.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
+use nve_engine::ext::slot_registry::SlotRegistry;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Responsive};
@@ -15,8 +17,8 @@ use taffy::style::AvailableSpace;
 use taffy::tree::{Cache, LayoutInput, RequestedAxis, RunMode, SizingMode};
 
 use crate::{
-    ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer,
-    TopLayerIndex, resolve_inherited_text,
+    LeafMeasureHook, ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
+    TextMeasurer, TopLayerIndex, resolve_inherited_text,
 };
 
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
@@ -304,6 +306,7 @@ impl DryRunScratch {
         media_env: MediaEnv,
         committed_inherit: Option<InheritView<'_>>,
         measurer: &dyn TextMeasurer,
+        measure_hooks: &SlotRegistry<Arc<dyn LeafMeasureHook>>,
     ) -> SurfaceMeasure {
         let empty = SurfaceMeasure {
             width: 0.0,
@@ -406,6 +409,7 @@ impl DryRunScratch {
             top_layer: inherit.top_layer,
             interaction: None,
             measurer,
+            measure_hooks,
         };
         let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
         if let Some((_, final_gen)) = view.cache_gen {

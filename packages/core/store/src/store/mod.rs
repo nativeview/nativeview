@@ -45,6 +45,7 @@ pub struct NodeStore {
     pub(crate) stacking_context_tables: TableSet,
     pub(crate) inline_context_slots: TableSet,
     pub(crate) non_inline_context_slots: TableSet,
+    pub(crate) inherits_typography_slots: TableSet,
     pub(crate) frame: u64,
     pub(crate) commit_epoch: u64,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
@@ -90,6 +91,7 @@ impl NodeStore {
             stacking_context_tables: TableSet::EMPTY,
             inline_context_slots: TableSet::EMPTY,
             non_inline_context_slots: TableSet::EMPTY,
+            inherits_typography_slots: TableSet::EMPTY,
             frame: 0,
             commit_epoch: 0,
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
@@ -298,6 +300,9 @@ impl NodeStore {
                 if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                     self.non_inline_context_slots.insert(slot);
                 }
+                if (d.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+                    self.inherits_typography_slots.insert(slot);
+                }
             }
         }
         self.realization = order;
@@ -341,6 +346,12 @@ impl NodeStore {
     #[inline(always)]
     pub fn stacking_context_tables(&self) -> TableSet {
         self.stacking_context_tables
+    }
+
+    /// Bitset of installed tables whose `table_flags::INHERITS_TYPOGRAPHY` bit is set.
+    #[inline(always)]
+    pub fn inherits_typography_slots(&self) -> TableSet {
+        self.inherits_typography_slots
     }
 
     /// Attached table bitset of live node `id` (`TableSet::EMPTY` when dead).
@@ -576,6 +587,9 @@ impl NodeStore {
             }
             if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                 self.non_inline_context_slots.insert(slot);
+            }
+            if (d.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+                self.inherits_typography_slots.insert(slot);
             }
             self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
             // Column was just created empty, so zero live nodes can carry `slot`.

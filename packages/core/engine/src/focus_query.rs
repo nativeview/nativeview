@@ -6,19 +6,18 @@ use nve_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hi
 pub use nve_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
-use nve_tables::tables::{
-    Accessibility, AriaRole, InputKind, Interaction, Link, Overlay, OverlayFlags, TextInput,
-};
+use nve_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
 
 pub(crate) use nve_store::MAX_TREE_DEPTH;
 
-/// Returns `true` when `id` is a live editable text-entry control (`TextInput` with non-hidden kind).
+/// Returns `true` when `id` is a live text-entry / text-key-capturing control
+/// (`Interaction::captures_text_keys`).
 #[inline]
 pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
     store.is_live(id)
         && store
-            .try_row::<TextInput>(id)
-            .is_some_and(|t| t.input_kind() != InputKind::Hidden)
+            .try_row::<Interaction>(id)
+            .is_some_and(|i| i.captures_text_keys())
 }
 
 /// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
@@ -88,7 +87,7 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_inert(store, id)
 }
 
-/// Whether live `id` is itself a focus target (text entry, link, `focusable`, a `tab_index` or
+/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index` or
 /// focus listeners), without the O(depth) ancestor checks of [`is_focusable_node`]: for callers
 /// that already pruned `display: none`, closed-overlay and disabled nodes and their subtrees
 /// (the [`first_matching_in_subtree`] DFS, tab-order walks).
@@ -97,7 +96,7 @@ pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
     if !store.is_live(id) {
         return false;
     }
-    if is_text_entry_node(store, id) || store.has::<Link>(id) {
+    if is_text_entry_node(store, id) {
         return true;
     }
     store.try_row::<Interaction>(id).is_some_and(|i| {
@@ -109,22 +108,26 @@ pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
-/// Returns `true` when `id` is a composite ARIA widget group using roving tabindex.
+/// Returns `true` when `id` is a composite roving-focus group (`Interaction::roving_focus_group`
+/// or a composite ARIA widget role).
 #[inline]
 pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
     store
-        .try_row::<Accessibility>(id)
-        .and_then(|a| a.role())
-        .is_some_and(|r| {
-            matches!(
-                r,
-                AriaRole::TabList
-                    | AriaRole::Menu
-                    | AriaRole::RadioGroup
-                    | AriaRole::ListBox
-                    | AriaRole::Grid
-            )
-        })
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.roving_focus_group())
+        || store
+            .try_row::<Accessibility>(id)
+            .and_then(|a| a.role())
+            .is_some_and(|r| {
+                matches!(
+                    r,
+                    AriaRole::TabList
+                        | AriaRole::Menu
+                        | AriaRole::RadioGroup
+                        | AriaRole::ListBox
+                        | AriaRole::Grid
+                )
+            })
 }
 
 /// Finds the first node inside `root`'s subtree matching `predicate` in document pre-order,
@@ -202,4 +205,40 @@ pub(crate) fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
     })
     .or_else(|| first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, is_tabbable_self))
     .or_else(|| first_focusable_in_subtree(store, oracle, modal_root, dfs_scratch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interaction_flags_drive_text_entry_and_roving_group_without_capability_tables() {
+        let mut store = NodeStore::new();
+        let mut changes = nve_store::ChangeSet::default();
+        let mut tx = store.tx();
+        let plain = tx.create();
+        let text_host = tx.create();
+        let roving = tx.create();
+        tx.edit::<Interaction>(text_host).captures_text_keys(true);
+        tx.edit::<Interaction>(roving).roving_focus_group(true);
+        tx.commit_into(&mut changes);
+
+        assert!(store.try_row::<Interaction>(text_host).is_some_and(|i| i.captures_text_keys()));
+        assert!(!store.has::<Accessibility>(roving));
+
+        assert!(!is_text_entry_node(&store, plain));
+        assert!(is_text_entry_node(&store, text_host));
+        assert!(is_focusable_self(&store, text_host));
+
+        assert!(!is_composite_aria_group(&store, plain));
+        assert!(is_composite_aria_group(&store, roving));
+
+        // Dead nodes must return false even if they previously carried the flags.
+        let mut tx = store.tx();
+        tx.remove(text_host);
+        tx.remove(roving);
+        tx.commit_into(&mut changes);
+        assert!(!is_text_entry_node(&store, text_host));
+        assert!(!is_composite_aria_group(&store, roving));
+    }
 }

@@ -12,16 +12,51 @@ use dioxus_signals::CopyValue;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashMap;
 use nve_dioxus::prelude::*;
-use nve_dioxus::table_attr_fn;
-use nve_tables::tables::{Display, ShortcutBindings, Shortcuts};
-pub use nve_tables::{
+use nve_dioxus::{TableAttr, TableWriter};
+pub use nve_shortcuts::{
     KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
-    PlatformKeyStyle, ShortcutId, ShortcutInput, ShortcutInputPolicy, ShortcutRegistry,
-    ShortcutScopeId, ShortcutSpec,
+    PlatformKeyStyle, ShortcutBindings, ShortcutId, ShortcutInput, ShortcutInputPolicy,
+    ShortcutRegistry, ShortcutScopeId, ShortcutSpec, Shortcuts,
 };
+use nve_store::{NodeId, Transaction};
+use nve_tables::tables::{Display, Interaction};
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Writes `Interaction::global_key_target(true)` and `Shortcuts::bindings` with value-keyed
+/// equality so unchanged shortcut sets skip resource rewrites on unrelated renders.
+struct ShortcutsTableWriter {
+    rules: Vec<PackedShortcutRule>,
+}
+
+impl TableWriter for ShortcutsTableWriter {
+    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        tx.edit::<Interaction>(node).global_key_target(true);
+        tx.edit::<Shortcuts>(node)
+            .bindings(Some(ShortcutBindings::new(self.rules.clone())));
+    }
+
+    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if tx.store().has::<Interaction>(node) {
+            tx.edit::<Interaction>(node).global_key_target(false);
+        }
+        tx.detach::<Shortcuts>(node);
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "type-erased Dioxus attribute diff: runs once per ShortcutProvider render after TypeId match"
+    )]
+    fn writes_same(&self, other: &dyn TableWriter) -> bool {
+        (other as &dyn std::any::Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|o| o.rules == self.rules)
+    }
+
+    // Writes both `Interaction::global_key_target` and `Shortcuts::bindings`, so `target_table()`
+    // stays `None` per `TableWriter`'s single-table contract.
+}
 
 type ShortcutCallback = Rc<RefCell<Box<dyn FnMut()>>>;
 
@@ -61,15 +96,7 @@ fn bump_revision(mut revision: Signal<u64>) {
 /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
 /// `Standard` elsewhere).
 pub fn detect_platform_key_style() -> PlatformKeyStyle {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
-            let platform = nav.platform().unwrap_or_default();
-            let ua = nav.user_agent().unwrap_or_default();
-            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
-        }
-    }
-    PlatformKeyStyle::current_compile_target()
+    PlatformKeyStyle::detect_current()
 }
 
 /// Returns the active [`PlatformKeyStyle`] from the nearest [`ShortcutProvider`], or detects it.
@@ -84,9 +111,9 @@ pub fn use_is_apple_platform() -> bool {
     use_platform_key_style() == PlatformKeyStyle::Apple
 }
 
-/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `Shortcuts` core
-/// table (so Web `attach_keydown` calls synchronous `preventDefault()`) and dispatching global
-/// keyboard shortcuts with zero allocations on the hot path.
+/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `nve.shortcuts`
+/// table (so `nve-shortcuts-web`'s `InputInterceptor` calls synchronous `preventDefault()`) and
+/// dispatching global keyboard shortcuts with zero allocations on the hot path.
 ///
 /// Defaults to `display: contents` so wrapping any shell adds zero layout boxes.
 #[component]
@@ -122,9 +149,8 @@ pub fn ShortcutProvider(
         packed_scratch.clone()
     };
 
-    let shortcuts_table = table_attr_fn(move |tx, node| {
-        tx.edit::<Shortcuts>(node)
-            .bindings(Some(ShortcutBindings::new(active_rules.clone())));
+    let shortcuts_table = TableAttr::new(ShortcutsTableWriter {
+        rules: active_rules,
     });
 
     let wrapper_style = match nve_style {

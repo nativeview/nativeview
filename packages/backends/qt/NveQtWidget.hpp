@@ -17,9 +17,9 @@ namespace nve::qt {
 /// Embeddable Qt 6 `QWidget` host: one `libnve_runtime` surface (`QtHost`) mirrored into
 /// retained widgets by `RetainedTree` (O(changed) per frame). Every node is an `NveQtNodeWidget`
 /// painting its visuals (background, border, radius, inset shadows; outer shadows on a sibling
-/// below it) and content (typography-styled text, fitted / tinted images, and opt-in
-/// `QtPaintComponent` plugins); text inputs are `QLineEdit` / `QPlainTextEdit`, scroll containers
-/// host a `QScrollArea`, and opt-in `QtWidgetNativeViewComponent` plugins mount native `QWidget`s.
+/// below it) and content (typography-styled text and opt-in `QtPaintComponent` plugins);
+/// scroll containers host a `QScrollArea`, and opt-in `QtWidgetNativeViewComponent` plugins mount
+/// native `QWidget`s.
 /// Press / link / hover / focus / text / submit / scroll events, cursors, z-order, opacity,
 /// visibility, clipping, accessibility, live resize, and the `QtHost` app lifecycles.
 class NveQtWidget : public QWidget, public SemanticsCarrier {
@@ -43,6 +43,8 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   /// Packed node id of a mounted widget (`0` when it is not a node view).
   [[nodiscard]] uint32_t nodeIdForNativeWidget(const QWidget* widget) const;
   [[nodiscard]] std::optional<NodeSemantics> accessibilityInfoForNodeId(uint32_t nodeId) const;
+  /// True while a native component plugin on `nodeId` has an active IME preedit composition.
+  [[nodiscard]] bool isComposingNode(uint32_t nodeId) const noexcept;
   /// Redraws scheduled for a node's `QtPaintComponent` plugins.
   [[nodiscard]] uint64_t componentRedrawCountForNodeId(uint32_t nodeId) const;
   [[nodiscard]] size_t viewCount() const;

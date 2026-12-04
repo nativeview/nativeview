@@ -15,19 +15,20 @@ Flutter widget tree
 
 - **Painting** reads the published scene tables directly (`NveScenePainter`): fills, borders,
   radius, opacity, visibility, overflow clip, `z_index`, transforms, inherited typography, text,
-  text inputs, images, and scroll shifts. Module tables dispatch in O(1) through 128-slot dense
-  `NveTablePainter` / `NveTableLayerPainter` registries (with `NveCanvasTablePainter` and
-  `NveSvgTablePainter` living in `packages/modules/{canvas,svg}/flutter` and registered by
+  and scroll shifts. Module tables dispatch in O(1) through 128-slot dense `NveTablePainter` /
+  `NveTableLayerPainter` registries (with `NveCanvasTablePainter`, `NveSvgTablePainter`,
+  and `NveImageTablePainter` living in
+  `packages/modules/{canvas,svg,image,text-input}/flutter` and registered by
   `packages/packs/standard-flutter`).
 - **Input**: pointer down/move/up and press go to the runtime's hit-test target; wheel and drag
   (past touch slop) scroll the deepest scroll container via `scroll_by`.
-- **Semantics**: `Accessibility` roles/states/labels, text, inputs (masked when secure), images,
-  and press targets, with taps routed back as presses.
+- **Semantics**: `Accessibility` roles/states/labels, text, and press targets, with taps routed
+  back as presses (module painters emit their own semantics).
 - **Commands** (`NveCanvasController.sendCommand`) are root `Custom` events.
 
 - **Runtime hooks**: `setProps` forwards host props (`set_props`), `onAppEvent` receives events
-  the app emitted (`drain_emitted_events`, drained after every tick), and painters resolve image
-  sources and module draw lists through `resources` (`resource_payload`, borrowed per scene read).
+  the app emitted (`drain_emitted_events`, drained after every tick), and module painters resolve
+  flat resources through `resources` (`resource_payload`, borrowed per scene read).
 - **Module-free backend**: `packages/backends/flutter` carries zero `packages/modules/*`
   dependencies. For Direct-FFI OS modules (`NveDirectOsModules`, Flutter SDK adapters, and the
   optional `libnve_os_modules` C-ABI loader), depend on `packages/packs/standard-flutter`

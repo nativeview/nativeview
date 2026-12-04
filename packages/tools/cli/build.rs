@@ -79,6 +79,8 @@ fn main() -> Result<(), String> {
 
     let mut module_entries = String::new();
     let mut all_codecs = String::new();
+    let mut shared_value_set_entries = String::new();
+    let mut c_abi_entries = String::new();
 
     for dir in &module_dirs {
         let Some(cap_dir) = dir.file_name().and_then(|n| n.to_str()) else {
@@ -116,24 +118,42 @@ fn main() -> Result<(), String> {
 
         let tables = str_list(nve, "tables", &manifest_path)?;
         let codecs = str_list(nve, "codecs", &manifest_path)?;
+        let shared_value_sets = str_list(nve, "shared_value_sets", &manifest_path)?;
+        let c_abi_headers: Vec<(String, String)> = match nve.get("c_abi_headers") {
+            None => Vec::new(),
+            Some(v) => {
+                let tbl = v.as_table().ok_or_else(|| {
+                    format!("{}: `[package.metadata.nve].c_abi_headers` must be a table", manifest_path.display())
+                })?;
+                let mut pairs = Vec::with_capacity(tbl.len());
+                for (k, val) in tbl {
+                    let desc = val.as_str().ok_or_else(|| {
+                        format!("{}: `[package.metadata.nve.c_abi_headers].{k}` must be a string", manifest_path.display())
+                    })?;
+                    pairs.push((k.clone(), desc.to_owned()));
+                }
+                pairs.sort();
+                pairs
+            }
+        };
         let swift_tables_target_explicit = opt_str(nve, "swift_tables_target", &manifest_path)?;
         let swift_target = opt_str(nve, "swift_target", &manifest_path)?;
         let java_package = opt_str(nve, "java_package", &manifest_path)?;
         let _ = opt_str(nve, "host_module", &manifest_path)?;
-        for sub in ["direct_host", "component"] {
+        for sub in ["direct_host", "component", "c_abi_headers"] {
             if let Some(v) = nve.get(sub)
                 && !v.is_table()
             {
                 return Err(format!("{}: `[package.metadata.nve].{sub}` must be a table", manifest_path.display()));
             }
         }
-        if tables.is_empty() && codecs.is_empty() {
+        if tables.is_empty() && codecs.is_empty() && shared_value_sets.is_empty() && c_abi_headers.is_empty() {
             continue;
         }
 
         if !linked_deps.contains(pkg_name) {
             return Err(format!(
-                "packages/modules/{cap_dir}/Cargo.toml declares [package.metadata.nve].tables/codecs, \
+                "packages/modules/{cap_dir}/Cargo.toml declares [package.metadata.nve].tables/codecs/shared_value_sets, \
                  but `{pkg_name}` is missing from packages/tools/cli/Cargo.toml [dependencies]. \
                  Add `{pkg_name} = {{ workspace = true }}` to packages/tools/cli/Cargo.toml."
             ));
@@ -148,6 +168,10 @@ fn main() -> Result<(), String> {
             Some(t) => format!("Some({t:?})"),
             None => "None".to_owned(),
         };
+        let java_lit = match java_package {
+            Some(p) => format!("Some({p:?})"),
+            None => "None".to_owned(),
+        };
 
         if !tables.is_empty() {
             let mut desc_refs = String::new();
@@ -155,10 +179,6 @@ fn main() -> Result<(), String> {
                 let expr = format!("&<{crate_ident}::{ty} as nve_store::NveTable>::DESC");
                 let _ = writeln!(desc_refs, "            {expr},");
             }
-            let java_lit = match java_package {
-                Some(p) => format!("Some({p:?})"),
-                None => "None".to_owned(),
-            };
             let _ = write!(
                 module_entries,
                 "    RegisteredModuleTables {{\n\
@@ -174,10 +194,27 @@ fn main() -> Result<(), String> {
             );
         }
 
-        let java_codec_lit = match java_package {
-            Some(p) => format!("Some({p:?})"),
-            None => "None".to_owned(),
-        };
+        if !shared_value_sets.is_empty() {
+            let mut set_refs = String::new();
+            for ty in &shared_value_sets {
+                let expr = format!("&{crate_ident}::{ty}::VALUE_SET");
+                let _ = writeln!(set_refs, "            {expr},");
+            }
+            let _ = write!(
+                shared_value_set_entries,
+                "    RegisteredSharedValueSets {{\n\
+                 \x20       cap_dir: {cap_dir:?},\n\
+                 \x20       stem: {stem:?},\n\
+                 \x20       pascal: {pascal:?},\n\
+                 \x20       swift_target: {swift_lit},\n\
+                 \x20       java_package: {java_lit},\n\
+                 \x20       sets: &[\n\
+                 {set_refs}\
+                 \x20       ],\n\
+                 \x20   }},\n"
+            );
+        }
+
         for codec in &codecs {
             let label = format!("{cap_dir}::{codec}");
             let _ = write!(
@@ -186,8 +223,23 @@ fn main() -> Result<(), String> {
                  \x20       label: {label:?},\n\
                  \x20       cap_dir: {cap_dir:?},\n\
                  \x20       swift_target: {swift_lit},\n\
-                 \x20       java_package: {java_codec_lit},\n\
+                 \x20       java_package: {java_lit},\n\
                  \x20       desc: &{crate_ident}::{codec},\n\
+                 \x20   }},\n"
+            );
+        }
+
+        for (header_stem, desc_path) in &c_abi_headers {
+            let header_pascal = to_pascal(header_stem);
+            let _ = write!(
+                c_abi_entries,
+                "    RegisteredModuleCAbi {{\n\
+                 \x20       cap_dir: {cap_dir:?},\n\
+                 \x20       mod_stem: {stem:?},\n\
+                 \x20       header_stem: {header_stem:?},\n\
+                 \x20       header_pascal: {header_pascal:?},\n\
+                 \x20       java_package: {java_lit},\n\
+                 \x20       desc: &{crate_ident}::{desc_path},\n\
                  \x20   }},\n"
             );
         }
@@ -203,6 +255,14 @@ fn main() -> Result<(), String> {
          \x20   pub java_package: Option<&'static str>,\n\
          \x20   pub tables: &'static [&'static nve_store::TableDesc],\n\
          }}\n\n\
+         pub(crate) struct RegisteredSharedValueSets {{\n\
+         \x20   pub cap_dir: &'static str,\n\
+         \x20   pub stem: &'static str,\n\
+         \x20   pub pascal: &'static str,\n\
+         \x20   pub swift_target: Option<&'static str>,\n\
+         \x20   pub java_package: Option<&'static str>,\n\
+         \x20   pub sets: &'static [&'static nve_abi::table::ValueSetDesc],\n\
+         }}\n\n\
          pub(crate) struct RegisteredFlatOpCodec {{\n\
          \x20   pub label: &'static str,\n\
          \x20   pub cap_dir: &'static str,\n\
@@ -210,11 +270,25 @@ fn main() -> Result<(), String> {
          \x20   pub java_package: Option<&'static str>,\n\
          \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
          }}\n\n\
+         pub(crate) struct RegisteredModuleCAbi {{\n\
+         \x20   pub cap_dir: &'static str,\n\
+         \x20   pub mod_stem: &'static str,\n\
+         \x20   pub header_stem: &'static str,\n\
+         \x20   pub header_pascal: &'static str,\n\
+         \x20   pub java_package: Option<&'static str>,\n\
+         \x20   pub desc: &'static nve_abi::schema::AbiFileDescriptor,\n\
+         }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
          {module_entries}\
          ];\n\n\
+         pub(crate) const REGISTERED_SHARED_VALUE_SETS: &[RegisteredSharedValueSets] = &[\n\
+         {shared_value_set_entries}\
+         ];\n\n\
          pub(crate) const REGISTERED_FLAT_OP_CODECS: &[RegisteredFlatOpCodec] = &[\n\
          {all_codecs}\
+         ];\n\n\
+         pub(crate) const REGISTERED_MODULE_C_ABI: &[RegisteredModuleCAbi] = &[\n\
+         {c_abi_entries}\
          ];\n"
     );
 

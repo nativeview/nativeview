@@ -35,7 +35,7 @@ pub use ctx::WebSystemCommitCtx;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
-pub(crate) use ssr::write_core_ssr_attrs;
+pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
 pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
@@ -80,6 +80,8 @@ pub struct WebStoreRenderer {
     /// $O(N)$ instead of $O(N \cdot D)$; cleared once per commit in `drain_connected_sync`).
     #[cfg(any(target_arch = "wasm32", test))]
     connected_visited: nve_abi::hash::HashSet<NodeId>,
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+    pub(crate) deferred_controls: nve_abi::hash::HashSet<NodeId>,
     pub events: EventBatchBuf,
     pub composite_fast_lane_hits: u64,
     pub full_style_rebuilds: u64,
@@ -157,94 +159,65 @@ pub(crate) fn write_transform_css(tf: nve_tables::tables::TransformRef<'_>, out:
     }
 }
 
+impl RealizedWebNode {
+    fn sync_visual_and_transform(&mut self, store: &NodeStore, id: NodeId, frame: u64) {
+        if let Some(vis) = store.try_row::<Visual>(id) {
+            self.opacity = vis.opacity();
+            self.z_index = vis.z_index();
+        }
+        self.transform_css.clear();
+        if let Some(tf) = store.try_row::<Transform>(id) {
+            write_transform_css(tf, &mut self.transform_css);
+        }
+        self.last_flushed_frame = frame;
+    }
+}
+
 impl WebStoreRenderer {
     pub(crate) fn commit_core(&mut self, store: &NodeStore, changes: &ChangeSet) -> u32 {
         let mut mutations = 0u32;
-
-        // 1. Remove destroyed nodes from mirror state.
         for &id in &changes.removed {
             self.realized.remove(&id);
             mutations += 1;
         }
-
-        // 2. Deferred DOM creation: realize newly created nodes ONCE now that all initial tables exist.
         for &id in &changes.created {
             let (tag, ns) = self.registry.resolve_tag(store, id);
-            let opacity = store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity());
-            let z_index = store.try_row::<Visual>(id).and_then(|v| v.z_index());
-            let mut tf_css = String::new();
-            if let Some(tf) = store.try_row::<Transform>(id) {
-                write_transform_css(tf, &mut tf_css);
-            }
-            self.realized.insert(
-                id,
-                RealizedWebNode {
-                    tag: tag.to_owned(),
-                    namespace: ns,
-                    opacity,
-                    z_index,
-                    transform_css: tf_css,
-                    full_style_flushes: 1,
-                    composite_fast_flushes: 0,
-                    last_flushed_frame: changes.frame,
-                },
-            );
+            let mut node = RealizedWebNode {
+                tag: tag.to_owned(), namespace: ns, opacity: 1.0, z_index: None,
+                transform_css: String::new(), full_style_flushes: 1,
+                composite_fast_flushes: 0, last_flushed_frame: changes.frame,
+            };
+            node.sync_visual_and_transform(store, id, changes.frame);
+            self.realized.insert(id, node);
             self.full_style_rebuilds += 1;
             mutations += 1;
         }
-
-        // 3. Process touched nodes: COMPOSITE-only fast lane vs full style/realize update.
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
             if !store.is_live(id) {
                 continue;
             }
-            if let Some(node) = self.realized.get(&id)
-                && node.last_flushed_frame == changes.frame
-            {
+            if self.realized.get(&id).is_some_and(|n| n.last_flushed_frame == changes.frame) {
                 continue;
             }
-            if fx == effect::COMPOSITE {
-                if let Some(node) = self.realized.get_mut(&id) {
-                    if let Some(vis) = store.try_row::<Visual>(id) {
-                        node.opacity = vis.opacity();
-                        node.z_index = vis.z_index();
-                    }
-                    node.transform_css.clear();
-                    if let Some(tf) = store.try_row::<Transform>(id) {
-                        write_transform_css(tf, &mut node.transform_css);
-                    }
-                    node.composite_fast_flushes += 1;
-                    node.last_flushed_frame = changes.frame;
-                    self.composite_fast_lane_hits += 1;
-                    mutations += 1;
-                }
+            let tag_ns = (fx != effect::COMPOSITE).then(|| self.registry.resolve_tag(store, id));
+            let Some(node) = self.realized.get_mut(&id) else {
                 continue;
-            }
-
-            // Full update (including tag re-realization whenever `resolve_tag` changed, e.g.
-            // `TextContent` attach/detach or `<br>` transitions without `effect::REALIZE`).
-            let (tag, ns) = self.registry.resolve_tag(store, id);
-            if let Some(node) = self.realized.get_mut(&id) {
+            };
+            node.sync_visual_and_transform(store, id, changes.frame);
+            if let Some((tag, ns)) = tag_ns {
                 if node.tag != tag || node.namespace != ns {
                     node.tag.clear();
                     node.tag.push_str(tag);
                     node.namespace = ns;
                 }
-                if let Some(vis) = store.try_row::<Visual>(id) {
-                    node.opacity = vis.opacity();
-                    node.z_index = vis.z_index();
-                }
-                node.transform_css.clear();
-                if let Some(tf) = store.try_row::<Transform>(id) {
-                    write_transform_css(tf, &mut node.transform_css);
-                }
                 node.full_style_flushes += 1;
-                node.last_flushed_frame = changes.frame;
                 self.full_style_rebuilds += 1;
-                mutations += 1;
+            } else {
+                node.composite_fast_flushes += 1;
+                self.composite_fast_lane_hits += 1;
             }
+            mutations += 1;
         }
-
         mutations
     }
 
@@ -301,6 +274,7 @@ impl WebStoreRenderer {
                         slot,
                         id_scope,
                         false,
+                        false,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&id)),
                     );
@@ -312,11 +286,12 @@ impl WebStoreRenderer {
     }
 
     #[inline]
-    fn commit_ctx<'a>(
+    pub(super) fn commit_ctx<'a>(
         &'a mut self,
         current_slot: TableSlot,
         id_scope: Option<&'a str>,
         is_retagged: bool,
+        hydration_deferred: bool,
         #[cfg(target_arch = "wasm32")] live_element: Option<&'a web_sys::Element>,
     ) -> WebSystemCommitCtx<'a> {
         WebSystemCommitCtx {
@@ -329,6 +304,7 @@ impl WebStoreRenderer {
             #[cfg(target_arch = "wasm32")]
             live_element,
             is_retagged,
+            hydration_deferred,
             #[cfg(not(target_arch = "wasm32"))]
             track_connected_sync: self.track_connected_sync,
             connected_sync: &mut self.connected_sync,
@@ -358,6 +334,7 @@ impl WebStoreRenderer {
                         tc.slot,
                         id_scope,
                         false,
+                        false,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&nid)),
                     );
@@ -370,6 +347,35 @@ impl WebStoreRenderer {
             }
         }
         mutations
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_one_plugin_node(
+        &mut self,
+        store: &NodeStore,
+        sys: &dyn WebTableSystem,
+        slot: TableSlot,
+        nid: NodeId,
+        dirty_words: u32,
+        id_scope: Option<&str>,
+        #[cfg(any(target_arch = "wasm32", test))] retagged: &[NodeId],
+        #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
+    ) {
+        #[cfg(any(target_arch = "wasm32", test))]
+        let is_retagged = if !retagged.is_empty() {
+            *self.retag_committed_scratch.entry(nid).or_default() |= slot.bit();
+            retagged.contains(&nid)
+        } else {
+            false
+        };
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        let is_retagged = false;
+        #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+        let hydration_deferred = self.deferred_controls.contains(&nid);
+        #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+        let hydration_deferred = false;
+        let mut ctx = self.commit_ctx(slot, id_scope, is_retagged, hydration_deferred, #[cfg(target_arch = "wasm32")] live_elements.and_then(|m| m.get(&nid)));
+        sys.commit_node(&mut ctx, store, nid, dirty_words);
     }
 
     /// Step 2: commit changed tables using real dirty masks, optionally recording committed pairs.
@@ -386,9 +392,7 @@ impl WebStoreRenderer {
             return 0;
         }
         #[cfg(any(target_arch = "wasm32", test))]
-        let record_committed = !retagged.is_empty();
-        #[cfg(any(target_arch = "wasm32", test))]
-        if record_committed {
+        if !retagged.is_empty() {
             self.retag_committed_scratch.clear();
         }
         let mut mutations = 0u32;
@@ -405,34 +409,16 @@ impl WebStoreRenderer {
                     if !own && !(store.is_live(nid) && store.has_slot(nid, slot)) {
                         continue;
                     }
-                    #[cfg(any(target_arch = "wasm32", test))]
-                    if record_committed {
-                        *this.retag_committed_scratch.entry(nid).or_default() |= slot.bit();
-                    }
-                    #[cfg(any(target_arch = "wasm32", test))]
-                    let is_retagged = record_committed && retagged.contains(&nid);
-                    #[cfg(not(any(target_arch = "wasm32", test)))]
-                    let is_retagged = false;
-                    let mut ctx = this.commit_ctx(
-                        slot,
-                        id_scope,
-                        is_retagged,
-                        #[cfg(target_arch = "wasm32")]
-                        live_elements.and_then(|m| m.get(&nid)),
-                    );
-                    sys.commit_node(&mut ctx, store, nid, if own { mask } else { 0 });
+                    this.commit_one_plugin_node(store, sys.as_ref(), slot, nid, if own { mask } else { 0 }, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
                     mutations += 1;
                 }
             };
-            if let Some(ref sys) = owner {
-                dispatch_sys(self, sys, true);
-            }
+            if let Some(ref sys) = owner { dispatch_sys(self, sys, true); }
             if watchers != 0 {
-                self.for_each_slot_in_mask(watchers, |this, _, sys| {
-                    dispatch_sys(this, sys, false);
-                });
+                self.for_each_slot_in_mask(watchers, |this, _, sys| dispatch_sys(this, sys, false));
             }
         }
+        mutations += self.commit_resource_changed_plugins(store, changes, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
         mutations
     }
 
@@ -451,31 +437,12 @@ impl WebStoreRenderer {
         on_sync: impl FnMut(&dyn WebTableSystem, NodeId, &E),
     ) -> u32 {
         let written_after = self.write_seq;
-        let mut mutations = self.detach_plugins_step1(
-            changes,
-            id_scope,
-            #[cfg(target_arch = "wasm32")] live_dom,
-        );
+        let mut mutations = self.detach_plugins_step1(changes, id_scope, #[cfg(target_arch = "wasm32")] live_dom);
         let active_retagged: &[NodeId] = if retag_live.is_some() { retagged } else { &[] };
-        mutations += self.commit_plugins_step2(
-            store,
-            changes,
-            id_scope,
-            active_retagged,
-            #[cfg(target_arch = "wasm32")] live_dom,
-        );
-        if let Some(live) = retag_live
-            && !retagged.is_empty()
-        {
+        mutations += self.commit_plugins_step2(store, changes, id_scope, active_retagged, #[cfg(target_arch = "wasm32")] live_dom);
+        if let Some(live) = retag_live && !retagged.is_empty() {
             self.replay_retagged_mirrors(retagged, live, written_after);
-            ctx::dispatch_retagged_sync(
-                &self.registry,
-                store,
-                retagged,
-                live,
-                &self.retag_committed_scratch,
-                on_sync,
-            );
+            ctx::dispatch_retagged_sync(&self.registry, store, retagged, live, &self.retag_committed_scratch, on_sync);
         }
         mutations
     }
@@ -540,21 +507,8 @@ impl WebStoreRenderer {
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
         #[cfg(target_arch = "wasm32")] retagged: &[NodeId],
     ) -> u32 {
-        self.remove_plugins(
-            changes,
-            id_scope,
-            #[cfg(target_arch = "wasm32")]
-            live_elements,
-        );
-        self.commit_plugins_active(
-            store,
-            changes,
-            id_scope,
-            #[cfg(target_arch = "wasm32")]
-            live_elements,
-            #[cfg(target_arch = "wasm32")]
-            retagged,
-        )
+        self.remove_plugins(changes, id_scope, #[cfg(target_arch = "wasm32")] live_elements);
+        self.commit_plugins_active(store, changes, id_scope, #[cfg(target_arch = "wasm32")] live_elements, #[cfg(target_arch = "wasm32")] retagged)
     }
 }
 

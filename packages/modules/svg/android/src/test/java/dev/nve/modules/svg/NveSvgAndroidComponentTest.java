@@ -11,17 +11,12 @@ import android.widget.FrameLayout;
 import dev.nve.android.NveAndroidComponentRegistry;
 import dev.nve.android.NveAndroidPaintView;
 import dev.nve.android.NveSceneRenderer;
-import dev.nve.android.SvgFixture;
+import dev.nve.android.TestResourceHost;
 import dev.nve.android.TestScene;
-import dev.nve.host.FrameHost;
 import dev.nve.host.Key64;
 import dev.nve.host.PackedTable;
 import dev.nve.modules.svg.generated.NveSvgTables;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -38,31 +33,6 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class NveSvgAndroidComponentTest {
     private static final Key64 FOREIGN_KIND = Key64.of("nve.res.foreign");
-
-    private static final class Resources implements FrameHost {
-        final Map<Integer, ByteBuffer> bytes = new HashMap<>();
-        final Map<Integer, Key64> kinds = new HashMap<>();
-        final List<Integer> calls = new ArrayList<>();
-        private Key64 kind = Key64.ZERO;
-
-        @Override public int send(FrameHost.EventWriter writer) { return 0; }
-        @Override public boolean dispatchesSynchronously() { return false; }
-        @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
-        @Override public long pressHit(float x, float y) { return 0L; }
-
-        @Override
-        public ByteBuffer resource(int id) {
-            calls.add(id);
-            kind = kinds.getOrDefault(id, Key64.ZERO);
-            final ByteBuffer b = bytes.get(id);
-            return b == null ? null : b.duplicate();
-        }
-
-        @Override
-        public Key64 resourceKind() {
-            return kind;
-        }
-    }
 
     private static Bitmap drawBitmap(View v, int w, int h) {
         v.measure(
@@ -104,10 +74,9 @@ public class NveSvgAndroidComponentTest {
         final NveAndroidComponentRegistry registry = new NveAndroidComponentRegistry()
                 .register(new NveSvgAndroidComponent());
         final NveSceneRenderer renderer = new NveSceneRenderer(context, root, 1f, registry);
-        final Resources host = new Resources();
+        final TestResourceHost host = new TestResourceHost();
         final byte[] pic = SvgFixture.INSTANCE.getPicture();
-        host.bytes.put(12, ByteBuffer.wrap(pic));
-        host.kinds.put(12, SvgPicture.KIND);
+        host.put(12, SvgPicture.KIND, ByteBuffer.wrap(pic));
 
         final TestScene first = buildSvgScene(1L, null);
         renderer.apply(first.reader(), host);
@@ -134,8 +103,7 @@ public class NveSvgAndroidComponentTest {
         assertEquals("a dirty picture is re-read once", calls + 1, host.calls.size());
         assertEquals("redefined malformed bytes paint nothing", 0, drawBitmap(view, 100, 100).getPixel(15, 15));
 
-        host.bytes.put(12, ByteBuffer.wrap(pic));
-        host.kinds.put(12, FOREIGN_KIND);
+        host.put(12, FOREIGN_KIND, ByteBuffer.wrap(pic));
         final TestScene fourth = buildSvgScene(4L, null);
         fourth.setDirty(new int[0]);
         fourth.getDirtyResources().add(12);

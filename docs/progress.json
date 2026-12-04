@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -158,7 +158,7 @@
         "id": "resources",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Shared byte-bounded quantized-LRU ImageCache, thread-safe X9 NveImageCache C ABI, unified CPU P010 and 3-plane YUV420_888 to BGRA8 video decode, optional pure-Rust image decoders, CountingAlloc 0-alloc guards, and Criterion benches."
+        "summary": "Unified CPU P010 and 3-plane YUV420_888 to BGRA8 video pixel-format conversion, CountingAlloc 0-alloc guards, and Criterion benches (image cache and X9 NveImageCache C ABI evicted to standalone packages/modules/image)."
       },
       {
         "id": "runtime",
@@ -176,7 +176,7 @@
         "id": "tables",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Pure platform-agnostic #[derive(NveTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Image, Accessibility, Transform2D, BackgroundFill, BoxShadows, ImageSrc, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nve-accessibility."
+        "summary": "Pure platform-agnostic #[derive(NveTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nve-accessibility."
       },
       {
         "id": "wire",
@@ -199,18 +199,15 @@
         "id": "android",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, NveBitmapCache / NveNativeImageCache (X9 NveImageCache C ABI), NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites.",
-        "gaps": [
-          "NveBitmapCache does not yet enforce failed-decode backoff from nve_policy! (tracked in backend slimming S7)."
-        ]
+        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, pluggable PaintComponent / NativeViewComponent registry, NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites (Image / NveBitmapCache evicted to packages/modules/image/android)."
       },
       {
         "id": "apple",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility (image cache/decoder evicted to packages/modules/image/apple).",
         "gaps": [
-          "Native view and camera host adapters remain opt-in build flags; transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-1."
+          "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNVE_MODULES."
         ]
       },
       {
@@ -236,7 +233,7 @@
         "id": "gtk",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; svg/canvas live in nve::svg_gtk and nve::canvas_gtk).",
+        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; image/svg/canvas live in nve::{image,svg,canvas}_gtk).",
         "gaps": [
           "No embedded WebView/Video adapters yet."
         ]
@@ -251,7 +248,7 @@
         "id": "qt",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; svg/canvas live in nve::svg_qt and nve::canvas_qt).",
+        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; image/svg/canvas live in nve::{image,svg,canvas}_qt).",
         "gaps": [
           "No embedded native WebView/Video adapters yet."
         ]
@@ -275,7 +272,7 @@
         "id": "swiftui",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (optional Apple Direct-FFI OS modules live in packages/packs/standard-swift).",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NveSwiftUIPaintComponent registry + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
         "gaps": [
           "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
@@ -299,7 +296,7 @@
         "id": "windows",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite/WIC backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; svg/canvas live in nve::svg_windows and nve::canvas_windows).",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nve::{image,svg,canvas}_windows).",
         "gaps": [
           "Live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
         ]
@@ -477,6 +474,19 @@
         ]
       },
       {
+        "id": "adaptive-paint",
+        "category": "ui-primitive",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone nve.adaptive_paint sparse 4-word NveTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle StyleExtension integration (dioxus feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
+      },
+      {
         "id": "app-scene",
         "category": "os-service",
         "level": "L2",
@@ -508,13 +518,14 @@
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
-          "flutter": "cross-verified",
+          "dart": "verified",
+          "flutter": "verified",
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and Flutter BackdropFilter leaf (flutter/).",
+        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
-          "Native Apple and Flutter blur leaves need full end-to-end host wiring and pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
+          "Native Apple blur leaf needs full end-to-end pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
         ]
       },
       {
@@ -551,6 +562,7 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
@@ -574,14 +586,20 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, plus native Apple Swift Charts (NveChartsApple), Android Canvas/Compose (dev.nve.modules.charts), and zero-copy C++20 (nve_charts_cxx) host leaves.",
+        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nve_charts_dart/nve_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nve::charts_apple) + SwiftUI PaintComponent (NveChartsSwiftUI, wired into standard-swift) + Swift Charts (NveChartsApple), Android Views/Compose paint components (dev.nve.modules.charts), zero-copy C++20 (nve_charts_cxx) host leaf, and GTK4/Qt/Windows PaintComponent plugins (nve::charts_{gtk,qt,windows}).",
         "gaps": [
-          "End-to-end host integration wiring (iOS/macOS SwiftUI host, Android Compose host, and cross-host pixel parity goldens) remain open for L3-L4."
+          "Cross-host pixel parity goldens remain open for L3-L4."
         ]
       },
       {
@@ -615,12 +633,18 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, Swift 6 SwiftUI/WidgetKit leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_date_text_dart/nve_date_text_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::date_text_apple) + SwiftUI PaintComponent (NveDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_date_text_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::date_text_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "desktop-menu",
@@ -673,12 +697,18 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, Swift 6 native Gauge leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_gauge_dart/nve_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::gauge_apple) + SwiftUI PaintComponent (NveGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "haptics",
@@ -695,6 +725,27 @@
         },
         "disposition": "keep-and-harden",
         "summary": "Direct-FFI haptics with Phase 5 #[batchable] HapticsBatch command-buffer support (0-alloc stack & reusable batch guards): canonical Apple ARC ObjC core, Android VibratorManager/VibrationEffect, Dart/Flutter dart:ffi + fallback, browser navigator.vibrate, and header-only UnsupportedHapticsHost on non-haptic desktops."
+      },
+      {
+        "id": "image",
+        "category": "media",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
+          "skia": "verified",
+          "web": "verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nve-image-skia, nve-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NveAppleImagePlugin, NveImagePaintComponent, NveImageCache in standard-swift), Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), Flutter (NveImageTablePainter + NveSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nve::image_{gtk,qt,windows})."
       },
       {
         "id": "inspector",
@@ -756,6 +807,20 @@
         ]
       },
       {
+        "id": "media-fit",
+        "category": "media",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Zero-platform-dependency shared ImageFit and ImageSampling WordEnums, pure aspect-preserving placement and sampling math, and cross-module generated value-set host mirrors (C/C++, Swift, Java, Dart, TypeScript)."
+      },
+      {
         "id": "motion",
         "category": "graphics",
         "level": "L1",
@@ -792,12 +857,18 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, Swift 6 ProgressView leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_progress_dart/nve_progress_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::progress_apple) + SwiftUI PaintComponent (NveProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_progress_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::progress_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "secure-store",
@@ -818,6 +889,17 @@
         "gaps": [
           "Live Win32 CredMan and Linux Secret Service daemon runs pending off-machine."
         ]
+      },
+      {
+        "id": "shortcuts",
+        "category": "input",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "web": "verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone sparse 1-word nve.shortcuts NveTable, nve.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nve-shortcuts-web WebTableSystem + InputInterceptor leaf."
       },
       {
         "id": "storage",
@@ -842,6 +924,7 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
@@ -882,6 +965,30 @@
         ]
       },
       {
+        "id": "text-input",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
+          "skia": "verified",
+          "web": "verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Standalone nve.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nve_ui::TextInput component, and all backend leaves: C++20 nve::text_input_cxx, Apple UIKit/AppKit nve::text_input_apple, SwiftUI NveTextInputSwiftUI, Android View nve-text-input-android, Jetpack Compose nve-text-input-compose, pure-Dart nve_text_input_dart, Flutter nve_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nve-text-input-skia, and Web DOM/SSR/Hydration nve-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
+        "gaps": [
+          "Live Win32 execution on Windows host pending."
+        ]
+      },
+      {
         "id": "toggle",
         "category": "ui-primitive",
         "level": "L2",
@@ -889,12 +996,18 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, Swift 6 Toggle leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
+        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_toggle_dart/nve_toggle_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::toggle_apple) + SwiftUI PaintComponent (NveToggleSwiftUI) + Swift 6 Toggle leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_toggle_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::toggle_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
       },
       {
         "id": "tv",
@@ -949,7 +1062,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.web_html NveTable + nve.res.data_attrs FlatResource for semantic HTML and form attributes in nve-web-html-web."
+        "summary": "Standalone nve.web_html NveTable + nve.res.data_attrs FlatResource + nve.stream_boundary NveTable (NveStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nve-web-html-web."
       },
       {
         "id": "webview",
@@ -1407,7 +1520,7 @@
                 "id": "off-thread-image-caching",
                 "name": "Off-Thread Image Decoding & Bounded Memory Caching",
                 "status": "partial",
-                "evidence": "Byte-budgeted ImageCache in nve-resources (X9 C ABI), NveAppleCore, and host-android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across all mobile/Qt/Flutter hosts remain open.",
+                "evidence": "Byte-budgeted ImageCache in packages/modules/image (X9 C ABI), NveAppleImageCore, and packages/modules/image/android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across remaining Qt/Flutter hosts remain open.",
                 "edge_cases": "Decode to target display dimensions (not raw 4000x3000 RGBA); byte-budget LRU eviction."
               },
               {

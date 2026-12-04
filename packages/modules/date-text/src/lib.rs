@@ -101,7 +101,12 @@ impl DateTextMode {
 
 /// Live date / countdown / timer text node table (`nve.date_text`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.date_text", storage = "sparse", flags = "publish", priority = 80)]
+#[nve_table(
+    name = "nve.date_text",
+    storage = "sparse",
+    flags = "publish | inherits_typography",
+    priority = 80
+)]
 pub struct DateText {
     #[effect(paint)]
     pub start_epoch_s: i64,

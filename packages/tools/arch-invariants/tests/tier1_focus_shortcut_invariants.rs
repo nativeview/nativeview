@@ -13,14 +13,13 @@ use nve_engine::{
     resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor, FocusRecoveryResult,
     InteractionTracker,
 };
+use nve_shortcuts::{
+    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
+    Shortcuts,
+};
 use nve_store::{ChangeSet, NodeStore, NveTable};
 use nve_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
-use nve_tables::tables::{
-    register_core_tables, Interaction, Shortcuts, CORE_TABLE_DESCS,
-};
-use nve_tables::{
-    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
-};
+use nve_tables::tables::{register_core_tables, Interaction, CORE_TABLE_DESCS};
 use nve_ui::{use_shortcut, ShortcutProvider};
 
 use nve_test_support::count_allocs;
@@ -248,15 +247,15 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
     register_core_tables();
 
     assert!(
-        CORE_TABLE_DESCS
+        !CORE_TABLE_DESCS
             .iter()
             .any(|d| d.name == Shortcuts::DESC.name),
-        "[INV:shortcut-zero-alloc-dispatch] Shortcuts core table must be registered in CORE_TABLE_DESCS"
+        "[INV:shortcut-zero-alloc-dispatch] Shortcuts must live in standalone nve-shortcuts (not CORE_TABLE_DESCS)"
     );
     assert_eq!(
         Shortcuts::DESC.defaults.len(),
         1,
-        "[INV:shortcut-zero-alloc-dispatch] Shortcuts table must be a sparse 1-word core table"
+        "[INV:shortcut-zero-alloc-dispatch] Shortcuts table must be a sparse 1-word module table"
     );
 
     let mut registry = ShortcutRegistry::new();

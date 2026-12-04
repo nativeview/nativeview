@@ -15,6 +15,19 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod stream_boundary;
+#[cfg(feature = "dioxus")]
+pub mod stream_slot;
+
+pub use stream_boundary::{
+    StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NVE_STREAM_SLOT_ATTR,
+    NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
+};
+#[cfg(feature = "dioxus")]
+pub use stream_slot::{
+    suspense_boundary_attr, NveStreamSlot, NveStreamSlotProps, SuspenseSlot, SuspenseSlotProps,
+};
+
 use std::sync::Arc;
 
 use nve_abi::Key64;
@@ -491,6 +504,7 @@ pub fn register_web_html_tables() {
     let _ = HtmlFormControl::slot();
     let _ = HtmlTableCell::slot();
     let _ = HtmlDataAttrs::slot();
+    let _ = StreamBoundary::slot();
 }
 
 #[cfg(test)]

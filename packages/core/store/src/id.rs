@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub use nve_abi::{NodeId, NodeIndex};
 
@@ -250,5 +251,16 @@ impl ResourceId {
     #[inline(always)]
     pub const fn is_none(self) -> bool {
         self.0 == 0
+    }
+}
+
+/// Atomically allocates the next non-zero `u64` identifier, skipping `0` on wrap-around.
+#[inline]
+pub fn next_nonzero_u64(counter: &AtomicU64) -> u64 {
+    loop {
+        let prev = counter.fetch_add(1, Ordering::Relaxed);
+        if prev != 0 {
+            return prev;
+        }
     }
 }

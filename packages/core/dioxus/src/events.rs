@@ -7,16 +7,14 @@ use std::rc::Rc;
 
 use dioxus_core::Event;
 use nve_abi::{
-    DragDropEvent, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent, ValidatedEvents,
-    NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT,
-    NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
+    DragDropEvent, InteractionEvent, LayoutEvent, ScrollEvent, ValidatedEvents, NVE_TABLE_CUSTOM,
+    NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
 };
-use nve_tables::tables::{DragDrop, DropEffect, Interaction, Layout, Scroll, TextInput};
+use nve_tables::tables::{DragDrop, DropEffect, Interaction, Layout, Scroll};
 
 use crate::elements::{
-    CompositionEventData, DragEventData, FocusEventData, KeyEventData, NveEventData,
-    PointerEventData, PressEventData, ScrollEventData, SubmitEventData, TableEventData,
-    TextEventData,
+    DragEventData, FocusEventData, KeyEventData, NveEventData, PointerEventData, PressEventData,
+    ScrollEventData, TableEventData,
 };
 use crate::surface::DioxusSurface;
 use crate::CustomEventData;
@@ -30,12 +28,9 @@ use crate::CustomEventData;
 pub(crate) struct EventSlots {
     press: Rc<PressEventData>,
     pointer: Rc<PointerEventData>,
-    text: Rc<TextEventData>,
     scroll: Rc<ScrollEventData>,
     focus: Rc<FocusEventData>,
     key: Rc<KeyEventData>,
-    submit: Rc<SubmitEventData>,
-    composition: Rc<CompositionEventData>,
     drag: Rc<DragEventData>,
     table: Rc<TableEventData>,
     custom: Rc<CustomEventData>,
@@ -47,12 +42,9 @@ impl EventSlots {
         Self {
             press: Rc::new(PressEventData::default()),
             pointer: Rc::new(PointerEventData::default()),
-            text: Rc::new(TextEventData::default()),
             scroll: Rc::new(ScrollEventData::default()),
             focus: Rc::new(FocusEventData::default()),
             key: Rc::new(KeyEventData::default()),
-            submit: Rc::new(SubmitEventData::default()),
-            composition: Rc::new(CompositionEventData::default()),
             drag: Rc::new(DragEventData::default()),
             table: Rc::new(TableEventData::default()),
             custom: Rc::new(CustomEventData::default()),
@@ -91,16 +83,6 @@ const fn key_event_name(kind: InteractionEvent) -> Option<&'static str> {
     match kind {
         InteractionEvent::KeyDown => Some("keydown"),
         InteractionEvent::KeyUp => Some("keyup"),
-        _ => None,
-    }
-}
-
-#[inline(always)]
-const fn composition_event_name(kind: TextInputEvent) -> Option<&'static str> {
-    match kind {
-        TextInputEvent::CompositionStart => Some("compositionstart"),
-        TextInputEvent::CompositionUpdate => Some("compositionupdate"),
-        TextInputEvent::CompositionEnd => Some("compositionend"),
         _ => None,
     }
 }
@@ -308,59 +290,6 @@ impl DioxusSurface {
                     }
                     _ => {}
                 },
-                NVE_TABLE_TEXT_INPUT => match ev.text_input() {
-                    Some(TextInputEvent::Change) => {
-                        let Some(el_id) = self.writer.resolve_listener::<TextInput>(
-                            node,
-                            TextInputEvent::Change,
-                            ev.bubbles(),
-                        ) else {
-                            continue;
-                        };
-                        let data = EventSlots::reuse(&mut self.event_slots.text, |d| {
-                            d.value.clear();
-                            d.value.push_str(ev.text());
-                        });
-                        self.vdom
-                            .runtime()
-                            .handle_event("change", Event::new(data, ev.bubbles()), el_id);
-                        handled = true;
-                    }
-                    Some(TextInputEvent::Submit) => {
-                        let Some(el_id) = self.writer.resolve_listener::<TextInput>(
-                            node,
-                            TextInputEvent::Submit,
-                            ev.bubbles(),
-                        ) else {
-                            continue;
-                        };
-                        let data = EventSlots::reuse(&mut self.event_slots.submit, |d| {
-                            d.value.clear();
-                            d.value.push_str(ev.text());
-                        });
-                        self.vdom
-                            .runtime()
-                            .handle_event("submit", Event::new(data, ev.bubbles()), el_id);
-                        handled = true;
-                    }
-                    Some(kind) if composition_event_name(kind).is_some() => {
-                        if let Some(name) = composition_event_name(kind)
-                            && let Some(el_id) = self
-                                .writer
-                                .resolve_listener::<TextInput>(node, kind, ev.bubbles())
-                        {
-                            let data = EventSlots::reuse(&mut self.event_slots.composition, |d| {
-                                d.text.clear();
-                                d.text.push_str(ev.text());
-                            });
-                            self.vdom
-                                .runtime()
-                                .handle_event(name, Event::new(data, ev.bubbles()), el_id);
-                            handled = true;
-                        }
-                    }
-                    _ => {}
-                },
                 NVE_TABLE_SCROLL => {
                     if matches!(ev.scroll_event(), Some(ScrollEvent::Scroll))
                         && let Some(el_id) = self.writer.resolve_listener::<Scroll>(
@@ -466,6 +395,8 @@ impl DioxusSurface {
                         let data = EventSlots::reuse(&mut self.event_slots.table, |d| {
                             d.table_key = table_key;
                             d.event_id = ev.event();
+                            d.flags = ev.flags();
+                            d.words = ev.payload();
                             d.payload.clear();
                             d.payload.extend_from_slice(ev.bytes());
                         });

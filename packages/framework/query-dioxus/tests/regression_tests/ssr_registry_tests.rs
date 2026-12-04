@@ -9,13 +9,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
 use nve_query::{QueryHandle, QueryOptions};
 use nve_query_dioxus::prelude::*;
 
-use crate::{pump_settled, render_once, GetItem, NoopFlagWaker, RegTransport};
+use crate::{new_web_backend, pump_settled, render_once, GetItem, NoopFlagWaker, RegTransport};
 
 #[test]
 fn auto_and_explicit_slot_ids_never_collide_in_either_order() {
@@ -97,7 +96,7 @@ fn server_and_client_assign_identical_disjoint_suspense_ids() {
         if let Some(reg) = registry {
             surface = surface.with_context(reg);
         }
-        let mut web = WebBackend::new();
+        let mut web = new_web_backend();
         let mut frame = 0;
         let _ = render_once(&mut surface, &mut web, &mut frame);
         suspense_ids(&web.render_html(surface.store()))
@@ -164,7 +163,7 @@ fn boundary_attribution_is_reference_counted_across_switches_and_unmounts() {
         .with_context(client.clone())
         .with_context(registry.clone())
         .with_context(ctl.clone());
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let mut frame = 0;
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let handle_of = |id: u64| {
@@ -283,7 +282,7 @@ fn errored_unmount_retry_recovery_and_inline_suspend_result_do_not_leak_boundary
         .with_context(client.clone())
         .with_context(registry.clone())
         .with_context(ctl.clone());
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let mut frame = 0;
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut settle = |surface: &mut DioxusSurface| {
@@ -393,7 +392,7 @@ fn multi_query_error_boundary_retains_all_live_handles_and_clears_on_reset_unmou
         .with_context(client.clone())
         .with_context(registry.clone())
         .with_context(ctl.clone());
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let mut frame = 0;
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut settle = |surface: &mut DioxusSurface| -> String {

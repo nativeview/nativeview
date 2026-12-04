@@ -257,24 +257,26 @@ pub(crate) fn SiteFooter() -> Element {
                                             pressable {
                                                 key: "footer-link-{label}",
                                                 accessibility_role: "link",
-                                                "href": "{href}",
                                                 nve_style: with_subtle_nav_states(
                                                     TypedStyle::new().padding_xy(4.0, 2.0).radius(4.0),
                                                     &theme,
                                                     false,
                                                 ),
-                                                nve_table: nve_dioxus::table_attr_fn(move |tx, node| {
-                                                    if is_hard {
-                                                        tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                                                            nve_web_html::DataAttrList::from_pairs(vec![(
-                                                                "data-nve-hard-nav".to_owned(),
-                                                                "true".to_owned(),
-                                                            )]),
-                                                        ));
-                                                    } else {
-                                                        tx.detach::<nve_web_html::HtmlDataAttrs>(node);
-                                                    }
-                                                }),
+                                                nve_table: nve_dioxus::TableAttr::chain(
+                                                    nve_ui::link_href_attr(href),
+                                                    nve_dioxus::table_attr_fn(move |tx, node| {
+                                                        if is_hard {
+                                                            tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
+                                                                nve_web_html::DataAttrList::from_pairs(vec![(
+                                                                    "data-nve-hard-nav".to_owned(),
+                                                                    "true".to_owned(),
+                                                                )]),
+                                                            ));
+                                                        } else {
+                                                            tx.detach::<nve_web_html::HtmlDataAttrs>(node);
+                                                        }
+                                                    }),
+                                                ),
                                                 onpress: move |_| {
                                                     if let Some(ref rt) = spa_target {
                                                         navigate_to(state, rt.clone());

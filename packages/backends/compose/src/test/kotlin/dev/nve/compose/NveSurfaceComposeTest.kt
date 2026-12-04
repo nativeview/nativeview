@@ -4,20 +4,14 @@ import android.graphics.Insets as AndroidInsets
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.autofill.ContentDataType
-import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -26,24 +20,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -71,8 +55,6 @@ class NveSurfaceComposeTest {
             .node(6, 2, 10f, 150f, 120f, 30f)
         val text = s.table(NveTables.Text.KEY, NveTables.Text.WORDS)
         s.set(text, 3, NveTables.Text.TEXT, "Hello NVE").set(text, 5, NveTables.Text.TEXT, "Submit").set(text, 6, NveTables.Text.TEXT, "secret")
-        val input = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        s.set(input, 4, NveTables.TextInput.VALUE, "draft")
         val interaction = s.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
         s.setEvents(interaction, 5, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
         val a11y = s.table(NveTables.Accessibility.KEY, NveTables.Accessibility.WORDS)
@@ -106,14 +88,6 @@ class NveSurfaceComposeTest {
         val press = host.rings.last()
         assertTrue(press.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_PRESS))
         assertEquals(0x1000005, press.node(0))
-
-        compose.onNodeWithText("draft").performTextInput("!")
-        assertTrue(
-            "focusing by input is a real focus event",
-            host.rings.any { it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_FOCUS) },
-        )
-        val text = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
-        assertEquals(0x1000004, text.node(0))
 
         val measurer = host.measurer
         assertTrue("Compose text measurer installed", measurer is NveComposeTextMeasurer)
@@ -220,8 +194,8 @@ class NveSurfaceComposeTest {
         assertEquals(androidx.compose.ui.text.font.FontFamily.Serif, composeFontFamily("'NonExistentFont', serif"))
     }
 
-    /** Column(2) → [scroll(3) → [rows 4, 5], image(6), canvas(7), disabled input(8), hidden button(9)]. */
-    private fun richScene(epoch: Int = 0, value: String = "fixed"): TestScene {
+    /** Column(2) → [scroll(3) → [rows 4, 5], box(6), box(7), disabled box(8), hidden button(9)]. */
+    private fun richScene(epoch: Int = 0): TestScene {
         val s = TestScene(epoch = epoch)
             .node(2, 1, 0f, 0f, 300f, 600f)
             .node(3, 2, 0f, 0f, 300f, 100f)
@@ -235,109 +209,34 @@ class NveSurfaceComposeTest {
         s.set(text, 4, NveTables.Text.TEXT, "Row A").set(text, 5, NveTables.Text.TEXT, "Row B").set(text, 9, NveTables.Text.TEXT, "Ghost")
         val scroll = s.table(NveTables.Scroll.KEY, NveTables.Scroll.WORDS)
         s.set(scroll, 3, NveTables.Scroll.AXES, NveTables.Values.ScrollAxes.VERTICAL)
-        val image = s.table(NveTables.Image.KEY, NveTables.Image.WORDS)
-        s.set(image, 6, NveTables.Image.SRC, 1)
-        // Node 7 is a plain container in backend tests (svg/canvas live in their module leaves).
-        val input = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        s.set(input, 8, NveTables.TextInput.VALUE, value)
         val interaction = s.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
         s.set(interaction, 8, NveTables.Interaction.DISABLED, 1)
             .setEvents(interaction, 9, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
         val visual = s.table(NveTables.Visual.KEY, NveTables.Visual.WORDS)
         s.set(visual, 9, NveTables.Visual.VISIBILITY, NveTables.Values.Visibility.HIDDEN).set(visual, 9, NveTables.Visual.OPACITY, 1f)
         val debug = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
-        s.set(debug, 8, NveTables.DebugId.TEST_ID, "field").set(debug, 9, NveTables.DebugId.TEST_ID, "ghost")
+        s.set(debug, 8, NveTables.DebugId.TEST_ID, "disabled-node").set(debug, 9, NveTables.DebugId.TEST_ID, "ghost")
         return s
     }
 
     @Test
-    fun scrollImagesCanvasesDisabledAndHiddenNodes() {
+    fun scrollDisabledAndHiddenNodes() {
         val host = FakeRuntimeHost(richScene())
-        // 1x1 PNG as a base64 data URL, decoded by `ImageSource.bytes` at capture.
-        val png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-        host.resources[1] = NveResource(dev.nve.host.ImageSource.KIND, imageSourceBytes(0, png.toByteArray()))
         val controller = NveSurfaceController(host)
         controller.start(NveSource.App("/libnve_app.so"))
         compose.setContent { NveSurface(controller, Modifier.size(300.dp, 600.dp)) }
 
         compose.onNodeWithText("Row A").assertIsDisplayed()
         compose.onNodeWithText("Row B").assertExists()
-        val image = controller.scene.at(0x1000006).image
-        assertTrue("data URL decoded to inline bytes: $image", image is NveImage.Encoded)
-        compose.onNodeWithTag("field").assertIsNotEnabled()
+        compose.onNodeWithTag("disabled-node").assertIsNotEnabled()
         assertEquals("hidden nodes leave the semantics tree", 0, compose.onAllNodesWithText("Ghost").fetchSemanticsNodes().size)
         assertEquals("and the tagged tree", 0, compose.onAllNodesWithTag("ghost").fetchSemanticsNodes().size)
     }
 
     @Test
-    fun rejectedKeystrokesSnapBackAndANewEpochResetsFieldState() {
-        val scene = TestScene()
-            .node(2, 1, 0f, 0f, 300f, 400f)
-            .node(3, 2, 10f, 10f, 200f, 40f)
-        val input = scene.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        scene.set(input, 3, NveTables.TextInput.VALUE, "fixed")
-        val debug = scene.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
-        scene.set(debug, 3, NveTables.DebugId.TEST_ID, "field")
-        val host = FakeRuntimeHost(scene)
-        val controller = NveSurfaceController(host)
-        controller.start(NveSource.App("/libnve_app.so"))
-        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
-
-        // The fake app rejects every keystroke (its value stays "fixed"): the field snaps back.
-        compose.onNodeWithTag("field").performTextInput("!")
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("fixed")
-        assertTrue(host.rings.any { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) })
-
-        // A new epoch with the same node ids: fresh state, the new value shows.
-        val next = TestScene(epoch = 1).node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f)
-        next.set(next.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS), 3, NveTables.TextInput.VALUE, "other")
-        next.set(next.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS), 3, NveTables.DebugId.TEST_ID, "field")
-        host.scene = next
-        compose.runOnIdle { controller.render() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("other")
-    }
-
-    /** One text field (3) under the column (2); the app keeps `value`. */
-    private fun fieldScene(value: String, frameDirty: IntArray? = null): TestScene {
-        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f)
-        s.set(s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS), 3, NveTables.TextInput.VALUE, value)
-        s.set(s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS), 3, NveTables.DebugId.TEST_ID, "field")
-        s.dirty = frameDirty
-        return s
-    }
-
-    @Test
-    fun pairedFieldsKeepTypingAndIgnoreLateEchoesButAdoptAppRewrites() {
-        val host = FakeRuntimeHost(fieldScene("a"))
-        val controller = NveSurfaceController(host)
-        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
-        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
-
-        // The remote echo is asynchronous: the fake re-delivers the old value, the field keeps "ab".
-        compose.onNodeWithTag("field").performTextReplacement("ab")
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("ab")
-        compose.onNodeWithTag("field").performTextReplacement("abc")
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("abc")
-        // A late echo of "ab" (sent earlier) must not clobber the newer "abc".
-        host.scene = fieldScene("ab", intArrayOf(3))
-        compose.runOnIdle { controller.render() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("abc")
-        // A value the field never sent (the app rewrote it) replaces the text.
-        host.scene = fieldScene("ABC", intArrayOf(3))
-        compose.runOnIdle { controller.render() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("ABC")
-    }
-
-    @Test
     fun visibleChildrenOfAHiddenContainerTakeNoInput() {
-        // Hidden column(2) → visible pressable button(3) and a visible field(4).
-        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 0f, 0f, 120f, 44f).node(4, 2, 0f, 60f, 200f, 40f)
+        // Hidden column(2) → visible pressable button(3).
+        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 0f, 0f, 120f, 44f)
         val visual = s.table(NveTables.Visual.KEY, NveTables.Visual.WORDS)
         s.set(visual, 2, NveTables.Visual.VISIBILITY, NveTables.Values.Visibility.HIDDEN).set(visual, 2, NveTables.Visual.OPACITY, 1f)
         s.set(s.table(NveTables.Text.KEY, NveTables.Text.WORDS), 3, NveTables.Text.TEXT, "Go")
@@ -347,20 +246,17 @@ class NveSurfaceComposeTest {
             NveTables.Interaction.EVENTS_WORD,
             NveTables.Values.InteractionEventSet.PRESS,
         )
-        s.set(s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS), 4, NveTables.TextInput.VALUE, "x")
         val debug = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
-        s.set(debug, 3, NveTables.DebugId.TEST_ID, "go").set(debug, 4, NveTables.DebugId.TEST_ID, "field")
+        s.set(debug, 3, NveTables.DebugId.TEST_ID, "go")
         val host = FakeRuntimeHost(s)
         val controller = NveSurfaceController(host)
         controller.start(NveSource.App("/libnve_app.so"))
         compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
         compose.waitForIdle()
         assertEquals("no semantics under a hidden ancestor", 0, compose.onAllNodesWithTag("go", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodesWithTag("field", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertTrue("no press / focus / text event", host.rings.none {
+        assertTrue("no press / focus event", host.rings.none {
             it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_PRESS) ||
-                it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_FOCUS) ||
-                it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE)
+                it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_FOCUS)
         })
     }
 
@@ -471,245 +367,6 @@ class NveSurfaceComposeTest {
         compose.onNodeWithText("updated").assertIsDisplayed()
         val delta = counts.mapValues { (id, n) -> n - (before[id] ?: 0) }.filterValues { it != 0 }
         assertEquals("only the child recomposed, not its scroll parent: $delta", mapOf(0x1000004 to 1), delta)
-    }
-
-    @Test
-    fun pairedFieldCapsInFlightEchoQueueAt32Entries() {
-        val host = FakeRuntimeHost(fieldScene("v0"))
-        val controller = NveSurfaceController(host)
-        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
-        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
-
-        // Cycle 1: type 35 distinct values without echoes (v1..v3 evicted; v4..v35 stay in-flight).
-        for (k in 1..35) {
-            compose.onNodeWithTag("field").performTextReplacement("v$k")
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("v35")
-
-        // Deliver v3 FIRST: because v3 was evicted at the 32-entry cap, it is treated as an app
-        // rewrite and resets the field to "v3" (an unbounded queue would ignore v3 and keep "v35").
-        host.scene = fieldScene("v3", intArrayOf(3))
-        compose.runOnIdle { controller.render() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("v3")
-
-        // Cycle 2: in a fresh queue (cleared by the app rewrite above), type v1..v35 again and
-        // deliver v4 FIRST — the 32nd entry from the end stays retained, so the field keeps "v35".
-        for (k in 1..35) {
-            compose.onNodeWithTag("field").performTextReplacement("v$k")
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("v35")
-
-        host.scene = fieldScene("v4", intArrayOf(3))
-        compose.runOnIdle { controller.render() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("field").assertTextEquals("v35")
-    }
-
-    @Test
-    fun autofillHintsInputModesAndMaxLengthWireIntoComposeSemanticsAndOptions() {
-        // Exhaustive 16-variant autofill ContentType mapping + absent null.
-        assertNull(NveTextInputHints.contentType(null))
-        assertNull(NveTextInputHints.contentType(NveTables.Values.AutofillHint.OFF))
-        val expectedTypes = mapOf(
-            NveTables.Values.AutofillHint.NAME to ContentType.PersonFullName,
-            NveTables.Values.AutofillHint.GIVEN_NAME to ContentType.PersonFirstName,
-            NveTables.Values.AutofillHint.FAMILY_NAME to ContentType.PersonLastName,
-            NveTables.Values.AutofillHint.EMAIL to ContentType.EmailAddress,
-            NveTables.Values.AutofillHint.USERNAME to ContentType.Username,
-            NveTables.Values.AutofillHint.CURRENT_PASSWORD to ContentType.Password,
-            NveTables.Values.AutofillHint.NEW_PASSWORD to ContentType.NewPassword,
-            NveTables.Values.AutofillHint.ONE_TIME_CODE to ContentType.SmsOtpCode,
-            NveTables.Values.AutofillHint.TEL to ContentType.PhoneNumber,
-            NveTables.Values.AutofillHint.STREET_ADDRESS to ContentType.AddressStreet,
-            NveTables.Values.AutofillHint.POSTAL_CODE to ContentType.PostalCode,
-            NveTables.Values.AutofillHint.COUNTRY to ContentType.AddressCountry,
-            NveTables.Values.AutofillHint.CC_NUMBER to ContentType.CreditCardNumber,
-            NveTables.Values.AutofillHint.CC_EXP to ContentType.CreditCardExpirationDate,
-            NveTables.Values.AutofillHint.CC_CSC to ContentType.CreditCardSecurityCode,
-        )
-        for ((hint, ct) in expectedTypes) {
-            assertEquals("hint=$hint", ct, NveTextInputHints.contentType(hint))
-        }
-
-        // InputMode + secure numeric password + IME action + capitalization.
-        fun opts(
-            mode: Int = NveTables.Values.InputMode.TEXT,
-            kind: Int = NveTables.Values.InputKind.TEXT,
-            secure: Boolean = false,
-            multiline: Boolean = false,
-            autofill: Int? = null,
-        ) = NveTextInputHints.keyboardOptions(
-            NveInput("", "", secure, multiline, false, kind, mode, autofill, 0),
-        )
-        assertEquals(KeyboardType.Email, opts(mode = NveTables.Values.InputMode.EMAIL).keyboardType)
-        assertEquals(KeyboardType.Phone, opts(mode = NveTables.Values.InputMode.TEL).keyboardType)
-        assertEquals(KeyboardType.Uri, opts(mode = NveTables.Values.InputMode.URL).keyboardType)
-        assertEquals(KeyboardType.Number, opts(mode = NveTables.Values.InputMode.NUMERIC).keyboardType)
-        assertEquals(KeyboardType.Decimal, opts(mode = NveTables.Values.InputMode.DECIMAL).keyboardType)
-        assertEquals(KeyboardType.NumberPassword, opts(mode = NveTables.Values.InputMode.NUMERIC, secure = true).keyboardType)
-        assertEquals(KeyboardType.Password, opts(mode = NveTables.Values.InputMode.TEXT, secure = true).keyboardType)
-        assertEquals(ImeAction.Search, opts(mode = NveTables.Values.InputMode.SEARCH).imeAction)
-        assertEquals(ImeAction.Default, opts(mode = NveTables.Values.InputMode.SEARCH, multiline = true).imeAction)
-        assertEquals(KeyboardCapitalization.Words, opts(autofill = NveTables.Values.AutofillHint.NAME).capitalization)
-        assertEquals(KeyboardCapitalization.None, opts(autofill = NveTables.Values.AutofillHint.ONE_TIME_CODE).capitalization)
-
-        // Grapheme-safe maxLength clamping (emoji sequence counts as 1 grapheme).
-        assertEquals("123456", NveTextInputHints.clampMaxLength("12345678", 6))
-        assertEquals("a\uD83D\uDC4B\uD83C\uDFFD", NveTextInputHints.clampMaxLength("a\uD83D\uDC4B\uD83C\uDFFDxyz", 2))
-
-        // Live Compose semantics + maxLength clamping inside NveSurface.
-        val s = TestScene()
-            .node(2, 1, 0f, 0f, 300f, 400f)
-            .node(3, 2, 0f, 0f, 200f, 40f)
-            .node(4, 2, 0f, 50f, 200f, 40f)
-            .node(5, 2, 0f, 100f, 200f, 40f)
-            .node(6, 2, 0f, 150f, 200f, 40f)
-        val inp = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        s.set(inp, 3, NveTables.TextInput.VALUE, "")
-            .set(inp, 3, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.ONE_TIME_CODE)
-            .set(inp, 3, NveTables.TextInput.INPUT_MODE, NveTables.Values.InputMode.NUMERIC)
-            .set(inp, 3, NveTables.TextInput.MAX_LENGTH, 6)
-        s.set(inp, 4, NveTables.TextInput.VALUE, "")
-            .set(inp, 4, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.OFF)
-        s.set(inp, 5, NveTables.TextInput.VALUE, "")
-            .set(inp, 5, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.CC_CSC)
-        s.set(inp, 6, NveTables.TextInput.VALUE, "")
-        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
-        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "otp")
-            .set(dbg, 4, NveTables.DebugId.TEST_ID, "off")
-            .set(dbg, 5, NveTables.DebugId.TEST_ID, "csc")
-            .set(dbg, 6, NveTables.DebugId.TEST_ID, "plain")
-
-        val host = FakeRuntimeHost(s)
-        val controller = NveSurfaceController(host)
-        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
-        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
-        compose.waitForIdle()
-
-        val otpNode = compose.onNodeWithTag("otp").fetchSemanticsNode()
-        val offNode = compose.onNodeWithTag("off").fetchSemanticsNode()
-        val cscNode = compose.onNodeWithTag("csc").fetchSemanticsNode()
-        val plainNode = compose.onNodeWithTag("plain").fetchSemanticsNode()
-
-        assertEquals(ContentType.SmsOtpCode, otpNode.config.getOrNull(SemanticsProperties.ContentType))
-        assertEquals(ContentDataType.None, offNode.config.getOrNull(SemanticsProperties.ContentDataType))
-        assertEquals(ContentType.CreditCardSecurityCode, cscNode.config.getOrNull(SemanticsProperties.ContentType))
-        assertNull(plainNode.config.getOrNull(SemanticsProperties.ContentType))
-        assertFalse(plainNode.config.getOrNull(SemanticsProperties.ContentDataType) == ContentDataType.None)
-
-        compose.onNodeWithTag("otp").performTextReplacement("123456789")
-        compose.waitForIdle()
-        compose.onNodeWithTag("otp").assertTextEquals("123456")
-        val lastChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
-        assertEquals("123456", lastChange.text(0))
-
-        // Active IME composition (`composition != null`) is NEVER clamped mid-preedit; once
-        // composition commits (`composition == null`), grapheme-safe `maxLength` clamping applies.
-        val composing = TextFieldValue(text = "にほんごとてもながい", selection = TextRange(10), composition = TextRange(0, 10))
-        val preeditOutcome = reconcileTextFieldValue("ab", composing, maxLength = 4)
-        assertEquals("IME preedit preserved unclamped", "にほんごとてもながい", preeditOutcome.nextValue.text)
-        assertEquals(TextRange(0, 10), preeditOutcome.nextValue.composition)
-        assertNull("no premature textChange during IME composition", preeditOutcome.committedText)
-
-        val zwj = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
-        val commitOutcome = reconcileTextFieldValue("ab", TextFieldValue("$zwj$zwj${zwj}12", TextRange(17)), maxLength = 4)
-        assertEquals("committed text clamped by grapheme clusters", "$zwj$zwj${zwj}1", commitOutcome.committedText)
-        assertEquals("$zwj$zwj${zwj}1", commitOutcome.nextValue.text)
-    }
-
-    @Test
-    fun gboardComposingTextFlushesClampsAndSubmitsOnDoneSearchAndBlur() {
-        val s = TestScene()
-            .node(2, 1, 0f, 0f, 300f, 400f)
-            .node(3, 2, 0f, 0f, 200f, 40f)
-            .node(4, 2, 0f, 50f, 200f, 40f)
-            .node(5, 2, 0f, 100f, 200f, 40f)
-        val inp = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        s.set(inp, 3, NveTables.TextInput.VALUE, "")
-            .set(inp, 3, NveTables.TextInput.MAX_LENGTH, 4)
-            .set(inp, 4, NveTables.TextInput.VALUE, "")
-            .set(inp, 4, NveTables.TextInput.INPUT_MODE, NveTables.Values.InputMode.SEARCH)
-            .set(inp, 4, NveTables.TextInput.MAX_LENGTH, 4)
-            .set(inp, 5, NveTables.TextInput.VALUE, "")
-            .set(inp, 5, NveTables.TextInput.MAX_LENGTH, 4)
-        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
-        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "comp-done")
-            .set(dbg, 4, NveTables.DebugId.TEST_ID, "comp-search")
-            .set(dbg, 5, NveTables.DebugId.TEST_ID, "comp-blur")
-
-        val host = FakeRuntimeHost(s)
-        val controller = NveSurfaceController(host)
-        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
-        var hostView: View? = null
-        compose.setContent {
-            hostView = LocalView.current
-            NveSurface(controller, Modifier.size(300.dp, 400.dp))
-        }
-        compose.waitForIdle()
-
-        // 1. Live Gboard composing span + ImeAction.Done flushes clamped textChange and submits.
-        compose.onNodeWithTag("comp-done").requestFocus()
-        compose.waitForIdle()
-        compose.runOnIdle {
-            val ic = hostView!!.onCreateInputConnection(EditorInfo())
-            assertTrue("AndroidComposeView supplies active InputConnection", ic != null)
-            ic!!.setComposingText("helloworld", 1)
-        }
-        compose.waitForIdle()
-        assertTrue(
-            "no unclamped textChange while composing",
-            host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
-        )
-        compose.onNodeWithTag("comp-done").performImeAction()
-        compose.waitForIdle()
-        compose.onNodeWithTag("comp-done").assertTextEquals("hell")
-        val doneChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
-        val doneSubmit = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
-        assertEquals("hell", doneChange.text(0))
-        assertEquals("hell", doneSubmit.text(0))
-
-        // 2. Live Gboard composing span + ImeAction.Search flushes clamped textChange and submits.
-        host.rings.clear()
-        compose.onNodeWithTag("comp-search").requestFocus()
-        compose.waitForIdle()
-        compose.runOnIdle {
-            val ic = hostView!!.onCreateInputConnection(EditorInfo())
-            assertTrue(ic != null)
-            ic!!.setComposingText("searching", 1)
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("comp-search").performImeAction()
-        compose.waitForIdle()
-        compose.onNodeWithTag("comp-search").assertTextEquals("sear")
-        val searchChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
-        val searchSubmit = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
-        assertEquals("sear", searchChange.text(0))
-        assertEquals("sear", searchSubmit.text(0))
-
-        // 3. Blurring a field while Gboard holds a live composing span flushes & clamps before blur.
-        host.rings.clear()
-        compose.onNodeWithTag("comp-blur").requestFocus()
-        compose.waitForIdle()
-        compose.runOnIdle {
-            val ic = hostView!!.onCreateInputConnection(EditorInfo())
-            assertTrue(ic != null)
-            ic!!.setComposingText("blurredtext", 1)
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("comp-done").requestFocus()
-        compose.waitForIdle()
-        compose.onNodeWithTag("comp-blur").assertTextEquals("blur")
-        val blurChangeIdx = host.rings.indexOfLast {
-            it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) && it.node(0) == s.id(5)
-        }
-        val blurEventIdx = host.rings.indexOfLast {
-            it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_BLUR) && it.node(0) == s.id(5)
-        }
-        assertTrue("blur flushed clamped textChange before blur event", blurChangeIdx in 0 until blurEventIdx)
-        assertEquals("blur", host.rings[blurChangeIdx].text(0))
     }
 
     @Test

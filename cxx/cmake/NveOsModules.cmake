@@ -27,13 +27,15 @@ unset(_nve_module_catalog)
 
 set(NVE_MODULES "" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. camera;blur;video;webview)")
 
-# Normalizes a semicolon- or comma-separated module list into unique lowercase tokens.
+# Normalizes a semicolon- or comma-separated module list into unique lowercase snake_case tokens
+# (so both directory names like `date-text` and catalog keys like `date_text` match).
 function(nve_normalize_modules out_var raw_list)
   string(REPLACE "," ";" _items "${raw_list}")
   set(_out)
   foreach(_item IN LISTS _items)
     string(STRIP "${_item}" _tok)
     string(TOLOWER "${_tok}" _tok)
+    string(REPLACE "-" "_" _tok "${_tok}")
     if(NOT _tok STREQUAL "" AND NOT _tok IN_LIST _out)
       list(APPEND _out "${_tok}")
     endif()
@@ -44,6 +46,7 @@ endfunction()
 function(nve_module_enabled out_var mod_name)
   nve_normalize_modules(_mods "${NVE_MODULES}")
   string(TOLOWER "${mod_name}" _needle)
+  string(REPLACE "-" "_" _needle "${_needle}")
   if(_needle IN_LIST _mods)
     set(${out_var} TRUE PARENT_SCOPE)
   else()

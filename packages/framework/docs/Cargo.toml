@@ -21,8 +21,11 @@ dioxus-signals = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }
+nve-text-input = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
+nve-linking = { workspace = true }
+nve-linking-web = { workspace = true }
 nve-tables = { workspace = true }
 nve-store = { workspace = true }
 nve-web-html-web = { workspace = true }

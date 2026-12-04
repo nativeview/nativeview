@@ -7,7 +7,10 @@
 //! prior property with zero stale styles.
 
 use nve_abi::ColorRgba;
-use nve_dioxus::{AdaptiveColor, TextAlign, TypedStyle};
+pub use nve_adaptive_paint::{
+    AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone, SystemColor,
+};
+use nve_dioxus::{TextAlign, TypedStyle};
 use nve_tables::tables::BoxShadow;
 
 /// Typed full visual surface specification emitted atomically by [`SurfaceStyleExt::surface`].
@@ -204,8 +207,8 @@ pub trait SurfaceStyleExt: Sized {
 impl SurfaceStyleExt for TypedStyle {
     #[inline]
     fn surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self {
-        self.bg(s.background)
-            .border(s.border_width, s.border_color)
+        self.bg_adaptive(s.background)
+            .border_adaptive(s.border_width, s.border_color)
             .radius(s.border_radius)
             .opacity(s.opacity)
             .box_shadows(s.box_shadow)
@@ -213,7 +216,7 @@ impl SurfaceStyleExt for TypedStyle {
 
     #[inline]
     fn text_style<C: Into<AdaptiveColor>>(self, t: TypedTextStyle<C>) -> Self {
-        self.color(t.color)
+        self.color_adaptive(t.color)
             .font_size(t.font_size)
             .font_weight(t.font_weight)
             .text_align(t.text_align)

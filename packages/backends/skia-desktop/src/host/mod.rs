@@ -7,3 +7,5 @@ pub(crate) mod events;
 pub mod multi_window;
 pub(crate) mod pump;
 pub mod window_host;
+#[cfg(test)]
+mod wake_sink_tests;

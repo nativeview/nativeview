@@ -51,7 +51,11 @@ let package = Package(
         ),
         .testTarget(
             name: "NveLinkingAppleTests",
-            dependencies: ["NveLinkingApple", .product(name: "CNveAbi", package: "host-swift")],
+            dependencies: [
+                "NveLinkingApple",
+                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NveHost", package: "host-swift"),
+            ],
             path: "apple/Tests/NveLinkingAppleTests"
         ),
     ],

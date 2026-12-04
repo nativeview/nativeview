@@ -5,6 +5,7 @@
 // spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
 // glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
 #include "macos_test_support.hpp"
+#import "NveAppleTextInputPlugin.h"
 #import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 #import "NveAppleSupport.h"
@@ -318,13 +319,14 @@ NSBitmapImageRep *render_view(NSView *view) {
 /// border + padding), the line's content area vertically centered in the content box; editing
 /// (the field editor) keeps it there. `content` is relative to the field's bounds.
 void check_input_text_in_content_box(float size, NSRect frame, NSRect content) {
-  NSTextField *input = nve::apple::make_input_field(false);
+  NSTextField *input = nve::text_input::apple::make_input_field(false);
   NSFont *font = nve::apple::platform_font(size, 400u, false);
   input.font = font;
   input.textColor = NSColor.blackColor;
   input.stringValue = @"HHH";
-  nve::apple::NodeSemantics sem{};  // a single-line input, as the host configures it
-  nve::apple::apply_text_input_props(input, "HHH", sem, true);
+  nve::text_input::apple::TextInputProps props{};
+  props.value = "HHH";
+  nve::text_input::apple::apply_text_input_props(input, props, true);
   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, frame.size.width + 40.0, frame.size.height + 40.0)
                                                  styleMask:NSWindowStyleMaskTitled  // can take focus
                                                    backing:NSBackingStoreBuffered
@@ -335,9 +337,9 @@ void check_input_text_in_content_box(float size, NSRect frame, NSRect content) {
   [window.contentView addSubview:input];
   [(id<NveContentBoxView>)input setNveContentBox:content];
   // The secure variant lays out the same rect.
-  NSTextField *secure = nve::apple::make_input_field(true);
+  NSTextField *secure = nve::text_input::apple::make_input_field(true);
   secure.font = font;
-  nve::apple::apply_text_input_props(secure, "HHH", sem, true);
+  nve::text_input::apple::apply_text_input_props(secure, props, true);
   [(id<NveContentBoxView>)secure setNveContentBox:content];
   const NSRect bounds = NSMakeRect(0, 0, frame.size.width, frame.size.height);
   CHECK(NSEqualRects([secure.cell drawingRectForBounds:bounds], [input.cell drawingRectForBounds:bounds]));

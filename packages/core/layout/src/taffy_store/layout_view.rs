@@ -1,8 +1,10 @@
 //! Taffy tree adapter (`LayoutView`) over disjoint borrows of `NodeStore` and `TaffyStoreLayout`.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use nve_engine::InteractionTracker;
+use nve_engine::ext::slot_registry::SlotRegistry;
 use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
@@ -17,7 +19,10 @@ use taffy::{
 };
 
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
-use crate::{ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer, TopLayerIndex};
+use crate::{
+    LeafMeasureContext, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
+    TextMeasurer, TopLayerIndex,
+};
 
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
@@ -72,6 +77,7 @@ pub(super) struct LayoutView<'s> {
     /// Live pseudo-state for the cascade's `StateRules` tier (`None` in dry runs).
     pub(super) interaction: Option<&'s InteractionTracker>,
     pub(super) measurer: &'s dyn TextMeasurer,
+    pub(super) measure_hooks: &'s SlotRegistry<Arc<dyn LeafMeasureHook>>,
 }
 
 #[inline(always)]
@@ -174,6 +180,103 @@ impl<'s> LayoutView<'s> {
         }
     }
 
+    #[inline]
+    fn resolved_aspect_ratio(&self, n: taffy::NodeId, id: NodeId) -> Option<f32> {
+        let i = ix(n);
+        let is_responsive = self.responsive_node_count > 0
+            && self
+                .style_flags
+                .get(i)
+                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+        if !is_responsive {
+            return self
+                .store
+                .try_row::<NveLayout>(id)
+                .and_then(|l| l.aspect_ratio())
+                .filter(|&r| r.is_finite() && r > 0.0);
+        }
+        self.style(n).aspect_ratio()
+    }
+
+    #[inline]
+    fn measure_leaf_hook(
+        &self,
+        n: taffy::NodeId,
+        id: NodeId,
+        known: Size<Option<f32>>,
+        available: Size<AvailableSpace>,
+        parent_width: Option<f32>,
+    ) -> Option<Size<f32>> {
+        if self.measure_hooks.is_empty() {
+            return None;
+        }
+        let mask = self.store.node_tables(id).raw();
+        if (mask & self.measure_hooks.registered_mask()) == 0 {
+            return None;
+        }
+        let default_text = ResolvedTextStyle::default();
+        let resolved_text = self.resolved_text.get(id.index()).unwrap_or(&default_text);
+        let aspect_ratio = self.resolved_aspect_ratio(n, id);
+        let ctx = LeafMeasureContext {
+            store: self.store,
+            node: id,
+            known_dimensions: known,
+            available_space: available,
+            text_measurer: self.measurer,
+            resolved_text,
+            aspect_ratio,
+        };
+        let size = self
+            .measure_hooks
+            .find_map_in_mask(mask, |hook| hook.measure(&ctx))?;
+        let mut width = if size.width.is_finite() && size.width >= 0.0 {
+            size.width
+        } else {
+            0.0
+        };
+        let mut height = if size.height.is_finite() && size.height >= 0.0 {
+            size.height
+        } else {
+            0.0
+        };
+        if let Some(ratio) = aspect_ratio {
+            if known.width.is_some() != known.height.is_some() {
+                if let Some(ratio_size) = self.aspect_ratio_content_size(n, known, parent_width) {
+                    return Some(ratio_size);
+                }
+            } else if known.width.is_none() && known.height.is_none() {
+                if width > 0.0 && height == 0.0 {
+                    let h = width / ratio;
+                    if h.is_finite() {
+                        height = h;
+                    }
+                } else if height > 0.0 && width == 0.0 {
+                    let w = height * ratio;
+                    if w.is_finite() {
+                        width = w;
+                    }
+                }
+            }
+        }
+        Some(Size { width, height })
+    }
+
+    #[inline]
+    fn measure_non_text_or_empty_leaf(
+        &self,
+        n: taffy::NodeId,
+        id: NodeId,
+        known: Size<Option<f32>>,
+        available: Size<AvailableSpace>,
+        parent_width: Option<f32>,
+    ) -> Size<f32> {
+        if let Some(size) = self.measure_leaf_hook(n, id, known, available, parent_width) {
+            return size;
+        }
+        self.aspect_ratio_content_size(n, known, parent_width)
+            .unwrap_or(Size::ZERO)
+    }
+
     pub(super) fn measure(
         &self,
         n: taffy::NodeId,
@@ -183,15 +286,12 @@ impl<'s> LayoutView<'s> {
     ) -> Size<f32> {
         let id = self.id_of(n);
         let Some(para_view) = self.paragraphs.paragraph_view(self.store, id) else {
-            return self
-                .aspect_ratio_content_size(n, known, parent_width)
-                .unwrap_or(Size::ZERO);
+            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
         };
         if para_view.text.len == 0 || para_view.run_count == 0 {
-            // An empty paragraph sizes like any other empty leaf (e.g. an `aspect-ratio` box).
-            return self
-                .aspect_ratio_content_size(n, known, parent_width)
-                .unwrap_or(Size::ZERO);
+            // An empty paragraph sizes like any other empty leaf (invoking leaf hooks before
+            // falling back to `aspect-ratio` / `Size::ZERO`).
+            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
         }
         // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
         // transferred size wins until wrapped text needs more. A width transferred from a known

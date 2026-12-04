@@ -16,10 +16,12 @@ use std::path::{Path, PathBuf};
 
 use nve_abi::{ColorRgba, InteractionEvent};
 use nve_canvas::{Canvas, DrawList};
+use nve_image::{Image, ImageFit, ImageSrc};
 use nve_tables::tables::{
-    Accessibility, AlignItems, AriaRole, DebugId, FlexDirection, FontStyle, Image, ImageFit, ImageSrc,
-    Interaction, Layout, Scroll, ScrollAxes, TextAlign, TextContent, TextInput, Typography, Visual,
+    Accessibility, AlignItems, AriaRole, DebugId, FlexDirection, FontStyle, Interaction, Layout,
+    Scroll, ScrollAxes, TextAlign, TextContent, Typography, Visual,
 };
+use nve_text_input::TextInput;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 

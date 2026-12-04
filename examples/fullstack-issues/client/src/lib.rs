@@ -10,6 +10,9 @@
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     nve_web_html_web::register_web_html_systems(registry);
+    nve_linking_web::register_linking_web_tables(registry);
+    registry.register(nve_image_web::ImageWebSystem);
+    registry.register(nve_text_input_web::TextInputWebSystem::new());
 }
 
 mod detail;

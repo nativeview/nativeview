@@ -1,15 +1,12 @@
 //! `SkiaBackend` integration helpers bridging `NodeStore`/`HeadlessBackend`/`SkiaFrameHooks` into
 //! [`super::CompositorScene`].
 
-use std::collections::HashSet;
-
 use nve_abi::NodeId;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeStore};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};
-use nve_store::lru::FastBuildHasher;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, SkiaBackend};
 
@@ -18,12 +15,11 @@ macro_rules! sync_env {
         SceneSyncEnv {
             store: $store,
             layout_tree: &$self.layout_tree,
-            focus: &$self.focus,
+            focused_node: $self.focused_node,
             frame_hooks: &$self.frame_hooks,
             table_registry: &$self.table_registry,
             plugin_epochs: &$self.plugin_epochs,
             base_plugin_epoch: $self.base_plugin_epoch,
-            text_engine: $self.text_engine.as_ref(),
         }
     };
 }
@@ -152,30 +148,5 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     pub(crate) fn sync_full_scene(&mut self, store: &NodeStore) {
         let empty = ChangeSet::default();
         self.sync_scene_for_commit(store, &empty, true, true, &[], true);
-    }
-
-    pub(crate) fn bump_plugin_nodes_referencing_changed_resources(
-        &mut self,
-        store: &NodeStore,
-        slot: nve_store::TableSlot,
-        changes: &ChangeSet,
-        changed_set: Option<&HashSet<nve_store::ResourceId, FastBuildHasher>>,
-        dirty_out: &mut Vec<NodeId>,
-    ) {
-        if changes.resources_defined.is_empty() && changes.resources_released.is_empty() {
-            return;
-        }
-        let is_changed = |rid: nve_store::ResourceId| -> bool {
-            if let Some(set) = changed_set {
-                set.contains(&rid)
-            } else {
-                changes.resources_defined.contains(&rid)
-                    || changes.resources_released.contains(&rid)
-            }
-        };
-        store.for_each_owner_referencing_resources(slot, is_changed, |owner| {
-            self.bump_plugin_epoch(owner);
-            dirty_out.push(owner);
-        });
     }
 }

@@ -25,33 +25,21 @@ public struct NveSceneAccessibilityElement: Identifiable, Equatable, Sendable {
     public var isImage: Bool { role == .image }
 }
 
-/// Mounted overlay descriptor for one live visible `nve.text_input` node in surface coordinates.
-public struct NveTextInputDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let props: NveTextInputProps
-    public let style: NveTextStyle
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-}
-
 /// Host-side view state over a runtime surface's zero-copy scene: publishes frame changes to
-/// SwiftUI, tracks scroll offsets (owned by the runtime, mirrored per frame), and resolves image
-/// and canvas draw-list resources. Scene slabs are never copied: every read borrows the scene.
+/// SwiftUI, tracks scroll offsets (owned by the runtime, mirrored per frame), and caches flat
+/// module resources. Scene slabs are never copied: every read borrows the scene.
 public final class NveSceneStore: ObservableObject {
     /// Font size from which an un-annotated leaf text is announced as a heading.
     public static let inferredHeadingFontSize: CGFloat = 20
-    /// Bounded cache ceiling for decoded `imageSources` and `flatResources` (matching `NveAppleSceneReconciler`).
+    /// Bounded cache ceiling for `flatResources` (matching `NveAppleSceneReconciler`).
     internal static let maxCachedResources = 256
 
     @Published public private(set) var frameId: UInt64 = 0
-    @Published public private(set) var imageRevision: UInt64 = 0
     @Published public private(set) var componentRevision: UInt64 = 0
+    @Published public private(set) var paintRevision: UInt64 = 0
     /// `layeredSceneOverlays` of the last frame it was built for (one build per frame, not per body).
     var layeredCache: (key: NveLayeredSceneKey, value: NveLayeredSceneOverlays)?
-    private let imageWakeBox = WakeBox(.image), componentWakeBox = WakeBox(.components)
+    private let componentWakeBox = WakeBox(.components), paintWakeBox = WakeBox(.paint)
     private let boundSlotsLock = NSLock()
     private var boundSlots: BoundComponentSlots?
     private var componentObserverId: UInt64 = 0
@@ -60,34 +48,22 @@ public final class NveSceneStore: ObservableObject {
     public private(set) var lastRemovedCount = 0
 
     public let session: NveRuntimeSession
-    public let imageCache: NveImageCache
-    /// Slot-indexed `PaintComponent` registry (`NveSvgPaintComponent`, `NveCanvasPaintComponent`, …).
+    /// Slot-indexed `PaintComponent` & `OverlayComponent` registry (`NveSvgPaintComponent`, `NveTextInputOverlayComponent`, …).
     public let components: NveSwiftUIComponentRegistry
-    /// Decoded `ImageSrc` per resource id, valid while the id's bytes are (see `sync()`).
-    private var imageSources: [UInt32: CachedImageSource] = [:]
-    /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`) by id, with their kind.
+    /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`, …) by id, with their kind.
     private var flatResources: [UInt32: (kind: Key64, bytes: [UInt8])] = [:]
     internal var cachedFlatResourceCount: Int { flatResources.count }
     private var resourcesEpoch: UInt32 = 0
-    /// Frame the resource caches are valid for (`nil`: none synced yet).
+    /// Frame the resource cache is valid for (`nil`: none synced yet).
     private var resourcesFrame: UInt64?
-
-    private struct CachedImageSource {
-        let source: NveImageSource
-        /// `imageCache` key of encoded bytes: content-derived, hashed once per resource version.
-        let encodedKey: String?
-    }
 
     public init(
         session: NveRuntimeSession,
-        imageCache: NveImageCache = .shared,
         components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry()
     ) {
         self.session = session
-        self.imageCache = imageCache
         self.components = components
-        self.imageWakeBox.store = self
-        self.componentWakeBox.store = self
+        self.componentWakeBox.store = self; self.paintWakeBox.store = self
         let compBox = self.componentWakeBox
         self.componentObserverId = components.addObserver { compBox.trigger(syncIfMain: true) }
     }
@@ -121,14 +97,9 @@ public final class NveSceneStore: ObservableObject {
             // repeated sync of the same frame changes nothing.
             let sameEpoch = scene.sceneEpoch == resourcesEpoch
             if sameEpoch, scene.frameId == resourcesFrame {
-                // already absorbed
             } else if sameEpoch, let last = resourcesFrame, scene.frameId == last &+ 1 {
-                for id in scene.dirtyResources {
-                    imageSources.removeValue(forKey: id)
-                    flatResources.removeValue(forKey: id)
-                }
+                for id in scene.dirtyResources { flatResources.removeValue(forKey: id) }
             } else {
-                imageSources.removeAll(keepingCapacity: true)
                 flatResources.removeAll(keepingCapacity: true)
             }
             resourcesEpoch = scene.sceneEpoch
@@ -136,9 +107,7 @@ public final class NveSceneStore: ObservableObject {
             // The runtime owns scroll offsets (incl. programmatic `requested_scroll_*`) and publishes
             // every container's visual child shift with the frame.
             scrollOffsets.removeAll(keepingCapacity: true)
-            for s in scene.scrollOffsets {
-                scrollOffsets[NodeId(raw: s.node_id)] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
-            }
+            for s in scene.scrollOffsets { scrollOffsets[NodeId(raw: s.node_id)] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y)) }
             lastDirtyCount = scene.dirtyIndices.count
             lastRemovedCount = scene.removedIds.count
             frameId = scene.frameId
@@ -151,9 +120,7 @@ public final class NveSceneStore: ObservableObject {
     /// position. The drawn offsets (``scrollOffset(for:)``) change only with the next published
     /// frame, so they never run ahead of the scene they shift.
     @discardableResult
-    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? {
-        try? session.scroll(id, by: delta)
-    }
+    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? { try? session.scroll(id, by: delta) }
 
     /// Topmost interactive node at `point` (runtime hit test, scroll-aware).
     public func hitTest(at point: CGPoint) -> NodeId? {
@@ -176,59 +143,19 @@ public final class NveSceneStore: ObservableObject {
         var p = point
         var index: Int? = start
         while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
-            if t.isScroll(i) {
-                target = id
-                let o = scrollOffset(for: id)
-                p.x += o.x
-                p.y += o.y
-            }
+            if t.isScroll(i) { target = id; let o = scrollOffset(for: id); p.x += o.x; p.y += o.y }
             index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
         }
         return target
     }
 
-    private static let imageSrcKind = Key64.of("nve.res.image_src")
+    /// Schedules a coalesced main-thread canvas repaint without invalidating overlays or bound slots.
+    public func requestComponentRepaint() { paintWakeBox.trigger() }
 
-    /// Decoded `ImageSrc` of resource `id`, cached until the runtime republishes the id's bytes.
-    public func imageSource(_ id: UInt32) -> NveImageSource? { cachedImageSource(id, in: nil)?.source }
+    /// Returns a `@Sendable` callback scheduling a coalesced main-thread paint-only repaint.
+    public func makeComponentRepaintTrigger() -> @Sendable () -> Void { let box = paintWakeBox; return { box.trigger() } }
 
-    /// Reads a missing entry from `scene` when the caller already borrows it (drawing), else
-    /// borrows the published scene for the read.
-    private func cachedImageSource(_ id: UInt32, in scene: NveScene?) -> CachedImageSource? {
-        if let cached = imageSources[id] { return cached }
-        guard let res = fetchResource(id, in: scene),
-              res.kind == Self.imageSrcKind,
-              let src = NveImageSource(resourceBytes: res.bytes)
-        else { return nil }
-        let key: String? = if case let .encoded(data) = src { "nve.res.image_src#\(Xxh64.hash(data))" } else { nil }
-        let cached = CachedImageSource(source: src, encodedKey: key)
-        if imageSources.count >= Self.maxCachedResources { imageSources.removeAll(keepingCapacity: true) }
-        imageSources[id] = cached
-        return cached
-    }
-
-    /// `CGImage` for an `nve.image` resource; `scene`: the scene the caller already borrows.
-    public func image(resource id: UInt32, in scene: NveScene? = nil) -> CGImage? {
-        decodedImage(resource: id, targetSizePx: .zero, fit: .none_, asyncAllowed: false, in: scene)?.image
-    }
-
-    /// Target-size-aware `NveDecodedImage` for an `nve.image` resource; when an off-main thumbnail
-    /// decode completes, coalesces a single `@MainActor` `imageRevision` bump to repaint `Canvas`.
-    public func decodedImage(
-        resource id: UInt32, targetSizePx: CGSize, fit: NveImageFit,
-        asyncAllowed: Bool = true, in scene: NveScene? = nil
-    ) -> NveDecodedImage? {
-        guard let cached = cachedImageSource(id, in: scene) else { return nil }
-        var onDecoded: (@Sendable () -> Void)? = nil; if asyncAllowed { let box = imageWakeBox; onDecoded = { box.trigger() } }
-        switch cached.source {
-        case let .url(url):
-            return imageCache.decodedImage(for: url, targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
-        case let .encoded(bytes):
-            return imageCache.decodedImage(encoded: bytes, key: cached.encodedKey ?? "", targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
-        }
-    }
-
-    fileprivate func bumpImageRevision() { imageRevision &+= 1 }
+    fileprivate func bumpPaintRevision() { paintRevision &+= 1 }
 
     internal func notifyComponentsChanged() {
         layeredCache = nil
@@ -237,7 +164,7 @@ public final class NveSceneStore: ObservableObject {
     }
 
     private final class WakeBox: @unchecked Sendable {
-        enum Kind: Sendable { case image, components }
+        enum Kind: Sendable { case components, paint }
         weak var store: NveSceneStore?
         private let kind: Kind, lock = NSLock()
         private var pending = false
@@ -251,77 +178,51 @@ public final class NveSceneStore: ObservableObject {
                 self.fire()
             }
         }
-        private func fire() { kind == .image ? store?.bumpImageRevision() : store?.notifyComponentsChanged() }
+        private func fire() { kind == .paint ? store?.bumpPaintRevision() : store?.notifyComponentsChanged() }
     }
 
     /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nve.res.draw_list`,
     /// `nve.res.svg_picture`), invalidated automatically on `dirtyResources` / epoch changes.
     public func flatResource(_ id: UInt32, kind: Key64, in scene: NveScene? = nil) -> [UInt8]? {
         if let cached = flatResources[id] { return cached.kind == kind ? cached.bytes : nil }
-        guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else {
-            return nil
-        }
+        guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else { return nil }
         if flatResources.count >= Self.maxCachedResources { flatResources.removeAll(keepingCapacity: true) }
         flatResources[id] = res
         return res.bytes
     }
 
     private func fetchResource(_ id: UInt32, in scene: NveScene?) -> (kind: Key64, bytes: [UInt8])? {
-        if let scene {
-            return try? session.resource(id, in: scene)
-        }
-        return try? session.withScene { try session.resource(id, in: $0) }
+        scene.flatMap { try? session.resource(id, in: $0) } ?? (try? session.withScene { try session.resource(id, in: $0) })
     }
 
-    // MARK: Mounted Editable Text Inputs
-
-    /// Collects mounted text input overlays and VoiceOver accessibility elements in a single
-    /// `SceneReader.open()` pass so SwiftUI body updates avoid redundant scene borrows.
-    public func sceneOverlays(includeTextInputs: Bool) -> (inputs: [NveTextInputDescriptor], accessibility: [NveSceneAccessibilityElement]) {
-        let full = sceneOverlays(includeTextInputs: includeTextInputs, includeSelectableText: false)
-        return (full.inputs, full.accessibility)
-    }
+    // MARK: Mounted Interactive Overlays & Selectable Text
 
     internal func collectSubtreeOverlays(
         _ tables: NveRuntimeTables, root: Int, translate: CGPoint,
-        includeTextInputs: Bool, includeSelectableText: Bool,
-        inputs: inout [NveTextInputDescriptor], selectable: inout [NveSelectableTextDescriptor],
+        includeOverlays: Bool, includeSelectableText: Bool,
+        overlays: inout [NveAnyOverlayDescriptor], selectable: inout [NveSelectableTextDescriptor],
         accessibility: inout [NveSceneAccessibilityElement]
     ) {
-        if includeTextInputs || includeSelectableText {
-            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil,
-                            includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
-                            inputs: &inputs, selectable: &selectable)
+        let wantOverlays = includeOverlays && (tables.boundComponents?.hasOverlaySlots == true)
+        if wantOverlays || includeSelectableText {
+            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil, includeOverlays: wantOverlays, includeSelectable: includeSelectableText, overlays: &overlays, selectable: &selectable)
         }
         collect(tables, root, translate: translate, clip: nil, into: &accessibility)
     }
 
-    /// Collects mounted editable text inputs, selectable read-only text nodes (`user-select: text|all`),
-    /// and VoiceOver accessibility elements in a single `SceneReader.open()` pass.
-    public func sceneOverlays(includeTextInputs: Bool, includeSelectableText: Bool) -> (
-        inputs: [NveTextInputDescriptor], selectableTexts: [NveSelectableTextDescriptor], accessibility: [NveSceneAccessibilityElement]
+    /// Collects mounted interactive overlay components, selectable read-only text nodes
+    /// (`user-select: text|all`), and VoiceOver accessibility elements in a single pass.
+    public func sceneOverlays(includeOverlays: Bool = true, includeSelectableText: Bool = false) -> (
+        overlays: [NveAnyOverlayDescriptor], selectableTexts: [NveSelectableTextDescriptor], accessibility: [NveSceneAccessibilityElement]
     ) {
-        let l = layeredSceneOverlays(includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
-        return (l.backgroundInputs + l.topLayerInputs, l.backgroundSelectableTexts + l.topLayerSelectableTexts, l.backgroundAccessibility + l.topLayerAccessibility)
-    }
-
-    /// Returns every live visible `nve.text_input` node in paint order with surface-space bounds.
-    public func textInputs() -> [NveTextInputDescriptor] {
-        sceneOverlays(includeTextInputs: true, includeSelectableText: false).inputs
-    }
-
-    /// Reads the latest app-published `nve.text_input.value` for `nodeId` (if still live).
-    public func textInputValue(for nodeId: NodeId) -> String? {
-        withTables { tables -> String? in
-            guard let index = tables.scene.index(of: nodeId) else { return nil }
-            return tables.textInput(index)?.value
-        } ?? nil
+        let l = layeredSceneOverlays(includeOverlays: includeOverlays, includeSelectableText: includeSelectableText)
+        return (l.backgroundOverlays + l.topLayerOverlays, l.backgroundSelectableTexts + l.topLayerSelectableTexts, l.backgroundAccessibility + l.topLayerAccessibility)
     }
 
     private func collectOverlays(
         _ t: NveRuntimeTables, _ i: Int, inheritedVisible: Bool, opacity inheritedOpacity: Double,
-        translate: CGPoint, clip: CGRect?, includeInputs: Bool, includeSelectable: Bool,
-        inputs outInputs: inout [NveTextInputDescriptor], selectable outSelectable: inout [NveSelectableTextDescriptor]
+        translate: CGPoint, clip: CGRect?, includeOverlays: Bool, includeSelectable: Bool,
+        overlays outOverlays: inout [NveAnyOverlayDescriptor], selectable outSelectable: inout [NveSelectableTextDescriptor]
     ) {
         guard !t.isDisplayNone(i) else { return }
         let opacity = inheritedOpacity * t.opacity(i)
@@ -330,22 +231,20 @@ public final class NveSceneStore: ObservableObject {
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let clipped = clip.map { rect.intersection($0) } ?? rect
         if visible && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {
-            let a11y = t.accessibility(i)
-            let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-            if let input = t.textInput(i) {
-                if includeInputs {
-                    let contentFrame = t.contentRect(i, borderBox: rect)
-                    let contentClipped = clip.map { contentFrame.intersection($0) } ?? contentFrame
-                    if !contentClipped.isNull, contentClipped.width > 0, contentClipped.height > 0 {
-                        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-                        outInputs.append(NveTextInputDescriptor(
-                            id: id, frame: contentFrame, visibleClip: clip, props: input, style: t.textStyle(i),
-                            opacity: opacity, accessibilityLabel: a11yLabel ?? input.placeholder, accessibilityHint: hint))
-                    }
+            if let ov = t.registeredOverlayComponent(at: i) {
+                if includeOverlays, ov.component.mountsNativeOverlays,
+                   let desc = ov.component.makeDescriptor(
+                       tables: t, table: ov.table, rowIndex: ov.row, nodeIndex: i,
+                       nodeId: id, borderBox: rect, visibleClip: clip, opacity: opacity
+                   )
+                {
+                    outOverlays.append(desc)
                 }
-            } else if includeSelectable, !t.isImage(i), !t.hasRegisteredPaintComponent(i) {
+            } else if includeSelectable, !t.hasRegisteredPaintComponent(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
+                    let a11y = t.accessibility(i)
+                    let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
                     if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,
                        let paraText = t.scene.paragraphTextString(for: span), !paraText.isEmpty
                     {
@@ -390,8 +289,8 @@ public final class NveSceneStore: ObservableObject {
         if t.isScroll(i) { let o = scrollOffset(for: id); next.x -= o.x; next.y -= o.y }
         for c in t.paintOrderedChildren(i) {
             collectOverlays(t, c, inheritedVisible: visible, opacity: opacity, translate: next,
-                            clip: clipsChildren ? clipped : clip, includeInputs: includeInputs,
-                            includeSelectable: includeSelectable, inputs: &outInputs, selectable: &outSelectable)
+                            clip: clipsChildren ? clipped : clip, includeOverlays: includeOverlays,
+                            includeSelectable: includeSelectable, overlays: &outOverlays, selectable: &outSelectable)
         }
     }
 }

@@ -1,0 +1,209 @@
+package dev.nve.modules.image;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.os.Build;
+
+import dev.nve.modules.image.generated.NveImageCachePolicy;
+import dev.nve.mediafit.generated.NveMediaFitValues;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+
+/**
+ * Half-octave decode-bucket quantization and Android {@link ImageDecoder} / two-pass
+ * {@link BitmapFactory} decoding helpers backing {@link NveBitmapCache}.
+ */
+final class NveBitmapDecoder {
+    static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NveImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
+    static final int SYNC_INLINE_DECODE_MAX_BYTES = NveImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
+
+    private NveBitmapDecoder() {}
+
+    /** A decoded bitmap, its raw (natural) size, and whether it is full resolution (orientation-agnostic). */
+    static final class Decoded {
+        final Bitmap bitmap;
+        final int rawW;
+        final int rawH;
+        final boolean natural;
+
+        Decoded(Bitmap bitmap, int rawW, int rawH) {
+            this.bitmap = bitmap;
+            this.rawW = rawW;
+            this.rawH = rawH;
+            this.natural = rawW > 0 && rawH > 0
+                    && Math.max(bitmap.getWidth(), bitmap.getHeight()) >= Math.max(rawW, rawH)
+                    && Math.min(bitmap.getWidth(), bitmap.getHeight()) >= Math.min(rawW, rawH);
+        }
+    }
+
+    static int quantizeBucket(int px) {
+        if (px <= 0) return 0;
+        for (int i = 0; i < NveImageCachePolicy.IMAGE_DECODE_BUCKETS_COUNT; i++) {
+            final int b = NveImageCachePolicy.imageDecodeBuckets(i);
+            if (px <= b) return b;
+        }
+        return 0;
+    }
+
+    static int requestedBucket(int reqW, int reqH, int fit) {
+        if (fit == NveMediaFitValues.ImageFit.NONE || reqW <= 0 || reqH <= 0) return 0;
+        return quantizeBucket(Math.max(reqW, reqH));
+    }
+
+    static int computeTargetBucket(int rawW, int rawH, int reqW, int reqH, int fit) {
+        if (rawW <= 0 || rawH <= 0) return 0;
+        final int natMax = Math.max(rawW, rawH);
+        if (natMax <= SMALL_ICON_NATURAL_THRESHOLD_PX || fit == NveMediaFitValues.ImageFit.NONE) {
+            return 0;
+        }
+        if (reqW <= 0 || reqH <= 0) return 0;
+        final float sx = (float) reqW / (float) rawW;
+        final float sy = (float) reqH / (float) rawH;
+        final float scale = (fit == NveMediaFitValues.ImageFit.COVER || fit == NveMediaFitValues.ImageFit.FILL)
+                ? Math.max(sx, sy)
+                : Math.min(sx, sy);
+        if (!Float.isFinite(scale) || scale >= 1f) return 0;
+        final int needed = (int) Math.ceil(Math.max(1f, natMax * scale));
+        if (needed >= natMax) return 0;
+        return quantizeBucket(needed);
+    }
+
+    /** Power-of-two {@link BitmapFactory.Options#inSampleSize} skipping small icons ({@code <= 256px}). */
+    static int calculateInSampleSize(int rawW, int rawH, int reqW, int reqH) {
+        if (rawW <= 0 || rawH <= 0 || reqW <= 0 || reqH <= 0) return 1;
+        if (Math.max(rawW, rawH) <= SMALL_ICON_NATURAL_THRESHOLD_PX) return 1;
+        int sample = 1;
+        while ((rawW / (sample * 2)) >= reqW && (rawH / (sample * 2)) >= reqH) {
+            sample *= 2;
+        }
+        return sample;
+    }
+
+    /** {@code <= 4 KiB} AND header max edge {@code <= 256 px}: safe to decode synchronously. */
+    static boolean isTinyEncoded(byte[] bytes) {
+        if (bytes == null || bytes.length > SYNC_INLINE_DECODE_MAX_BYTES) return false;
+        final BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        return Math.max(bounds.outWidth, bounds.outHeight) <= SMALL_ICON_NATURAL_THRESHOLD_PX;
+    }
+
+    static Decoded decodeScaledSync(Context appContext, byte[] inlineBytes, String url, int reqW, int reqH, int fit) {
+        try {
+            if (inlineBytes != null) {
+                return decodeByteArrayScaled(inlineBytes, reqW, reqH, fit);
+            }
+            if (url == null || url.isEmpty()) return null;
+            if (url.startsWith("asset://") && appContext != null) {
+                return decodeAssetScaled(appContext.getAssets(), url.substring("asset://".length()), reqW, reqH, fit);
+            }
+            if (url.startsWith("file://")) {
+                return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static Decoded decoded(Bitmap bitmap, int rawW, int rawH) {
+        return bitmap == null ? null : new Decoded(bitmap, rawW, rawH);
+    }
+
+    private static Decoded decodeByteArrayScaled(byte[] bytes, int reqW, int reqH, int fit) {
+        if (bytes.length == 0) return null;
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                // `ImageDecoder.createSource(ByteBuffer)` is API 28+ (`byte[]` overload is API 31+).
+                final ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(bytes));
+                return decodeWithImageDecoder(source, reqW, reqH, fit);
+            } catch (Throwable ignored) {
+                // Fall back to two-pass BitmapFactory (e.g. under Robolectric / unsupported format).
+            }
+        }
+        final BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
+        return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts), bounds.outWidth, bounds.outHeight);
+    }
+
+    private static Decoded decodeAssetScaled(AssetManager assets, String assetPath, int reqW, int reqH, int fit)
+            throws IOException {
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                final ImageDecoder.Source source = ImageDecoder.createSource(assets, assetPath);
+                return decodeWithImageDecoder(source, reqW, reqH, fit);
+            } catch (Throwable ignored) {
+                // Fall back to two-pass BitmapFactory reopening AssetInputStream cleanly.
+            }
+        }
+        final BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in1 = assets.open(assetPath)) {
+            BitmapFactory.decodeStream(in1, null, bounds);
+        }
+        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
+        // Always reopen AssetInputStream between passes (`reset()` is unsupported on compressed assets).
+        try (InputStream in2 = assets.open(assetPath)) {
+            return decoded(BitmapFactory.decodeStream(in2, null, opts), bounds.outWidth, bounds.outHeight);
+        }
+    }
+
+    private static Decoded decodeFileScaled(String path, int reqW, int reqH, int fit) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                final ImageDecoder.Source source = ImageDecoder.createSource(new File(path));
+                return decodeWithImageDecoder(source, reqW, reqH, fit);
+            } catch (Throwable ignored) {
+                // Fall back to two-pass BitmapFactory.
+            }
+        }
+        final BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
+        return decoded(BitmapFactory.decodeFile(path, opts), bounds.outWidth, bounds.outHeight);
+    }
+
+    private static BitmapFactory.Options buildSampleOptions(int rawW, int rawH, int reqW, int reqH, int fit) {
+        final BitmapFactory.Options opts = new BitmapFactory.Options();
+        final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
+        if (bucket > 0 && rawW > 0 && rawH > 0) {
+            final int maxDim = Math.max(rawW, rawH);
+            final int scaledW = Math.max(1, (int) Math.round((double) rawW * bucket / maxDim));
+            final int scaledH = Math.max(1, (int) Math.round((double) rawH * bucket / maxDim));
+            opts.inSampleSize = calculateInSampleSize(rawW, rawH, scaledW, scaledH);
+        }
+        return opts;
+    }
+
+    private static Decoded decodeWithImageDecoder(ImageDecoder.Source source, int reqW, int reqH, int fit)
+            throws IOException {
+        if (Build.VERSION.SDK_INT < 28) return null;
+        final int[] raw = new int[2];
+        final Bitmap bitmap = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            final int rawW = info.getSize().getWidth();
+            final int rawH = info.getSize().getHeight();
+            raw[0] = rawW;
+            raw[1] = rawH;
+            final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
+            if (bucket > 0 && rawW > 0 && rawH > 0) {
+                final int maxDim = Math.max(rawW, rawH);
+                if (bucket < maxDim) {
+                    final int dstW = Math.max(1, (int) Math.round((double) rawW * bucket / maxDim));
+                    final int dstH = Math.max(1, (int) Math.round((double) rawH * bucket / maxDim));
+                    decoder.setTargetSize(dstW, dstH);
+                }
+            }
+        });
+        return decoded(bitmap, raw[0], raw[1]);
+    }
+}

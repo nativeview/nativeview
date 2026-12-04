@@ -24,8 +24,10 @@ pub use dag::{examples as examples_dag, rpc as rpc_dag};
 pub use guards::{
     close_request as close_request_guard, core_controls as core_controls_guard,
     drag_drop as drag_drop_guard, dynamic_type as dynamic_type_guard,
-    effective_display as effective_display_guard, persistence as persistence_guard,
-    progress as progress_guard, state_border as state_border_guard, ui_focus as ui_focus_guard,
+    effective_display as effective_display_guard, image_eviction as image_eviction_guard,
+    link_eviction as link_eviction_guard, persistence as persistence_guard,
+    progress as progress_guard, state_border as state_border_guard,
+    text_input_eviction as text_input_eviction_guard, ui_focus as ui_focus_guard,
 };
 pub use hygiene::{
     bench, dir_clutter, extension_points, handles as handle_hygiene, hot_path, purity,

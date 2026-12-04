@@ -11,24 +11,23 @@ public enum NveSceneRenderer {
     }
 
     /// Paints the published scene of `store` (backgrounds, borders, radii, opacity, visibility,
-    /// `z_index` order, overflow / scroll clipping + offsets, `nve.canvas` draw lists, inherited
-    /// typography via `NveTypographyEngine`, images with `object-fit` + tint, and passive text
-    /// inputs not in `skipTextInputIds`) directly from the borrowed runtime tables.
+    /// `z_index` order, overflow / scroll clipping + offsets, registered paint & overlay component
+    /// leaves, and inherited typography via `NveTypographyEngine`) directly from the borrowed tables.
     public static func draw(
         store: NveSceneStore,
         into context: inout GraphicsContext,
-        skipTextInputIds: Set<NodeId> = [],
+        skipOverlayIds: Set<NodeId> = [],
         skipTextIds: Set<NodeId> = [],
         displayScale: CGFloat = 1,
-        asyncImages: Bool = false
+        asyncAllowed: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
             if let root = tables.scene.index(of: .root) {
                 drawNode(
                     tables, root, store: store, inheritedVisible: true,
-                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                    displayScale: scale, asyncImages: asyncImages, into: &context
+                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncAllowed: asyncAllowed, into: &context
                 )
             }
         }
@@ -40,10 +39,10 @@ public enum NveSceneRenderer {
         _ i: Int,
         store: NveSceneStore,
         inheritedVisible: Bool,
-        skipTextInputIds: Set<NodeId>,
+        skipOverlayIds: Set<NodeId>,
         skipTextIds: Set<NodeId>,
         displayScale: CGFloat,
-        asyncImages: Bool,
+        asyncAllowed: Bool,
         into context: inout GraphicsContext
     ) {
         guard !t.isDisplayNone(i) else { return }
@@ -71,18 +70,20 @@ public enum NveSceneRenderer {
                     let paintCtx = NveSwiftUIPaintContext(
                         tables: t, table: comp.table, rowIndex: comp.row,
                         nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
-                        store: store, phase: .beforeBorders
+                        store: store, phase: .beforeBorders,
+                        displayScale: displayScale, asyncAllowed: asyncAllowed
                     )
                     comp.component.paint(paintCtx, into: &ctx)
                 }
-            } else if let image = t.imageSource(i) {
-                drawImage(
-                    store: store, scene: t.scene, image, in: rect, clip: shape,
-                    displayScale: displayScale, asyncImages: asyncImages, into: &ctx
-                )
-            } else if let input = t.textInput(i) {
-                if !skipTextInputIds.contains(id) {
-                    drawTextInput(input, style: t.textStyle(i), in: rect, into: &ctx)
+            } else if let overlay = t.registeredOverlayComponent(at: i) {
+                if !skipOverlayIds.contains(id) {
+                    let paintCtx = NveSwiftUIPaintContext(
+                        tables: t, table: overlay.table, rowIndex: overlay.row,
+                        nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
+                        store: store, phase: .beforeBorders,
+                        displayScale: displayScale, asyncAllowed: asyncAllowed
+                    )
+                    overlay.component.paintFallback(paintCtx, into: &ctx)
                 }
             } else if let span = t.scene.paragraphSpan(forNode: i) {
                 if !skipTextIds.contains(id) {
@@ -113,8 +114,8 @@ public enum NveSceneRenderer {
             for c in children {
                 drawNode(
                     t, c, store: store, inheritedVisible: visible,
-                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                    displayScale: displayScale, asyncImages: asyncImages, into: &childCtx
+                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    displayScale: displayScale, asyncAllowed: asyncAllowed, into: &childCtx
                 )
             }
         }
@@ -123,13 +124,14 @@ public enum NveSceneRenderer {
             let paintCtx = NveSwiftUIPaintContext(
                 tables: t, table: comp.table, rowIndex: comp.row,
                 nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
-                store: store, phase: .foreground
+                store: store, phase: .foreground,
+                displayScale: displayScale, asyncAllowed: asyncAllowed
             )
             comp.component.paint(paintCtx, into: &ctx)
         }
     }
 
-    private static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
+    public static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
         switch w {
         case ..<150: return .ultraLight
         case ..<250: return .thin
@@ -247,84 +249,33 @@ public enum NveSceneRenderer {
         }
     }
 
-    /// Draws an image resource read from `scene`, the scene being drawn (never a second borrow).
-    private static func drawImage(
-        store: NveSceneStore, scene: NveScene, _ image: (resource: UInt32, fit: NveImageFit, tint: NveColor?),
-        in rect: CGRect, clip: Path, displayScale: CGFloat, asyncImages: Bool, into ctx: inout GraphicsContext
-    ) {
-        let targetPx = CGSize(width: rect.width * displayScale, height: rect.height * displayScale)
-        guard let decoded = store.decodedImage(
-            resource: image.resource, targetSizePx: targetPx, fit: image.fit,
-            asyncAllowed: asyncImages, in: scene
-        ),
-              let placement = NveImagePlacement.compute(
-                  destination: rect, imageSize: decoded.naturalSize, fit: image.fit)
-        else { return }
-        var imageCtx = ctx
-        imageCtx.clip(to: clip)
-        var swiftImage = Image(decorative: decoded.image, scale: 1)
-        if let tint = color(image.tint) {
-            swiftImage = swiftImage.renderingMode(.template)
-            imageCtx.draw(imageCtx.resolve(swiftImage).tinted(tint), in: placement.drawRect)
-        } else {
-            imageCtx.draw(swiftImage, in: placement.drawRect)
-        }
-    }
-
-    private static func drawTextInput(
-        _ input: NveTextInputProps, style: NveTextStyle, in rect: CGRect,
-        into ctx: inout GraphicsContext
-    ) {
-        let baseColor = style.color ?? NveColor(Rgba(packed: 0xFF00_0000))!
-        let text: String
-        let fill: NveColor
-        if !input.value.isEmpty {
-            text = input.secure ? String(repeating: "\u{2022}", count: input.value.count) : input.value
-            fill = baseColor
-        } else if !input.placeholder.isEmpty {
-            text = input.placeholder
-            fill = NveColor(Rgba(
-                r: UInt8(min(255, max(0, Int((baseColor.red * 255).rounded())))),
-                g: UInt8(min(255, max(0, Int((baseColor.green * 255).rounded())))),
-                b: UInt8(min(255, max(0, Int((baseColor.blue * 255).rounded())))),
-                a: UInt8(min(255, max(1, Int((baseColor.alpha * 0.45 * 255).rounded()))))
-            )) ?? baseColor
-        } else {
-            return
-        }
-        let padX = min(8, rect.width * 0.15)
-        let inner = rect.insetBy(dx: padX, dy: 0)
-        guard inner.width > 0, inner.height > 0 else { return }
-        var spec = NveTypographySpec(textStyle: style)
-        if !input.multiline {
-            spec.whiteSpace = .noWrap
-            spec.maxLines = 1
-        }
-        let measured = NveTypographyEngine.shared.measure(
-            text: text, spec: spec, maxWidth: input.multiline ? inner.width : .infinity
-        )
-        let dy = !input.multiline && inner.height > measured.height ? (inner.height - measured.height) / 2 : 0
-        let drawBox = CGRect(x: inner.minX, y: inner.minY + dy, width: inner.width, height: max(1, inner.height - dy))
-        ctx.withCGContext { cg in
-            NveTypographyEngine.shared.draw(text: text, spec: spec, color: fill, in: drawBox, into: cg)
-        }
-    }
-
-}
-
-private extension GraphicsContext.ResolvedImage {
-    func tinted(_ color: Color) -> GraphicsContext.ResolvedImage {
-        var copy = self
-        copy.shading = .color(color)
-        return copy
-    }
 }
 
 // MARK: - SwiftUI `NveSceneCanvasView`
 
-/// SwiftUI `Canvas` over a runtime surface: paints the zero-copy scene, mounts platform editable
-/// text inputs inside `.accessibilityElement(children: .contain)`, exposes VoiceOver elements,
-/// and routes press / scroll / remote input through the runtime (`hit_test`, `scroll_by`).
+private struct NveOverlayComponentLayer: View {
+    let controller: NveSurfaceController
+    let descriptors: [NveAnyOverlayDescriptor]
+    let components: NveSwiftUIComponentRegistry
+
+    var body: some View {
+        ForEach(descriptors) { desc in
+            let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
+            if !outer.isNull, outer.width > 0, outer.height > 0,
+               let comp = components.overlayComponent(for: desc.tableKey)
+            {
+                comp.makeView(descriptor: desc, controller: controller)
+                    .frame(width: outer.width, height: outer.height)
+                    .position(x: outer.midX, y: outer.midY)
+                    .opacity(desc.opacity)
+            }
+        }
+    }
+}
+
+/// SwiftUI `Canvas` over a runtime surface: paints the zero-copy scene, mounts registered
+/// interactive overlay components inside `.accessibilityElement(children: .contain)`, exposes
+/// VoiceOver elements, and routes press / scroll / remote input through the runtime.
 public struct NveSceneCanvasView: View {
     @ObservedObject public var controller: NveSurfaceController
     @ObservedObject private var store: NveSceneStore
@@ -346,32 +297,45 @@ public struct NveSceneCanvasView: View {
 
     public var body: some View {
         let layered = store.layeredSceneOverlays(
-            includeTextInputs: NvePlatformTextInputSupport.usesNativeOverlays,
+            includeOverlays: true,
             includeSelectableText: NveSelectableTextSupport.usesNativeOverlays
         )
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipTextInputIds: layered.backgroundSkip.inputs, skipTextIds: layered.backgroundSkip.texts)
+            interactiveCanvas(
+                skipOverlayIds: layered.backgroundSkip.overlays,
+                skipTextIds: layered.backgroundSkip.texts,
+                hasTimeVarying: layered.hasTimeVaryingComponents
+            )
             if !layered.hasModalOverlay {
                 accessibilityLayer(layered.backgroundAccessibilityLayer)
                 if !layered.backgroundSelectableTexts.isEmpty {
                     NveSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts)
                 }
-                if !layered.backgroundInputs.isEmpty {
-                    NveTextInputOverlayLayer(controller: controller, inputs: layered.backgroundInputs)
+                if !layered.backgroundOverlays.isEmpty {
+                    NveOverlayComponentLayer(
+                        controller: controller,
+                        descriptors: layered.backgroundOverlays,
+                        components: store.components
+                    )
                 }
             }
             if layered.overlayCount > 0 {
                 topLayerCanvas(
-                    skipTextInputIds: layered.topLayerSkip.inputs,
+                    skipOverlayIds: layered.topLayerSkip.overlays,
                     skipTextIds: layered.topLayerSkip.texts,
-                    capturesHits: layered.capturesHits
+                    capturesHits: layered.capturesHits,
+                    hasTimeVarying: layered.hasTimeVaryingComponents
                 )
                 accessibilityLayer(layered.topLayerAccessibilityLayer)
                 if !layered.topLayerSelectableTexts.isEmpty {
                     NveSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts)
                 }
-                if !layered.topLayerInputs.isEmpty {
-                    NveTextInputOverlayLayer(controller: controller, inputs: layered.topLayerInputs)
+                if !layered.topLayerOverlays.isEmpty {
+                    NveOverlayComponentLayer(
+                        controller: controller,
+                        descriptors: layered.topLayerOverlays,
+                        components: store.components
+                    )
                 }
             }
         }
@@ -413,58 +377,60 @@ public struct NveSceneCanvasView: View {
     }
 
     @ViewBuilder
-    private func topLayerCanvas(
-        skipTextInputIds: Set<NodeId>,
-        skipTextIds: Set<NodeId>,
-        capturesHits: Bool
+    private func optionallyTicked<Content: View>(
+        _ enabled: Bool, @ViewBuilder content: @escaping (Date?) -> Content
     ) -> some View {
-        let imageRev = store.imageRevision, compRev = store.componentRevision
-        let scale = displayScale
-        let canvas = Canvas { context, size in
-            _ = (imageRev, compRev)
-            NveSceneRenderer.drawTopLayers(
-                store: store, into: &context, viewportSize: size,
-                skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                displayScale: scale, asyncImages: true
-            )
-        }
-        .accessibilityHidden(true)
+        if enabled { TimelineView(.periodic(from: .now, by: 1.0)) { content($0.date) } } else { content(nil) }
+    }
 
-        if capturesHits {
-            #if os(tvOS)
-            canvas.contentShape(Rectangle())
-            #else
-            canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
-            #endif
-        } else {
-            canvas.allowsHitTesting(false)
+    @ViewBuilder
+    private func topLayerCanvas(
+        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, capturesHits: Bool, hasTimeVarying: Bool
+    ) -> some View {
+        let rev = (store.componentRevision, store.paintRevision), scale = displayScale
+        optionallyTicked(hasTimeVarying) { tick in
+            let canvas = Canvas { context, size in
+                _ = (rev, tick)
+                NveSceneRenderer.drawTopLayers(
+                    store: store, into: &context, viewportSize: size,
+                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncAllowed: true
+                )
+            }.accessibilityHidden(true)
+            if capturesHits {
+                #if os(tvOS)
+                canvas.contentShape(Rectangle())
+                #else
+                canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
+                #endif
+            } else {
+                canvas.allowsHitTesting(false)
+            }
         }
     }
 
     @ViewBuilder
-    private func interactiveCanvas(skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>) -> some View {
-        let imageRev = store.imageRevision, compRev = store.componentRevision
-        let scale = displayScale
-        let canvas = Canvas { context, size in
-            _ = (imageRev, compRev)
-            if let backgroundColor {
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor))
+    private func interactiveCanvas(
+        skipOverlayIds: Set<NodeId>, skipTextIds: Set<NodeId>, hasTimeVarying: Bool
+    ) -> some View {
+        let rev = (store.componentRevision, store.paintRevision), scale = displayScale
+        optionallyTicked(hasTimeVarying) { tick in
+            let canvas = Canvas { context, size in
+                _ = (rev, tick)
+                if let backgroundColor { context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor)) }
+                NveSceneRenderer.draw(
+                    store: store, into: &context, skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncAllowed: true
+                )
+            }.accessibilityHidden(true).contentShape(Rectangle())
+            #if os(tvOS)
+            canvas.onTapGesture {
+                controller.dispatchEvent(NveTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
             }
-            NveSceneRenderer.draw(
-                store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                displayScale: scale, asyncImages: true
-            )
+            #else
+            canvas.gesture(sceneDragGesture())
+            #endif
         }
-        .accessibilityHidden(true)
-        .contentShape(Rectangle())
-
-        #if os(tvOS)
-        canvas.onTapGesture {
-            controller.dispatchEvent(NveTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
-        }
-        #else
-        canvas.gesture(sceneDragGesture())
-        #endif
     }
 
     #if !os(tvOS)

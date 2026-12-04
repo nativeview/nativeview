@@ -1,5 +1,8 @@
 import Foundation
+import NveAdaptivePaintApple
 import NveHost
+import NveImageApple
+import NveMediaFit
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -25,10 +28,10 @@ extension NveWidgetSceneLowerer {
             self.typography = reader.table(key: NveTables.Typography.key)
             self.text = reader.table(key: NveTables.Text.key)
             self.link = reader.table(key: NveTables.Link.key)
-            self.image = reader.table(key: NveTables.Image.key)
+            self.image = reader.table(key: NveImageTables.Image.key)
             self.interaction = reader.table(key: NveTables.Interaction.key)
             self.accessibility = reader.table(key: NveTables.Accessibility.key)
-            self.adaptivePaint = reader.table(key: NveTables.AdaptivePaint.key)
+            self.adaptivePaint = reader.table(key: NveAdaptivePaintTables.AdaptivePaint.key)
             self.widgetStyle = reader.table(key: NveWidgetsTables.WidgetStyle.key)
             self.widgetAction = reader.table(key: NveWidgetsTables.WidgetAction.key)
             var resolved: [UInt64: TableReader] = [:]
@@ -237,12 +240,12 @@ extension NveWidgetSceneLowerer {
 
         let adaptiveRow = tables.adaptivePaint.flatMap { reader.tableRow($0, forNode: node) }
         let hasAdaptiveRow = adaptiveRow != nil
-        let bgSys = adaptiveRow.flatMap { tables.adaptivePaint?.enumValue($0, NveTables.AdaptivePaint.bgSystem) }
+        let bgSys = adaptiveRow.flatMap { tables.adaptivePaint?.enumValue($0, NveAdaptivePaintTables.AdaptivePaint.bgSystem) }
             .flatMap(NveSystemColor.init(rawValue:))
-        let borderSys = adaptiveRow.flatMap { tables.adaptivePaint?.enumValue($0, NveTables.AdaptivePaint.borderSystem) }
+        let borderSys = adaptiveRow.flatMap { tables.adaptivePaint?.enumValue($0, NveAdaptivePaintTables.AdaptivePaint.borderSystem) }
             .flatMap(NveSystemColor.init(rawValue:))
-        let darkBg = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NveTables.AdaptivePaint.darkBg) }
-        let darkBorder = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NveTables.AdaptivePaint.darkBorder) }
+        let darkBg = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NveAdaptivePaintTables.AdaptivePaint.darkBg) }
+        let darkBorder = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NveAdaptivePaintTables.AdaptivePaint.darkBorder) }
 
         if let visual = tables.visual, let row = reader.tableRow(visual, forNode: node) {
             let lightBg = visual.color(row, NveTables.Visual.background).flatMap { $0.a > 0 ? $0 : nil }
@@ -345,18 +348,18 @@ extension NveWidgetSceneLowerer {
         // inspect the exact ancestor node owning the inherited `Typography.color` row so
         // parent `SystemColor::OnAccent` and `AdaptiveColor::Dynamic` flow into child text.
         let ownRow = tables.adaptivePaint.flatMap { reader.tableRow($0, forNode: node) }
-        var fgSys = ownRow.flatMap { tables.adaptivePaint?.enumValue($0, NveTables.AdaptivePaint.fgSystem) }
+        var fgSys = ownRow.flatMap { tables.adaptivePaint?.enumValue($0, NveAdaptivePaintTables.AdaptivePaint.fgSystem) }
             .flatMap(NveSystemColor.init(rawValue:))
-        var darkFg = ownRow.flatMap { tables.adaptivePaint?.color($0, NveTables.AdaptivePaint.darkFg) }
+        var darkFg = ownRow.flatMap { tables.adaptivePaint?.color($0, NveAdaptivePaintTables.AdaptivePaint.darkFg) }
         var hasAdaptiveFgRow = ownRow != nil
 
         let ownHasExplicitFg = (fgSys != nil && fgSys != .none_) || darkFg != nil
         if !ownHasExplicitFg && colorOwnerNode != node,
            let ownerRow = tables.adaptivePaint.flatMap({ reader.tableRow($0, forNode: colorOwnerNode) })
         {
-            fgSys = tables.adaptivePaint?.enumValue(ownerRow, NveTables.AdaptivePaint.fgSystem)
+            fgSys = tables.adaptivePaint?.enumValue(ownerRow, NveAdaptivePaintTables.AdaptivePaint.fgSystem)
                 .flatMap(NveSystemColor.init(rawValue:))
-            darkFg = tables.adaptivePaint?.color(ownerRow, NveTables.AdaptivePaint.darkFg)
+            darkFg = tables.adaptivePaint?.color(ownerRow, NveAdaptivePaintTables.AdaptivePaint.darkFg)
             hasAdaptiveFgRow = true
         }
 
@@ -478,20 +481,21 @@ extension NveWidgetSceneLowerer {
         thumbnailCache: inout [String: NveWidgetDecodedThumbnail]
     ) -> NveWidgetNode? {
         guard let imgTable = tables.image, let row = reader.tableRow(imgTable, forNode: node),
-              let srcId = imgTable.resource(row, NveTables.Image.src), srcId != 0
+              let srcId = imgTable.resource(row, NveImageTables.Image.src), srcId != 0
         else { return nil }
         guard let url = resources.withPayload(
             resourceId: srcId,
-            expectedKind: NveTables.Image.srcResourceKind,
-            { _, raw in NveImageSrcDecoder.decodeUrl(raw) }
+            expectedKind: NveImageTables.Image.srcResourceKind,
+            { _, raw in NveImageSource.decodeNonDataUrl(raw) }
         ), !url.isEmpty else {
             return nil
         }
-        let alt = imgTable.str(row, NveTables.Image.alt).flatMap { reader.text($0) } ?? ""
-        let fit = imgTable.enumValue(row, NveTables.Image.fit).flatMap(NveImageFit.init(rawValue:)) ?? .cover
-        let tint = imgTable.color(row, NveTables.Image.tint).map { NveWidgetColor.fixed($0) }
-        let iw = imgTable.u32(row, NveTables.Image.intrinsicWidth).map(Int.init)
-        let ih = imgTable.u32(row, NveTables.Image.intrinsicHeight).map(Int.init)
+        let alt = imgTable.str(row, NveImageTables.Image.alt).flatMap { reader.text($0) } ?? ""
+        let fit = imgTable.enumValue(row, NveImageTables.Image.fit)
+            .flatMap(NveMediaFit.NveImageFit.init(rawValue:)) ?? .cover
+        let tint = imgTable.color(row, NveImageTables.Image.tint).map { NveWidgetColor.fixed($0) }
+        let iw = imgTable.u32(row, NveImageTables.Image.intrinsicWidth).map(Int.init)
+        let ih = imgTable.u32(row, NveImageTables.Image.intrinsicHeight).map(Int.init)
 
         var thumbnail: NveWidgetDecodedThumbnail?
         #if canImport(SwiftUI) && canImport(ImageIO) && canImport(CoreGraphics)
