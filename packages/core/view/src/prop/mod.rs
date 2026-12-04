@@ -1,6 +1,7 @@
 //! 4-type marker-parameterized reactive prop system: [`Prop<T>`], [`OptProp<T>`], [`TextProp`],
 //! and [`OptTextProp`].
 
+pub(crate) mod interp;
 mod into;
 mod text;
 

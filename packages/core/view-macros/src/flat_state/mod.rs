@@ -1,0 +1,114 @@
+//! `#[derive(FlatState)]` generating `nativeview_reactive::FlatState` (and `FlatStateOwned`)
+//! with deterministic `XXH64` `TYPE_TAG`s, fixed-width zero-header fast paths, variable-width
+//! bounds-checked directory validation, and zero-copy `View<'a>` projections.
+
+mod enum_gen;
+mod struct_gen;
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Data, DeriveInput, GenericParam, Generics, WherePredicate};
+
+pub(crate) fn expand_flat_state(input: TokenStream) -> TokenStream {
+    let derive_input = match syn::parse2::<DeriveInput>(input) {
+        Ok(di) => di,
+        Err(err) => return err.to_compile_error(),
+    };
+    match generate_flat_state(derive_input) {
+        Ok(ts) => ts,
+        Err(err) => err.to_compile_error(),
+    }
+}
+
+fn has_view_only_attr(attrs: &[syn::Attribute]) -> syn::Result<bool> {
+    let mut view_only = false;
+    for attr in attrs {
+        if !attr.path().is_ident("flat") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("view_only") {
+                view_only = true;
+                Ok(())
+            } else {
+                Err(meta.error("unsupported `#[flat(...)]` option; expected `view_only`"))
+            }
+        })?;
+    }
+    Ok(view_only)
+}
+
+fn generate_flat_state(input: DeriveInput) -> syn::Result<TokenStream> {
+    let view_only = has_view_only_attr(&input.attrs)?;
+    match &input.data {
+        Data::Struct(s) => struct_gen::generate_struct(&input, s, view_only),
+        Data::Enum(e) => enum_gen::generate_enum(&input, e, view_only),
+        Data::Union(u) => Err(syn::Error::new_spanned(
+            u.union_token,
+            "`#[derive(FlatState)]` is not supported on `union` types",
+        )),
+    }
+}
+
+pub(super) fn add_trait_bounds(generics: &Generics, trait_path: TokenStream) -> Generics {
+    let mut g = generics.clone();
+    let has_type_params = generics
+        .params
+        .iter()
+        .any(|p| matches!(p, GenericParam::Type(_)));
+    if has_type_params {
+        let where_clause = g.make_where_clause();
+        for param in &generics.params {
+            if let GenericParam::Type(tp) = param {
+                let ident = &tp.ident;
+                let pred: WherePredicate = syn::parse_quote! { #ident: #trait_path };
+                where_clause.predicates.push(pred);
+            }
+        }
+    }
+    g
+}
+
+pub(super) type SplitViewGenerics = (
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+);
+
+pub(super) fn split_view_generics(generics: &Generics) -> SplitViewGenerics {
+    let mut lt_def = Vec::new();
+    let mut lt_arg = Vec::new();
+    let mut ty_def = Vec::new();
+    let mut ty_arg = Vec::new();
+    let mut const_def = Vec::new();
+    let mut const_arg = Vec::new();
+    for param in &generics.params {
+        match param {
+            GenericParam::Lifetime(lt) => {
+                lt_def.push(quote! { #lt });
+                let l = &lt.lifetime;
+                lt_arg.push(quote! { #l });
+            }
+            GenericParam::Type(tp) => {
+                let id = &tp.ident;
+                let mut stripped = tp.clone();
+                stripped.eq_token = None;
+                stripped.default = None;
+                ty_def.push(quote! { #stripped });
+                ty_arg.push(quote! { #id });
+            }
+            GenericParam::Const(cp) => {
+                let id = &cp.ident;
+                let mut stripped = cp.clone();
+                stripped.eq_token = None;
+                stripped.default = None;
+                const_def.push(quote! { #stripped });
+                const_arg.push(quote! { #id });
+            }
+        }
+    }
+    (lt_def, lt_arg, ty_def, ty_arg, const_def, const_arg)
+}

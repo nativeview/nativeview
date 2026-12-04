@@ -8,8 +8,8 @@ use nativeview_engine::LayoutRect;
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
 use nativeview_reactive::{
-    current_scope_id, current_scope_is_faulted, dispose_scope_with_payload, is_scope_alive,
-    is_scope_faulted, ScopeId, WriteSignal,
+    create_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope_with_payload,
+    in_scope, is_scope_alive, is_scope_faulted, with_component_mount, ScopeId, WriteSignal,
 };
 use nativeview_store::{NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
@@ -177,6 +177,17 @@ impl<'a> MountCx<'a> {
     #[inline]
     pub fn scope_is_faulted(&self) -> bool {
         current_scope_is_faulted()
+    }
+
+    /// Executes `f` inside a fresh child [`ScopeId`] of the currently active scope with
+    /// [`nativeview_reactive::with_component_mount`] active (used by `#[component]`).
+    #[inline]
+    pub fn in_child_scope(&mut self, f: impl FnOnce(&mut MountCx<'_>)) {
+        if let Some(child_scope) = create_child_scope(current_scope_id()) {
+            in_scope(child_scope, || {
+                with_component_mount(|| f(self));
+            });
+        }
     }
 
     /// Disposes `scope` and all its descendants, forwarding this [`MountCx`] to every registered

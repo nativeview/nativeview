@@ -97,6 +97,75 @@ impl View for ChildrenFn {
     }
 }
 
+/// Zero-overhead lazy child closure emitted by `view!` for component `{ ... }` bodies.
+///
+/// Implements [`View`] for any `FnOnce() -> V + 'static` (so move-only `AnyView` / `String`
+/// children work effortlessly) AND implements [`IntoChildrenFn`] whenever `F: Fn() -> V + 'static`
+/// (so repeatable `ChildrenFn` slots work with identical `Comp { ... }` syntax!).
+pub struct LazyChildren<F>(pub F);
+
+impl<F> LazyChildren<F> {
+    #[inline]
+    pub const fn new(f: F) -> Self {
+        Self(f)
+    }
+}
+
+impl<V: View + 'static, F: FnOnce() -> V + 'static> View for LazyChildren<F> {
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        (self.0)().mount(cx, target);
+    }
+}
+
+/// Disjoint marker types for [`IntoChildrenFn`].
+pub mod children_markers {
+    use core::marker::PhantomData;
+
+    pub struct IdentityMarker;
+    pub struct CallbackMarker;
+    pub struct FnViewMarker<V>(PhantomData<fn() -> V>);
+    pub struct LazyChildrenMarker<V>(PhantomData<fn() -> V>);
+}
+
+/// Ergonomic conversion into [`ChildrenFn`] from [`ChildrenFn`], `Callback<(), AnyView>`,
+/// repeatable `Fn() -> V` closures, and `view!`-emitted [`LazyChildren`].
+pub trait IntoChildrenFn<M> {
+    fn into_children_fn(self) -> ChildrenFn;
+}
+
+impl IntoChildrenFn<children_markers::IdentityMarker> for ChildrenFn {
+    #[inline]
+    fn into_children_fn(self) -> ChildrenFn {
+        self
+    }
+}
+
+impl IntoChildrenFn<children_markers::CallbackMarker> for Callback<(), AnyView> {
+    #[inline]
+    fn into_children_fn(self) -> ChildrenFn {
+        ChildrenFn::from(self)
+    }
+}
+
+impl<V: View + 'static, F: Fn() -> V + 'static> IntoChildrenFn<children_markers::FnViewMarker<V>>
+    for F
+{
+    #[inline]
+    fn into_children_fn(self) -> ChildrenFn {
+        ChildrenFn::new(self)
+    }
+}
+
+impl<V: View + 'static, F: Fn() -> V + 'static>
+    IntoChildrenFn<children_markers::LazyChildrenMarker<V>> for LazyChildren<F>
+{
+    #[inline]
+    fn into_children_fn(self) -> ChildrenFn {
+        ChildrenFn::new(self.0)
+    }
+}
+
 /// Always-compiled anchor wrapper capturing the first root [`nativeview_store::NodeId`] emitted
 /// by `inner` and registering it in `HotPatchIndex` under `key`.
 ///

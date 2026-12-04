@@ -29,7 +29,8 @@ pub mod view;
 pub use context::RenderProbe;
 pub use context::{ChildTarget, MountCx};
 pub use control::{
-    ErrorBoundary, For, ForKeyed, ForKeyedRange, KeyedRemount, Match, Show, SuspenseBoundary,
+    BranchUpdate, ErrorBoundary, For, ForKeyed, ForKeyedRange, KeyedRemount, Match, MatchSwitch,
+    Show, SuspenseBoundary,
 };
 pub use events::{
     CustomEventModifier, DragPayloadView, EventCx, EventListener, EventRegistry, ListenerToken,
@@ -49,13 +50,27 @@ pub use prop::{
 pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
 pub use surface::ReactiveSurface;
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
-pub use view::{AnchoredView, AnyView, ChildrenFn, IntoAnyView, View};
+pub use view::{
+    AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, View,
+};
+
+#[cfg(feature = "macros")]
+pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
+
+#[doc(hidden)]
+pub mod __macro_support {
+    pub use crate::prop::interp::{
+        EagerInterpCapture, EagerSlot, InterpWrap, IntoForVec, ReactiveHandle, ReactiveSlot, Set,
+        Unset,
+    };
+}
 
 /// Convenient prelude re-exporting the everyday view-layer building blocks.
 pub mod prelude {
     pub use crate::context::{ChildTarget, MountCx};
     pub use crate::control::{
-        ErrorBoundary, For, ForKeyed, KeyedRemount, Match, Show, SuspenseBoundary,
+        BranchUpdate, ErrorBoundary, For, ForKeyed, KeyedRemount, Match, MatchSwitch, Show,
+        SuspenseBoundary,
     };
     pub use crate::events::{
         CustomEventModifier, DragPayloadView, EventCx, EventListener, RawEventModifier,
@@ -76,5 +91,9 @@ pub mod prelude {
     pub use crate::traits::{
         PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope,
     };
-    pub use crate::view::{AnchoredView, AnyView, ChildrenFn, IntoAnyView, View};
+    pub use crate::view::{
+        AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, View,
+    };
+    #[cfg(feature = "macros")]
+    pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
 }

@@ -4992,8 +4992,28 @@ dependencies = [
  "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view-macros",
  "rustc-hash",
  "smallvec",
+]
+
+[[package]]
+name = "nativeview-view-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-hot-reload",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-view",
+ "nativeview-view-syntax",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

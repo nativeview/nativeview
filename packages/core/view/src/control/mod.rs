@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use nativeview_reactive::{
     catch_boundary_panic, create_child_scope, create_effect_with_payload_in_scope,
-    current_scope_id, in_scope, provide_context_in_scope, Callback, CapturedError,
+    current_scope_id, in_scope, provide_context_in_scope, untrack, Callback, CapturedError,
     ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, UiError, UiErrorReport,
 };
 
@@ -179,6 +179,69 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
                 });
             }
         }
+    }
+}
+
+// ===========================================================================
+// MatchSwitch (reactive `match` / `if let` lowering for `view!`)
+// ===========================================================================
+
+/// Outcome returned by a [`MatchSwitch`] reactive branch evaluator.
+pub enum BranchUpdate<V> {
+    /// Keep the currently mounted branch scope and nodes untouched.
+    Keep,
+    /// Dispose the previous branch scope and mount `V` into the same `RegionId`.
+    Replace(V),
+}
+
+/// Reactive branch switcher powering `view!` `match` and `if let` expressions without requiring
+/// `PartialEq` or `Clone` on scrutinees, supporting owned pattern bindings, guards, and arm-keyed
+/// reuse on binding-free arms.
+pub struct MatchSwitch<F, V> {
+    eval: F,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> MatchSwitch<F, V> {
+    #[inline]
+    pub fn new(eval: F) -> Self {
+        Self {
+            eval,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> View for MatchSwitch<F, V> {
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let parent = target.parent();
+        let group = target.push_group(cx);
+        let parent_scope = current_scope_id();
+        let mut eval = self.eval;
+        let mut branch_scope: Option<ScopeId> = None;
+
+        create_effect_with_payload_in_scope(parent_scope, move |payload| {
+            let update = (eval)();
+            let BranchUpdate::Replace(next_view) = update else {
+                return;
+            };
+            let _ = with_mount_cx(payload, |cx| {
+                if let Some(old) = branch_scope.take() {
+                    cx.dispose_scope(old);
+                }
+                cx.regions.clear_region(group);
+                let Some(child_scope) = create_child_scope(parent_scope) else {
+                    return;
+                };
+                branch_scope = Some(child_scope);
+                untrack(|| {
+                    in_scope(child_scope, || {
+                        let mut sub = ChildTarget::region(parent, group);
+                        next_view.mount(cx, &mut sub);
+                    });
+                });
+            });
+        });
     }
 }
 

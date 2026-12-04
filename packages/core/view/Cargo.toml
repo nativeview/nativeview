@@ -11,7 +11,8 @@ keywords = ["nativeview", "gui", "ui", "reactive", "view"]
 categories = ["gui"]
 
 [features]
-default = []
+default = ["macros"]
+macros = ["dep:nativeview-view-macros"]
 hot-reload = ["dep:nativeview-hot-reload"]
 probe = []
 
@@ -24,6 +25,7 @@ nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false 
 nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
 nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
 nativeview-hash = { workspace = true }
+nativeview-view-macros = { workspace = true, optional = true }
 smallvec = "1"
 rustc-hash = { workspace = true }
 nativeview-hot-reload = { workspace = true, optional = true }

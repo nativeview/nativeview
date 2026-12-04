@@ -18,6 +18,7 @@ members = [
     "packages/core/style",
     "packages/core/hot-reload",
     "packages/core/view-syntax",
+    "packages/core/view-macros",
     "packages/core/view",
     "packages/core/app",
     "packages/core/dioxus-macros",
@@ -197,6 +198,7 @@ nativeview-reactive = { version = "0.1.0", path = "packages/core/reactive" }
 nativeview-style = { version = "0.1.0", path = "packages/core/style" }
 nativeview-hot-reload = { version = "0.1.0", path = "packages/core/hot-reload" }
 nativeview-view-syntax = { version = "0.1.0", path = "packages/core/view-syntax" }
+nativeview-view-macros = { version = "0.1.0", path = "packages/core/view-macros" }
 nativeview-view = { version = "0.1.0", path = "packages/core/view" }
 nativeview-app = { version = "0.1.0", path = "packages/core/app" }
 nativeview-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
