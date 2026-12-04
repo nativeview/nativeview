@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>01 · Contained Bubbly Liquid-Glass Reflow</title>
+<style>
+  :root {
+    --accent: #F97316;
+    --accent-soft: rgba(249, 115, 22, 0.14);
+    --accent-border: rgba(249, 115, 22, 0.42);
+    --accent-text: #FB923C;
+    --accent-glow: rgba(249, 115, 22, 0.24);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif);
+    color: var(--foreground, #E6EDF3);
+    background: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .title-group {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .num {
+    font-size: 11px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    color: var(--accent-text);
+  }
+
+  .title {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--foreground, #F0F6FC);
+  }
+
+  .palette-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--card, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  }
+
+  .pal-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #8B949E);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .pal-btn.active {
+    background: var(--secondary, rgba(255, 255, 255, 0.11));
+    color: var(--foreground, #F0F6FC);
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  .stage-card {
+    background: var(--card, #050608);
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+    border-radius: var(--radius, 12px);
+    overflow: hidden;
+  }
+
+  .canvas-wrap {
+    position: relative;
+    width: 100%;
+    height: 376px;
+    background: #040507;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .canvas-wrap:active { cursor: grabbing; }
+
+  #gl-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .hud-top {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .hud-pill {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10px;
+    font-weight: 500;
+    color: rgba(230, 237, 243, 0.72);
+    background: rgba(6, 8, 12, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  .hud-pill strong {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .hud-bottom {
+    position: absolute;
+    bottom: 12px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: rgba(244, 247, 252, 0.92);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  .brand-sub {
+    font-size: 10px;
+    font-weight: 400;
+    color: rgba(155, 163, 175, 0.68);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+
+  .controls-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    background: var(--card, rgba(255, 255, 255, 0.03));
+    border-top: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  }
+
+  .btn-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .action-btn {
+    border: 1px solid var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .action-btn:hover { background: var(--accent-glow); }
+  .action-btn:active { transform: scale(0.96); }
+
+  .action-btn.ghost {
+    border-color: var(--border, rgba(255, 255, 255, 0.12));
+    background: var(--secondary, rgba(255, 255, 255, 0.05));
+    color: var(--foreground, #E6EDF3);
+    font-weight: 500;
+  }
+
+  .action-btn.ghost.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .status-readout {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.5px;
+    color: var(--muted-foreground, #8B949E);
+  }
+
+  .fallback-msg {
+    display: none;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    color: #9BA3AF;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="title-group">
+      <span class="num">01</span>
+      <div class="title">Contained Bubbly Liquid-Glass Reflow</div>
+    </div>
+    <div class="palette-switcher" role="group" aria-label="Accent color">
+      <button class="pal-btn active" data-pal="copper" type="button">
+        <span class="dot" style="background:#EA580C"></span>Copper
+      </button>
+      <button class="pal-btn" data-pal="sapphire" type="button">
+        <span class="dot" style="background:#3B82F6"></span>Sapphire
+      </button>
+      <button class="pal-btn" data-pal="emerald" type="button">
+        <span class="dot" style="background:#10B981"></span>Emerald
+      </button>
+      <button class="pal-btn" data-pal="mono" type="button">
+        <span class="dot" style="background:#94A3B8"></span>Obsidian
+      </button>
+    </div>
+  </div>
+
+  <div class="stage-card">
+    <div class="canvas-wrap" id="canvas-wrap" title="Hover any tile to flex · Click any tile to expand strictly inside the logo frame · Click again to bubble back">
+      <canvas id="gl-canvas"></canvas>
+      <div class="fallback-msg" id="fallback-msg">WebGL2 is unavailable in this renderer.</div>
+
+      <div class="hud-top">
+        <span class="hud-pill"><strong>Contained Reflow</strong> · Locked Logo Bounds · Bubbly Glass</span>
+        <span class="hud-pill" id="hud-right">Hover to flex · Click tile · Drag to orbit</span>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="brand-lockup">
+          <span>native-view</span>
+          <span class="brand-sub" id="hud-active">1 ABI · 2 Layout · 3 Targets</span>
+        </div>
+        <span class="hud-pill" id="hud-state">1 · 2 · 3 Grid</span>
+      </div>
+    </div>
+
+    <div class="controls-bar">
+      <div class="btn-group">
+        <button class="action-btn" id="btn-expand" type="button">Expand ABI Tile</button>
+        <button class="action-btn ghost" id="btn-tour" type="button">Play Fluid Demo</button>
+        <button class="action-btn ghost" id="btn-stack" type="button">3D Glass Stack</button>
+      </div>
+      <span class="status-readout" id="status-readout">Click any tile to expand inside logo bounds</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  const palettes = {
+    copper:   { rgb: [0.96, 0.24, 0.02], hex: '#F97316', soft: 'rgba(249, 115, 22, 0.14)', border: 'rgba(234, 88, 12, 0.42)', textDark: '#FB923C', textLight: '#C2410C', glow: 'rgba(249, 115, 22, 0.24)' },
+    sapphire: { rgb: [0.05, 0.24, 0.96], hex: '#3B82F6', soft: 'rgba(59, 130, 246, 0.14)', border: 'rgba(37, 99, 235, 0.42)', textDark: '#60A5FA', textLight: '#1D4ED8', glow: 'rgba(59, 130, 246, 0.24)' },
+    emerald:  { rgb: [0.01, 0.56, 0.28], hex: '#10B981', soft: 'rgba(16, 185, 129, 0.14)', border: 'rgba(5, 150, 105, 0.42)', textDark: '#34D399', textLight: '#047857', glow: 'rgba(16, 185, 129, 0.24)' },
+    mono:     { rgb: [0.48, 0.54, 0.66], hex: '#94A3B8', soft: 'rgba(148, 163, 184, 0.16)', border: 'rgba(148, 163, 184, 0.38)', textDark: '#CBD5E1', textLight: '#334155', glow: 'rgba(148, 163, 184, 0.24)' }
+  };
+  let curAccent = palettes.copper.rgb.slice();
+
+  function applyPalette(key) {
+    const p = palettes[key] || palettes.copper;
+    curAccent = p.rgb.slice();
+    const r = document.documentElement.style;
+    r.setProperty('--accent', p.hex);
+    r.setProperty('--accent-soft', p.soft);
+    r.setProperty('--accent-border', p.border);
+    r.setProperty('--accent-text', isLight ? p.textLight : p.textDark);
+    r.setProperty('--accent-glow', p.glow);
+    document.querySelectorAll('.pal-btn').forEach(b => b.classList.toggle('active', b.dataset.pal === key));
+  }
+  document.querySelectorAll('.pal-btn').forEach(b => b.addEventListener('click', () => applyPalette(b.dataset.pal)));
+  applyPalette('copper');
+
+  const canvas = document.getElementById('gl-canvas');
+  const wrap = document.getElementById('canvas-wrap');
+  const statusEl = document.getElementById('status-readout');
+  const hudRight = document.getElementById('hud-right');
+  const hudActive = document.getElementById('hud-active');
+  const hudState = document.getElementById('hud-state');
+  const btnExpand = document.getElementById('btn-expand');
+  const btnTour = document.getElementById('btn-tour');
+  const btnStack = document.getElementById('btn-stack');
+
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) {
+    document.getElementById('fallback-msg').style.display = 'flex';
+    return;
+  }
+
+  const VS = `#version 300 es
+  in vec2 a_pos;
+  void main() {
+    gl_Position = vec4(a_pos, 0.0, 1.0);
+  }`;
+
+  const FS = `#version 300 es
+  precision highp float;
+
+  out vec4 outColor;
+
+  uniform vec2 u_res;
+  uniform vec2 u_rot;
+  uniform vec2 u_mouse;
+  uniform vec3 u_accent;
+  uniform float u_k;        // Dynamic Liquid Glass surface-tension smin during bubbly transitions
+  uniform vec4 u_pos[6];    // cx, cy, cz, focusGlow
+  uniform vec4 u_ext[6];    // hx, hy, hz, copperAmount
+  uniform vec4 u_meta[6];   // rx, bevel, activeWeight, unused
+
+  vec3 smin3(vec3 a, vec3 b, float k) {
+    if (k < 0.001) return a.x < b.x ? a : b;
+    float h = clamp(0.5 + 0.5 * (b.x - a.x) / k, 0.0, 1.0);
+    float d = mix(b.x, a.x, h) - k * h * (1.0 - h);
+    float c = mix(b.y, a.y, h);
+    float f = mix(b.z, a.z, h);
+    return vec3(d, c, f);
+  }
+
+  float sdGlassPill(vec3 p, vec3 b, float rx, float bevel) {
+    float r = min(rx, min(b.x, b.y));
+    float bv = min(bevel, min(b.z, min(b.x, b.y)));
+    vec2 q2 = abs(p.xy) - b.xy + r;
+    float d2 = length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - r;
+    vec2 w = vec2(d2, abs(p.z) - b.z) + bv;
+    return length(max(w, 0.0)) + min(max(w.x, w.y), 0.0) - bv;
+  }
+
+  vec3 map(vec3 p) {
+    vec3 res = vec3(1e5, 0.0, 0.0);
+    bool first = true;
+    for (int i = 0; i < 6; i++) {
+      vec3 b = u_ext[i].xyz;
+      // Physically shrunk below 0.5px -> skipped completely for 100% spotless single-sheet end state!
+      if (b.x < 0.004 || b.y < 0.004 || b.z < 0.002) continue;
+      float d = sdGlassPill(p - u_pos[i].xyz, b, u_meta[i].x, u_meta[i].y);
+      vec3 cand = vec3(d, u_ext[i].w, u_pos[i].w);
+      if (first) {
+        res = cand;
+        first = false;
+      } else {
+        float minDim = min(b.x, b.y);
+        float localK = u_k * smoothstep(0.006, 0.06, minDim);
+        res = smin3(res, cand, localK);
+      }
+    }
+    return res;
+  }
+
+  vec3 calcNormal(vec3 p) {
+    const float h = 0.00085;
+    const vec2 k = vec2(1.0, -1.0);
+    return normalize(
+      k.xyy * map(p + k.xyy * h).x +
+      k.yyx * map(p + k.yyx * h).x +
+      k.yxy * map(p + k.yxy * h).x +
+      k.xxx * map(p + k.xxx * h).x
+    );
+  }
+
+  mat2 rot2(float a) {
+    float c = cos(a), s = sin(a);
+    return mat2(c, -s, s, c);
+  }
+
+  vec3 sampleBackdrop(vec2 p, vec3 accent, vec2 lightXY) {
+    vec3 col = vec3(0.0035, 0.0045, 0.008);
+
+    float cell = 0.16;
+    vec2 gp = abs(fract(p / cell - 0.5) - 0.5) * cell;
+    float line = 1.0 - smoothstep(0.001, 0.003, min(gp.x, gp.y));
+    float dots = 1.0 - smoothstep(0.0035, 0.0085, length(gp));
+
+    float vignette = exp(-dot(p, p) * 0.48);
+    float cursorLift = exp(-length(p - lightXY * vec2(1.05, -0.82)) * 1.4);
+    col += vec3(0.055, 0.072, 0.112) * line * vignette * (0.28 + 0.72 * cursorLift);
+    col += vec3(0.16, 0.21, 0.31) * dots * vignette * (0.35 + 0.85 * cursorLift);
+
+    vec2 causticPos = vec2(lightXY.x * 0.34, 0.42 - lightXY.y * 0.16);
+    float glowMain = exp(-length((p - causticPos) * vec2(0.85, 1.3)) * 2.1);
+    col += accent * glowMain * 0.36;
+
+    float glowCool = exp(-length(p - vec2(0.66, -0.58)) * 1.85);
+    col += vec3(0.04, 0.16, 0.42) * glowCool * 0.22;
+
+    return col;
+  }
+
+  vec3 sampleStudioRefl(vec3 r, vec2 mouseLight, vec3 accent) {
+    vec3 barDir = normalize(vec3(mouseLight.x * 0.78 + 0.2, -mouseLight.y * 0.55 + 0.68, 0.65));
+    float bar = pow(max(dot(r, barDir), 0.0), 46.0);
+    vec3 rimDir = normalize(vec3(-0.78, 0.42, 0.46));
+    float rim = pow(max(dot(r, rimDir), 0.0), 30.0);
+    vec3 lowDir = normalize(vec3(0.28, -0.75, 0.55));
+    float low = pow(max(dot(r, lowDir), 0.0), 16.0);
+    return vec3(1.55, 1.60, 1.72) * bar + vec3(0.55, 0.72, 1.0) * rim * 0.65 + accent * low * 0.52;
+  }
+
+  vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  }
+
+  void main() {
+    vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
+
+    vec3 ro = vec3(0.0, 0.0, 3.05);
+    vec3 rd = normalize(vec3(uv, -1.85));
+
+    vec3 roR = ro;
+    vec3 rdR = rd;
+    roR.yz *= rot2(u_rot.y);
+    rdR.yz *= rot2(u_rot.y);
+    roR.xz *= rot2(u_rot.x);
+    rdR.xz *= rot2(u_rot.x);
+
+    float tBg = (-0.75 - roR.z) / rdR.z;
+    vec2 bgPlaneXY = (roR + rdR * tBg).xy;
+    vec3 col = sampleBackdrop(bgPlaneXY, u_accent, u_mouse);
+
+    float t = 0.0;
+    vec3 hitInfo = vec3(0.0);
+    bool hit = false;
+    for (int i = 0; i < 88; i++) {
+      vec3 p = roR + rdR * t;
+      vec3 h = map(p);
+      if (h.x < 0.00045) {
+        hit = true;
+        hitInfo = h;
+        break;
+      }
+      t += h.x * 0.86;
+      if (t > 6.0) break;
+    }
+
+    if (hit) {
+      vec3 p = roR + rdR * t;
+      vec3 n = calcNormal(p);
+      vec3 v = -rdR;
+      float ndv = max(dot(n, v), 0.0);
+      float cop = hitInfo.y;
+      float foc = hitInfo.z;
+
+      vec3 refrR = refract(rdR, n, 1.0 / 1.46);
+      vec3 refrG = refract(rdR, n, 1.0 / 1.50);
+      vec3 refrB = refract(rdR, n, 1.0 / 1.54);
+
+      float dPlane = (-0.75 - p.z);
+      vec2 uvR = p.xy + refrR.xy * (dPlane / min(-0.15, refrR.z)) * 1.16;
+      vec2 uvG = p.xy + refrG.xy * (dPlane / min(-0.15, refrG.z)) * 1.16;
+      vec2 uvB = p.xy + refrB.xy * (dPlane / min(-0.15, refrB.z)) * 1.16;
+
+      vec3 refracted;
+      refracted.r = sampleBackdrop(uvR, u_accent, u_mouse).r;
+      refracted.g = sampleBackdrop(uvG, u_accent, u_mouse).g;
+      refracted.b = sampleBackdrop(uvB, u_accent, u_mouse).b;
+      refracted *= 1.38;
+
+      float bevelMask = smoothstep(0.16, 0.88, 1.0 - abs(n.z));
+      vec3 obsidianTint = vec3(0.020, 0.026, 0.042);
+      vec3 copperTint   = u_accent * 0.74 + vec3(0.05, 0.015, 0.0);
+
+      vec3 glassBody = mix(
+        refracted * vec3(0.76, 0.84, 0.98) + obsidianTint * (0.40 + 0.62 * bevelMask),
+        refracted * (vec3(0.30) + u_accent * 1.22) + copperTint * (0.46 + 0.68 * bevelMask),
+        cop
+      );
+
+      float fresnel = pow(1.0 - ndv, 3.8);
+      vec3 refl = reflect(rdR, n);
+      vec3 studioSpec = sampleStudioRefl(refl, u_mouse, u_accent);
+
+      vec3 keyDir = normalize(vec3(u_mouse.x * 1.65, -u_mouse.y * 1.35 + 0.45, 1.35));
+      vec3 halfV = normalize(keyDir + v);
+      float specTight = pow(max(dot(n, halfV), 0.0), 170.0) * 2.25;
+      float specSheen = pow(max(dot(n, halfV), 0.0), 24.0) * 0.22;
+
+      vec3 rimColor = mix(vec3(0.76, 0.86, 1.0), mix(vec3(1.0, 0.82, 0.62), u_accent * 2.2, 0.55), cop);
+      vec3 rimLight = rimColor * (fresnel * (0.85 + 0.55 * foc) + bevelMask * (0.34 + 0.36 * foc));
+
+      float topBevel = max(n.y, 0.0) * bevelMask * (1.0 - cop);
+      float distToR1 = max(0.15, abs(u_pos[0].y - p.y));
+      vec3 copperCaustic = u_accent * topBevel * exp(-distToR1 * 1.65) * 1.15 * u_meta[0].z;
+
+      col = glassBody
+          + studioSpec * (0.14 + 0.86 * fresnel)
+          + vec3(1.0, 0.98, 0.96) * (specTight + specSheen * (0.4 + 0.6 * bevelMask))
+          + rimLight
+          + copperCaustic;
+    }
+
+    col = aces(col);
+    col = pow(col, vec3(1.0 / 2.2));
+    outColor = vec4(col, 1.0);
+  }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const locPos = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+  const U = {
+    res:    gl.getUniformLocation(prog, 'u_res'),
+    rot:    gl.getUniformLocation(prog, 'u_rot'),
+    mouse:  gl.getUniformLocation(prog, 'u_mouse'),
+    accent: gl.getUniformLocation(prog, 'u_accent'),
+    k:      gl.getUniformLocation(prog, 'u_k'),
+    pos:    gl.getUniformLocation(prog, 'u_pos'),
+    ext:    gl.getUniformLocation(prog, 'u_ext'),
+    meta:   gl.getUniformLocation(prog, 'u_meta')
+  };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(wrap.clientWidth * dpr));
+    const h = Math.max(1, Math.floor(wrap.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // =========================================================================
+  // SACRED LOCKED LOGO BOUNDING BOX: NOTHING EVER EXCEEDS [xL..xR] x [yB..yT]!
+  // All 6 tiles partition this exact rectangle via bubbly Apple flex springs!
+  // =========================================================================
+  const TOTAL_W = 1.42;
+  const TOTAL_H = 1.18;
+  const GAP_Y   = 0.125;
+  const GAP_X   = 0.132;
+  const HZ      = 0.036;
+  const BEVEL   = 0.017;
+  const R_OUT   = 0.095;
+  const R_HERO  = 0.115;
+
+  const xL = -TOTAL_W * 0.5, xR = TOTAL_W * 0.5;
+  const yB = -TOTAL_H * 0.5, yT = TOTAL_H * 0.5;
+
+  const PANE_LABELS = [
+    '1 · NodeStore ABI',
+    '2a · Taffy Native Layout',
+    '2b · Browser CSS Layout',
+    '3a · Native OS Views',
+    '3b · GPU Skia Canvas',
+    '3c · Web DOM + WASM'
+  ];
+
+  function makeSpring(v) { return { v, vel: 0, t: v }; }
+
+  // Exact 1·2·3 flex rects strictly inside [xL..xR] x [yB..yT]
+  function computeGridRects(hIdx) {
+    const rW = hIdx === 0 ? [0.42, 0.29, 0.29]
+             : (hIdx === 1 || hIdx === 2) ? [0.29, 0.42, 0.29]
+             : (hIdx >= 3) ? [0.29, 0.29, 0.42]
+             : [1/3, 1/3, 1/3];
+    const c2W = hIdx === 1 ? [0.63, 0.37] : hIdx === 2 ? [0.37, 0.63] : [0.5, 0.5];
+    const c3W = hIdx === 3 ? [0.48, 0.28, 0.24]
+              : hIdx === 4 ? [0.26, 0.48, 0.26]
+              : hIdx === 5 ? [0.24, 0.28, 0.48]
+              : [1/3, 1/3, 1/3];
+
+    const availH = TOTAL_H - 2 * GAP_Y;
+    const y1Top = yT,            y1Bot = y1Top - availH * rW[0];
+    const y2Top = y1Bot - GAP_Y, y2Bot = y2Top - availH * rW[1];
+    const y3Top = y2Bot - GAP_Y, y3Bot = yB;
+
+    const availW2 = TOTAL_W - GAP_X;
+    const x2aR = xL + availW2 * c2W[0], x2bL = x2aR + GAP_X;
+
+    const availW3 = TOTAL_W - 2 * GAP_X;
+    const x3aR = xL + availW3 * c3W[0], x3bL = x3aR + GAP_X;
+    const x3bR = x3bL + availW3 * c3W[1], x3cL = x3bR + GAP_X;
+
+    return [
+      { x0: xL,   x1: xR,   y0: y1Bot, y1: y1Top },
+      { x0: xL,   x1: x2aR, y0: y2Bot, y1: y2Top },
+      { x0: x2bL, x1: xR,   y0: y2Bot, y1: y2Top },
+      { x0: xL,   x1: x3aR, y0: y3Bot, y1: y3Top },
+      { x0: x3bL, x1: x3bR, y0: y3Bot, y1: y3Top },
+      { x0: x3cL, x1: xR,   y0: y3Bot, y1: y3Top }
+    ];
+  }
+
+  const REST_RECTS = computeGridRects(-1);
+  const focS = Array.from({ length: 6 }, () => makeSpring(0));
+  const zS   = Array.from({ length: 6 }, () => makeSpring(0));
+  const liquidK = makeSpring(0.0);
+
+  // Direct single-stage iOS ProMotion springs per tile (instant initial acceleration, ZERO cascaded lag!)
+  const tileSprings = REST_RECTS.map((r, i) => ({
+    cx: makeSpring((r.x0 + r.x1) * 0.5),
+    cy: makeSpring((r.y0 + r.y1) * 0.5),
+    hx: makeSpring((r.x1 - r.x0) * 0.5),
+    hy: makeSpring((r.y1 - r.y0) * 0.5),
+    kMul: 0.96 + (i % 3) * 0.045
+  }));
+
+  const cam   = { yaw: -0.10, pitch: 0.06, vy: 0, vp: 0, ty: -0.10, tp: 0.06 };
+  const mouse = { x: 0.25, y: -0.20, tx: 0.25, ty: -0.20, inside: false };
+  const stack = { val: 0, vel: 0, target: 0 };
+
+  let hoveredIdx = -1;
+  let pressedIdx = -1;
+  let expandedIdx = -1;
+  let liveRects = [];
+
+  let dragging = false, dragMoved = false;
+  let dragStart = { x: 0, y: 0, yaw: 0, pitch: 0 };
+  let orbitOffset = { yaw: 0, pitch: 0 };
+  let tourActive = false;
+  let tourTimers = [];
+
+  function stepSpring(s, k, d, dt) {
+    const f = (s.t - s.v) * k;
+    s.vel = (s.vel + f * dt) * Math.exp(-d * dt);
+    s.v += s.vel * dt;
+  }
+  function stepScalar(v, vel, t, k, d, dt) {
+    const f = (t - v) * k;
+    vel = (vel + f * dt) * Math.exp(-d * dt);
+    return [v + vel * dt, vel];
+  }
+  function clamp01(t) { return Math.max(0, Math.min(1, t)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function smoothstep(a, b, x) { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+
+  function pulseLiquid(peak) {
+    liquidK.v = Math.max(liquidK.v, peak * 0.6);
+    liquidK.vel += peak * 3.8;
+    liquidK.t = 0.0;
+  }
+
+  function updateTargets(impulse = null) {
+    if (expandedIdx >= 0) {
+      const k = expandedIdx;
+      const rowK = k === 0 ? 0 : k <= 2 ? 1 : 2;
+      const heroR = REST_RECTS[k];
+      const hCx = (heroR.x0 + heroR.x1) * 0.5;
+      const hCy = (heroR.y0 + heroR.y1) * 0.5;
+
+      for (let i = 0; i < 6; i++) {
+        const ts = tileSprings[i];
+        if (i === k) {
+          // Instant single-stage spring target -> full explosive initial Apple acceleration from hovered rect!
+          ts.cx.t = 0.0;
+          ts.cy.t = 0.0;
+          ts.hx.t = TOTAL_W * 0.5;
+          ts.hy.t = TOTAL_H * 0.5;
+          focS[i].t = 0.22;
+          zS[i].t = 0.032;
+        } else {
+          // Target tucked strictly INSIDE the nearest inner border of the logo box -> beads & shrinks in place!
+          const r = REST_RECTS[i];
+          const rRow = i === 0 ? 0 : i <= 2 ? 1 : 2;
+          let tCx = (r.x0 + r.x1) * 0.5;
+          let tCy = (r.y0 + r.y1) * 0.5;
+          const pad = 0.045;
+          if (rRow < rowK) {
+            tCy = yT - pad;
+          } else if (rRow > rowK) {
+            tCy = yB + pad;
+          } else {
+            // Same row as hero -> tuck strictly inside left or right border of logo box!
+            tCx = tCx < hCx ? (xL + pad) : (xR - pad);
+          }
+          ts.cx.t = tCx;
+          ts.cy.t = tCy;
+          ts.hx.t = 0.0;
+          ts.hy.t = 0.0;
+          focS[i].t = 0.0;
+          zS[i].t = -0.02;
+        }
+      }
+
+      if (impulse === 'expand') {
+        pulseLiquid(0.068);
+        zS[k].vel += 0.65;
+        cam.vy += hCx * 0.45;
+        cam.vp -= hCy * 0.35;
+      }
+
+      hudState.textContent = `Expanded · Tile ${k + 1}`;
+      hudActive.textContent = PANE_LABELS[k];
+      btnExpand.textContent = 'Restore 1·2·3';
+      btnExpand.classList.add('active');
+      statusEl.textContent = `Expanded ${PANE_LABELS[k]} · click to bubble back into 1·2·3`;
+      return;
+    }
+
+    // 1 · 2 · 3 Grid mode: instant single-stage spring targets -> snappy, bouncy iOS feel!
+    const rects = computeGridRects(hoveredIdx);
+    for (let i = 0; i < 6; i++) {
+      const ts = tileSprings[i];
+      const r = rects[i];
+      const isHov = i === hoveredIdx;
+      const isPr  = i === pressedIdx;
+      const inset = isPr ? 0.015 : 0.0;
+
+      ts.cx.t = (r.x0 + r.x1) * 0.5;
+      ts.cy.t = (r.y0 + r.y1) * 0.5;
+      ts.hx.t = (r.x1 - r.x0) * 0.5 - inset;
+      ts.hy.t = (r.y1 - r.y0) * 0.5 - inset;
+
+      const tierZ = i === 0 ? -0.22 : i <= 2 ? 0.0 : 0.22;
+      focS[i].t = isHov ? 1.0 : 0.0;
+      zS[i].t   = tierZ * stack.target + (isPr ? -0.022 : isHov ? 0.052 : 0.0);
+    }
+
+    if (impulse === 'restore') {
+      pulseLiquid(0.075);
+    }
+
+    hudState.textContent = '1 · 2 · 3 Grid';
+    hudActive.textContent = hoveredIdx >= 0 ? PANE_LABELS[hoveredIdx] : '1 ABI · 2 Layout · 3 Targets';
+    btnExpand.textContent = hoveredIdx >= 0 ? `Expand ${PANE_LABELS[hoveredIdx].split('·')[0].trim()}` : 'Expand ABI Tile';
+    btnExpand.classList.remove('active');
+    if (!tourActive) {
+      statusEl.textContent = hoveredIdx >= 0
+        ? `Hovering ${PANE_LABELS[hoveredIdx]} · click to expand inside logo frame`
+        : 'Click any tile to expand inside logo bounds';
+    }
+  }
+
+  function stopTour() {
+    tourActive = false;
+    tourTimers.forEach(clearTimeout);
+    tourTimers = [];
+    btnTour.classList.remove('active');
+    btnTour.textContent = 'Play Fluid Demo';
+  }
+
+  function expandTile(idx) {
+    if (stack.target > 0.5) {
+      stack.target = 0;
+      btnStack.classList.remove('active');
+    }
+    expandedIdx = idx;
+    hoveredIdx = -1;
+    pressedIdx = -1;
+    updateTargets('expand');
+  }
+
+  function restoreGrid() {
+    expandedIdx = -1;
+    pressedIdx = -1;
+    updateTargets('restore');
+  }
+
+  function hitTest(clientX, clientY) {
+    const r = wrap.getBoundingClientRect();
+    const nx = ((clientX - r.left) / r.width) * 2 - 1;
+    const ny = ((clientY - r.top) / r.height) * 2 - 1;
+    const aspect = r.width / r.height;
+    const wx = nx * aspect * (3.05 / 1.85) * 0.5;
+    const wy = -ny * (3.05 / 1.85) * 0.5;
+    for (let i = 0; i < liveRects.length; i++) {
+      const rc = liveRects[i];
+      if (!rc || rc.x1 - rc.x0 < 0.04 || rc.y1 - rc.y0 < 0.04) continue;
+      if (wx >= rc.x0 - 0.025 && wx <= rc.x1 + 0.025 && wy >= rc.y0 - 0.025 && wy <= rc.y1 + 0.025) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  wrap.addEventListener('pointerdown', (e) => {
+    stopTour();
+    dragging = true;
+    dragMoved = false;
+    wrap.setPointerCapture(e.pointerId);
+    dragStart = { x: e.clientX, y: e.clientY, yaw: orbitOffset.yaw, pitch: orbitOffset.pitch };
+
+    if (expandedIdx < 0) {
+      const h = hitTest(e.clientX, e.clientY);
+      if (h >= 0) {
+        pressedIdx = h;
+        hoveredIdx = h;
+        updateTargets();
+      }
+    } else {
+      zS[expandedIdx].t = 0.0;
+    }
+  });
+
+  wrap.addEventListener('pointermove', (e) => {
+    const r = wrap.getBoundingClientRect();
+    const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    const ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+    mouse.tx = nx;
+    mouse.ty = ny;
+    mouse.inside = true;
+
+    if (dragging) {
+      const dx = e.clientX - dragStart.x;
+      const dy = e.clientY - dragStart.y;
+      if (Math.hypot(dx, dy) > 5) {
+        dragMoved = true;
+        if (pressedIdx >= 0) { pressedIdx = -1; updateTargets(); }
+      }
+      orbitOffset.yaw   = Math.max(-0.95, Math.min(0.95, dragStart.yaw - dx * 0.0075));
+      orbitOffset.pitch = Math.max(-0.65, Math.min(0.65, dragStart.pitch - dy * 0.0065));
+      hudRight.textContent = `Orbit · ${(orbitOffset.yaw * 57.3).toFixed(0)}°`;
+      return;
+    }
+
+    if (expandedIdx >= 0 || tourActive) return;
+
+    const h = hitTest(e.clientX, e.clientY);
+    if (h !== hoveredIdx) {
+      hoveredIdx = h;
+      updateTargets();
+    }
+  });
+
+  wrap.addEventListener('pointerup', (e) => {
+    const wasClick = dragging && !dragMoved;
+    dragging = false;
+
+    if (wasClick) {
+      if (expandedIdx >= 0) {
+        restoreGrid();
+      } else {
+        const h = pressedIdx >= 0 ? pressedIdx : hitTest(e.clientX, e.clientY);
+        if (h >= 0) expandTile(h);
+        else { pressedIdx = -1; updateTargets(); }
+      }
+    } else {
+      pressedIdx = -1;
+      orbitOffset.yaw = 0;
+      orbitOffset.pitch = 0;
+      if (expandedIdx >= 0) zS[expandedIdx].t = 0.032;
+      else updateTargets();
+      hudRight.textContent = stack.target > 0.5 ? '3D Glass Stack active' : 'Hover to flex · Click tile · Drag to orbit';
+    }
+  });
+
+  wrap.addEventListener('pointerleave', () => {
+    mouse.inside = false;
+    mouse.tx = 0.25;
+    mouse.ty = -0.20;
+    if (expandedIdx < 0 && !tourActive) {
+      hoveredIdx = -1;
+      pressedIdx = -1;
+      updateTargets();
+    }
+  });
+
+  btnExpand.addEventListener('click', () => {
+    stopTour();
+    if (expandedIdx >= 0) restoreGrid();
+    else expandTile(0);
+  });
+
+  btnTour.addEventListener('click', () => {
+    if (tourActive) { stopTour(); restoreGrid(); return; }
+    tourActive = true;
+    btnTour.classList.add('active');
+    btnTour.textContent = 'Stop Demo';
+    const seq = [
+      [0,    () => { hoveredIdx = 0; updateTargets(); }],
+      [380,  () => expandTile(0)],
+      [1550, () => restoreGrid()],
+      [2550, () => { hoveredIdx = 4; updateTargets(); }],
+      [2950, () => expandTile(4)],
+      [4100, () => restoreGrid()],
+      [5100, () => { hoveredIdx = 1; updateTargets(); }],
+      [5500, () => expandTile(1)],
+      [6650, () => { restoreGrid(); stopTour(); }]
+    ];
+    seq.forEach(([ms, fn]) => tourTimers.push(setTimeout(fn, ms)));
+  });
+
+  btnStack.addEventListener('click', () => {
+    stopTour();
+    const next = stack.target > 0.5 ? 0 : 1;
+    stack.target = next;
+    btnStack.classList.toggle('active', next > 0.5);
+    if (next > 0.5 && expandedIdx >= 0) restoreGrid();
+    else updateTargets();
+    hudRight.textContent = next > 0.5 ? '3D Glass Stack active' : 'Hover to flex · Click tile · Drag to orbit';
+  });
+
+  const posArr  = new Float32Array(24);
+  const extArr  = new Float32Array(24);
+  const metaArr = new Float32Array(24);
+
+  // Direct single-stage iOS ProMotion spring stepper (response ~0.34s, ζ ≈ 0.60 -> fast snap + playful bounce!)
+  function stepAndWriteTile(idx, dt) {
+    const ts = tileSprings[idx];
+    const collapsing = expandedIdx >= 0 && idx !== expandedIdx;
+    const isHero = idx === expandedIdx;
+
+    // Fast, crisp single-stage Apple springs (zero sluggish 2-stage lag!)
+    const kPos = (isHero ? 345 : 325) * ts.kMul;
+    const dPos = isHero ? 22.4 : 21.8;
+    stepSpring(ts.cx, kPos, dPos, dt);
+    stepSpring(ts.cy, kPos, dPos, dt);
+
+    const kExt = collapsing ? 380 : (isHero ? 345 : 330) * ts.kMul;
+    const dExt = collapsing ? 32.0 : (isHero ? 22.0 : 21.8);
+    stepSpring(ts.hx, kExt, dExt, dt);
+    stepSpring(ts.hy, kExt, dExt, dt);
+
+    if (collapsing) {
+      if (ts.hx.v < 0) { ts.hx.v = 0; ts.hx.vel = 0; }
+      if (ts.hy.v < 0) { ts.hy.v = 0; ts.hy.vel = 0; }
+    }
+
+    let hx = Math.max(0.0, ts.hx.v);
+    let hy = Math.max(0.0, ts.hy.v);
+    const cx = ts.cx.v;
+    const cy = ts.cy.v;
+
+    // Bubbly beading as a tile compresses thin (< 0.115) so it rounds into a crisp glass droplet!
+    const minor = Math.min(hx, hy);
+    const bead = smoothstep(0.0, 0.115, minor);
+    const maxAspect = lerp(1.35, 10.0, bead);
+    if (hx > hy * maxAspect) hx = hy * maxAspect;
+    if (hy > hx * maxAspect) hy = hx * maxAspect;
+
+    liveRects[idx] = { x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy };
+
+    const fullness = smoothstep(0.0, 0.055, minor);
+    const hz = HZ * (0.35 + 0.65 * fullness) * smoothstep(0.0, 0.025, minor);
+
+    const isHeroFull = isHero && minor > 0.4;
+    const restR = isHeroFull ? R_HERO : R_OUT;
+    const rx = lerp(minor, restR, bead);
+    const bv = BEVEL * smoothstep(0.0, 0.045, minor);
+
+    const o = idx * 4;
+    posArr[o]   = cx;
+    posArr[o+1] = cy;
+    posArr[o+2] = zS[idx].v;
+    posArr[o+3] = clamp01(focS[idx].v);
+
+    extArr[o]   = hx;
+    extArr[o+1] = hy;
+    extArr[o+2] = hz;
+    extArr[o+3] = idx === 0 ? 1.0 : 0.0;
+
+    metaArr[o]   = rx;
+    metaArr[o+1] = bv;
+    metaArr[o+2] = fullness;
+    metaArr[o+3] = 0;
+  }
+
+  let lastTs = performance.now();
+  function render(now) {
+    const dt = Math.min(0.032, (now - lastTs) / 1000);
+    lastTs = now;
+    resize();
+
+    [stack.val, stack.vel] = stepScalar(stack.val, stack.vel, stack.target, 160, 16, dt);
+    stepSpring(liquidK, 42, 13.0, dt);
+    const kVal = Math.max(0.0, Math.min(0.085, liquidK.v));
+
+    mouse.x += (mouse.tx - mouse.x) * Math.min(1, dt * 11);
+    mouse.y += (mouse.ty - mouse.y) * Math.min(1, dt * 11);
+
+    const baseYaw   = lerp(-0.10, -0.50, stack.val);
+    const basePitch = lerp( 0.06,  0.22, stack.val);
+    const curYaw    = mouse.inside && !dragging ? -mouse.x * 0.21 : Math.sin(now * 0.00045) * 0.035;
+    const curPitch  = mouse.inside && !dragging ? -mouse.y * 0.14 : Math.cos(now * 0.00038) * 0.022;
+
+    cam.ty = baseYaw + curYaw + orbitOffset.yaw;
+    cam.tp = basePitch + curPitch + orbitOffset.pitch;
+    [cam.yaw, cam.vy]   = stepScalar(cam.yaw, cam.vy, cam.ty, 145, 14.5, dt);
+    [cam.pitch, cam.vp] = stepScalar(cam.pitch, cam.vp, cam.tp, 145, 14.5, dt);
+
+    liveRects = [];
+    for (let i = 0; i < 6; i++) {
+      stepSpring(focS[i], 260, 24, dt);
+      stepSpring(zS[i], 280, 20.5, dt);
+      stepAndWriteTile(i, dt);
+    }
+
+    gl.uniform2f(U.res, canvas.width, canvas.height);
+    gl.uniform2f(U.rot, cam.yaw, cam.pitch);
+    gl.uniform2f(U.mouse, mouse.x, mouse.y);
+    gl.uniform3f(U.accent, curAccent[0], curAccent[1], curAccent[2]);
+    gl.uniform1f(U.k, kVal);
+    gl.uniform4fv(U.pos, posArr);
+    gl.uniform4fv(U.ext, extArr);
+    gl.uniform4fv(U.meta, metaArr);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    requestAnimationFrame(render);
+  }
+
+  render(performance.now());
+})();
+</script>
+</body>
+</html>
