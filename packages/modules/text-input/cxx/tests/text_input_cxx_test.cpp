@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include <nve/text_input/controlled_text.hpp>
 #include <nve/text_input/nve_text_input_tables.generated.h>
 #include <nve/text_input/text_input_hints.hpp>
+#include <nve/text_input/text_offsets.hpp>
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_tables.generated.h>
 
@@ -253,6 +255,21 @@ void test_dispatch_controlled_edit_all_outcomes() {
   assert(r.dispatched && !r.alive && !f.has_value());
 }
 
+void test_text_offsets() {
+  assert(format_numeric_value(42.5) == "42.5");
+  assert(format_numeric_value(std::numeric_limits<double>::quiet_NaN()).empty());
+  assert(format_numeric_value(std::numeric_limits<double>::infinity()).empty());
+  assert(sanitize_single_line("a\rb\nc\r\nd") == "abcd");
+  const std::string emoji_lf = "a\xF0\x9F\x98\x80\nb";
+  assert(utf16_offset_for_char_index(emoji_lf, 0u) == 0u);
+  assert(utf16_offset_for_char_index(emoji_lf, 1u) == 1u);
+  assert(utf16_offset_for_char_index(emoji_lf, 2u) == 3u);
+  assert(utf16_offset_for_char_index(emoji_lf, 3u) == 4u);
+  assert(crlf_utf16_offset_from_lf(emoji_lf, 4u) == 5u);
+  assert(lf_utf16_offset_from_crlf(emoji_lf, 5u) == 4u);
+  assert(lf_utf16_offset_from_crlf(emoji_lf, 4u) == 3u);
+}
+
 }  // namespace
 
 int main() {
@@ -261,6 +278,7 @@ int main() {
   test_controlled_text_sync_async_and_reentrancy();
   test_controlled_text_value_gen();
   test_dispatch_controlled_edit_all_outcomes();
+  test_text_offsets();
   std::puts("nve_text_input_cxx_test: ok");
   return 0;
 }

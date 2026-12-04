@@ -296,7 +296,6 @@ bool NveGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, 
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
   focused_node_id_ = 0u;
   pending_blur_id_ = 0u;
-  pending_compose_end_id_ = 0u;
   (void)pump();
   return true;
 }
@@ -305,7 +304,6 @@ bool NveGtkHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t a
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
   focused_node_id_ = 0u;
   pending_blur_id_ = 0u;
-  pending_compose_end_id_ = 0u;
   (void)pump();
   return true;
 }
@@ -344,6 +342,9 @@ void NveGtkHost::sync_views() {
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
       modal_focus_.update(tree_.top_layer(), focused_node_id_);
+      const uint32_t n = guard->reader().node_capacity();
+      focusable_facts_.resize(n);
+      for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;
@@ -384,11 +385,11 @@ void NveGtkHost::sync_views() {
   flush_css();
   update_live_paint_timer();
   syncing_ = false;
-  const uint32_t end_compose = std::exchange(pending_compose_end_id_, 0u);
+  auto post_actions = std::exchange(post_sync_actions_, {});
   const uint32_t blur_id = std::exchange(pending_blur_id_, 0u);
   const auto alive = alive_;
-  if (end_compose != 0u) {
-    (void)dispatch_composition(end_compose, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+  for (auto& fn : post_actions) {
+    if (fn) fn();
     if (!alive->load(std::memory_order_acquire)) return;
   }
   if (blur_id != 0u) {
@@ -409,13 +410,23 @@ bool NveGtkHost::dispatch(const NveEvent& ev) {
   return changed;
 }
 
-bool NveGtkHost::dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
+bool NveGtkHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
+                                           std::string_view text, uint32_t flags) {
   if (syncing_) return false;
   const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const bool changed = session_->dispatch_text(node_id, kind, text);
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
   if (!alive->load(std::memory_order_acquire)) return changed;
   sync_views();
   return changed;
+}
+
+void NveGtkHost::defer_post_sync(std::function<void()> fn) {
+  if (!fn) return;
+  if (syncing_) {
+    post_sync_actions_.push_back(std::move(fn));
+  } else {
+    fn();
+  }
 }
 
 bool NveGtkHost::simulate_press(uint32_t node_id, float x, float y) {
@@ -431,14 +442,6 @@ bool NveGtkHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32
   return changed;
 }
 
-bool NveGtkHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
-  return dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-}
-
-bool NveGtkHost::dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
-  return dispatch_text(node_id, kind, text);
-}
-
 bool NveGtkHost::dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code,
                               uint32_t flags, uint32_t key_code) {
   if (syncing_) return false;
@@ -447,10 +450,6 @@ bool NveGtkHost::dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::s
   if (!alive->load(std::memory_order_acquire)) return changed;
   sync_views();
   return changed;
-}
-
-bool NveGtkHost::dispatch_submit(uint32_t node_id, std::string_view text) {
-  return dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
 }
 
 bool NveGtkHost::dispatch_focus(uint32_t node_id, bool focused) {

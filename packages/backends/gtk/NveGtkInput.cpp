@@ -1,5 +1,5 @@
 // GTK4 keyboard dispatch (`GtkEventControllerKey`), Tab/Shift+Tab focus traversal, Enter/Space
-// activation, focus sync, and `GtkIMContext` preedit composition lifecycle.
+// activation, and focus sync.
 #include "NveGtkInternal.hpp"
 
 #include <gdk/gdkkeysyms.h>
@@ -15,16 +15,21 @@ namespace nve::gtk {
 
 namespace {
 
-void collect_tab_order(GtkWidget* container, std::vector<GtkNodeView*>& out) {
+bool is_view_focusable(const GtkNodeView& v, const std::vector<uint8_t>& facts) noexcept {
+  const uint32_t idx = host::node_index(v.id);
+  return v.focusable || (idx < facts.size() && facts[idx] != 0u);
+}
+
+void collect_tab_order(GtkWidget* container, const std::vector<uint8_t>& facts, std::vector<GtkNodeView*>& out) {
   for (GtkWidget* c = gtk_widget_get_first_child(container); c != nullptr; c = gtk_widget_get_next_sibling(c)) {
     if (!gtk_widget_get_visible(c)) continue;
     auto* v = static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(c), kViewKey));
     if (v != nullptr) {
       if (v->sem.disabled || v->sem.hidden) continue;
-      if (v->focusable && (!v->tab_index.has_value() || *v->tab_index >= 0)) out.push_back(v);
-      if (v->content != nullptr) collect_tab_order(v->content, out);
+      if (is_view_focusable(*v, facts) && (!v->tab_index.has_value() || *v->tab_index >= 0)) out.push_back(v);
+      if (v->content != nullptr) collect_tab_order(v->content, facts, out);
     } else {
-      collect_tab_order(c, out);
+      collect_tab_order(c, facts, out);
     }
   }
 }
@@ -193,218 +198,12 @@ MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state) {
   return out;
 }
 
-GtkIMContext* find_widget_im_context(GtkWidget* widget, WidgetKind kind) noexcept {
-  if (widget == nullptr) return nullptr;
-  GtkWidget* owner = widget;
-  if (kind == WidgetKind::Entry) {
-    if (GtkEditable* del = gtk_editable_get_delegate(GTK_EDITABLE(widget)); del != nullptr && GTK_IS_WIDGET(del)) {
-      owner = GTK_WIDGET(del);
-    }
-  }
-  GListModel* controllers = gtk_widget_observe_controllers(owner);
-  if (controllers == nullptr) return nullptr;
-  GtkIMContext* found = nullptr;
-  const guint n = g_list_model_get_n_items(controllers);
-  for (guint i = 0u; i < n; ++i) {
-    gpointer item = g_list_model_get_item(controllers, i);
-    if (item != nullptr) {
-      if (GTK_IS_EVENT_CONTROLLER_KEY(item)) {
-        if (GtkIMContext* im = gtk_event_controller_key_get_im_context(GTK_EVENT_CONTROLLER_KEY(item))) {
-          found = im;
-        }
-      }
-      g_object_unref(item);
-      if (found != nullptr) break;
-    }
-  }
-  g_object_unref(controllers);
-  return found;
-}
-
 }  // namespace gtk_internal
-
-// --- IME composition ---------------------------------------------------------------------------
-
-void NveGtkHost::on_im_preedit_start_cb(GtkIMContext*, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  v->host->on_im_preedit_start(*v);
-}
-
-void NveGtkHost::on_im_preedit_changed_cb(GtkIMContext*, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  v->host->on_im_preedit_changed(*v);
-}
-
-void NveGtkHost::on_im_preedit_end_cb(GtkIMContext*, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  v->host->on_im_preedit_end(*v);
-}
-
-void NveGtkHost::on_im_commit_cb(GtkIMContext*, const char* text, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  v->host->on_im_commit(*v, text);
-}
-
-void NveGtkHost::on_input_realize_cb(GtkWidget*, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  if (v->im_context == nullptr) v->host->attach_im_context(*v);
-}
-
-void NveGtkHost::attach_im_context(GtkNodeView& view) {
-  if (view.im_context != nullptr) return;
-  GtkIMContext* im = gtk_internal::find_widget_im_context(view.widget, view.kind);
-  if (im == nullptr) {
-    if (view.realize_handler == 0u) {
-      view.realize_handler =
-          g_signal_connect(view.widget, "realize", host::to_gcallback(&NveGtkHost::on_input_realize_cb), &view);
-    }
-    return;
-  }
-  if (view.realize_handler != 0u) {
-    g_signal_handler_disconnect(view.widget, view.realize_handler);
-    view.realize_handler = 0u;
-  }
-  view.im_context = GTK_IM_CONTEXT(g_object_ref(im));
-  g_signal_connect(view.im_context, "preedit-start", host::to_gcallback(&NveGtkHost::on_im_preedit_start_cb), &view);
-  g_signal_connect(view.im_context, "preedit-changed", host::to_gcallback(&NveGtkHost::on_im_preedit_changed_cb), &view);
-  g_signal_connect(view.im_context, "preedit-end", host::to_gcallback(&NveGtkHost::on_im_preedit_end_cb), &view);
-  g_signal_connect(view.im_context, "commit", host::to_gcallback(&NveGtkHost::on_im_commit_cb), &view);
-}
-
-void NveGtkHost::detach_im_context(GtkNodeView& view) {
-  if (view.realize_handler != 0u) {
-    g_signal_handler_disconnect(view.widget, view.realize_handler);
-    view.realize_handler = 0u;
-  }
-  if (view.im_context != nullptr) {
-    g_signal_handlers_disconnect_by_data(view.im_context, &view);
-    g_object_unref(view.im_context);
-    view.im_context = nullptr;
-  }
-  view.composing = false;
-  view.pending_change_after_compose = false;
-  view.preedit_ended_awaiting_commit = false;
-  view.preedit.clear();
-}
-
-void NveGtkHost::flush_pending_preedit_end(uint32_t node_id) {
-  GtkNodeView* const* found = tree_.find(node_id);
-  if (found == nullptr || *found == nullptr || !std::exchange((*found)->preedit_ended_awaiting_commit, false)) return;
-  const bool flush_edit = std::exchange((*found)->pending_change_after_compose, false);
-  const auto alive = alive_;
-  (void)dispatch_composition(node_id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-  if (!flush_edit || !alive->load(std::memory_order_acquire)) return;
-  if (GtkNodeView* const* cur = tree_.find(node_id); cur != nullptr && *cur != nullptr) {
-    edit_text(**cur);
-  }
-}
-
-void NveGtkHost::on_im_preedit_start(GtkNodeView& view) {
-  if (view.composing || view.sem.disabled || view.sem.read_only) return;
-  const uint32_t id = view.id;
-  const auto alive = alive_;
-  if (view.preedit_ended_awaiting_commit) {
-    flush_pending_preedit_end(id);
-    if (!alive->load(std::memory_order_acquire)) return;
-    GtkNodeView* const* found = tree_.find(id);
-    if (found == nullptr || *found == nullptr) return;
-    (*found)->composing = true;
-    (*found)->pending_change_after_compose = false;
-    (*found)->preedit.clear();
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    return;
-  }
-  view.composing = true;
-  view.pending_change_after_compose = false;
-  view.preedit.clear();
-  (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-}
-
-void NveGtkHost::on_im_preedit_changed(GtkNodeView& view) {
-  if (view.im_context == nullptr || view.sem.disabled || view.sem.read_only) return;
-  gchar* raw = nullptr;
-  gtk_im_context_get_preedit_string(view.im_context, &raw, nullptr, nullptr);
-  const std::string preedit = raw != nullptr ? raw : "";
-  g_free(raw);
-
-  const uint32_t id = view.id;
-  const auto alive = alive_;
-  if (!preedit.empty() && !view.composing) {
-    if (view.preedit_ended_awaiting_commit) {
-      flush_pending_preedit_end(id);
-      if (!alive->load(std::memory_order_acquire)) return;
-      GtkNodeView* const* found0 = tree_.find(id);
-      if (found0 == nullptr || *found0 == nullptr) return;
-      (*found0)->composing = true;
-      (*found0)->pending_change_after_compose = false;
-    } else {
-      view.composing = true;
-      view.pending_change_after_compose = false;
-    }
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    if (!alive->load(std::memory_order_acquire)) return;
-    GtkNodeView* const* found = tree_.find(id);
-    if (found == nullptr || *found == nullptr) return;
-    (*found)->preedit = preedit;
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit);
-    return;
-  }
-  if (view.composing) {
-    view.preedit = preedit;
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit);
-  }
-}
-
-void NveGtkHost::on_im_preedit_end(GtkNodeView& view) {
-  if (!view.composing) return;
-  // IBus / Wayland fire `preedit-end` synchronously right before `commit` on the same keypress.
-  // Defer emitting empty `COMPOSITION_END` (and any pending `TextChange`) to an idle tick or
-  // focus-leave/next-key so an immediately following `commit` emits `COMPOSITION_END(committed)`
-  // strictly before `TextChange` and app updates cannot clobber the widget mid-handoff.
-  const uint32_t id = view.id;
-  view.composing = false;
-  view.preedit_ended_awaiting_commit = true;
-  view.preedit.clear();
-  struct PendingCancel {
-    std::shared_ptr<std::atomic<bool>> alive;
-    NveGtkHost* host = nullptr;
-    uint32_t node_id = 0u;
-  };
-  auto* pending = new PendingCancel{alive_, this, id};
-  g_idle_add_full(
-      G_PRIORITY_HIGH_IDLE,
-      [](gpointer data) -> gboolean {
-        auto* p = static_cast<PendingCancel*>(data);
-        if (p->alive->load(std::memory_order_acquire)) p->host->flush_pending_preedit_end(p->node_id);
-        return G_SOURCE_REMOVE;
-      },
-      pending, [](gpointer data) { delete static_cast<PendingCancel*>(data); });
-}
-
-void NveGtkHost::on_im_commit(GtkNodeView& view, const char* text) {
-  const bool was_composing = std::exchange(view.composing, false);
-  const bool after_preedit_end = std::exchange(view.preedit_ended_awaiting_commit, false);
-  if (!was_composing && !after_preedit_end) return;
-  const uint32_t id = view.id;
-  const bool flush_edit = std::exchange(view.pending_change_after_compose, false);
-  view.preedit.clear();
-  const auto alive = alive_;
-  const std::string committed = text != nullptr ? text : "";
-  (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
-  if (!flush_edit || !alive->load(std::memory_order_acquire)) return;
-  if (GtkNodeView* const* found = tree_.find(id); found != nullptr && *found != nullptr) {
-    edit_text(**found);
-  }
-}
-
-GtkIMContext* NveGtkHost::im_context_for_node_id(uint32_t node_id) const noexcept {
-  GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
-  return v != nullptr && *v != nullptr ? (*v)->im_context : nullptr;
-}
 
 bool NveGtkHost::is_composing_node(uint32_t node_id) const noexcept {
   GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
-  return v != nullptr && *v != nullptr && (*v)->composing;
+  return v != nullptr && *v != nullptr && (*v)->kind == WidgetKind::NativeComponent &&
+         components_.is_composing((*v)->primary_slot, (*v)->widget);
 }
 
 // --- Focus & keyboard --------------------------------------------------------------------------
@@ -418,20 +217,11 @@ void NveGtkHost::on_widget_focus_change(GtkNodeView& view, bool focused) {
     (void)dispatch_focus(id, true);
     return;
   }
-  const bool was_composing =
-      std::exchange(view.composing, false) || std::exchange(view.preedit_ended_awaiting_commit, false);
-  const bool flush_edit = std::exchange(view.pending_change_after_compose, false);
-  view.preedit.clear();
   if (focused_node_id_ == id) focused_node_id_ = 0u;
-  if (was_composing) {
-    (void)dispatch_composition(id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+  if (view.kind == WidgetKind::NativeComponent) {
+    GtkNativeSyncContext ctx{root_widget_, this};
+    components_.blur_native(view.primary_slot, ctx, view.widget);
     if (!alive->load(std::memory_order_acquire)) return;
-    if (flush_edit) {
-      if (GtkNodeView* const* cur = tree_.find(id); cur != nullptr && *cur != nullptr) {
-        edit_text(**cur);
-        if (!alive->load(std::memory_order_acquire)) return;
-      }
-    }
   }
   (void)dispatch_focus(id, false);
 }
@@ -443,12 +233,20 @@ bool NveGtkHost::set_focused_node(uint32_t node_id) {
     GtkNodeView* const* found = tree_.find(node_id);
     if (found == nullptr || *found == nullptr) return false;
     target = *found;
-    if (!target->focusable || target->sem.disabled) return false;
+    if (!is_view_focusable(*target, focusable_facts_) || target->sem.disabled) return false;
   }
 
   const uint32_t prev_id = focused_node_id_;
   const auto alive = alive_;
-  if (target != nullptr) (void)gtk_widget_grab_focus(target->widget);
+  if (target != nullptr) {
+    if (!gtk_widget_get_focusable(target->widget)) gtk_widget_set_focusable(target->widget, TRUE);
+    bool focused_native = false;
+    if (target->kind == WidgetKind::NativeComponent) {
+      GtkNativeSyncContext ctx{root_widget_, this};
+      focused_native = components_.focus_native(target->primary_slot, ctx, target->widget);
+    }
+    if (!focused_native) (void)gtk_widget_grab_focus(target->widget);
+  }
   if (!alive->load(std::memory_order_acquire)) return false;
 
   // Headless / unmapped GTK widgets may not emit focus-controller signals on `grab_focus`:
@@ -476,8 +274,8 @@ bool NveGtkHost::step_tab_focus(bool reverse) {
   if (modal_id != 0u) {
     const auto collect_view = [&](GtkNodeView* v) {
       if (v == nullptr || v->sem.disabled || v->sem.hidden) return;
-      if (v->focusable && (!v->tab_index.has_value() || *v->tab_index >= 0)) raw.push_back(v);
-      if (v->content != nullptr) collect_tab_order(v->content, raw);
+      if (is_view_focusable(*v, focusable_facts_) && (!v->tab_index.has_value() || *v->tab_index >= 0)) raw.push_back(v);
+      if (v->content != nullptr) collect_tab_order(v->content, focusable_facts_, raw);
     };
     const auto& overlays = tree_.top_layer().overlays();
     size_t first_active = overlays.size();
@@ -496,8 +294,10 @@ bool NveGtkHost::step_tab_focus(bool reverse) {
     }
     if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants (or absent view)
   } else {
-    collect_tab_order(root_widget_, raw);
-    if (top_layer_fixed_ != nullptr && !tree_.top_layer().empty()) collect_tab_order(top_layer_fixed_, raw);
+    collect_tab_order(root_widget_, focusable_facts_, raw);
+    if (top_layer_fixed_ != nullptr && !tree_.top_layer().empty()) {
+      collect_tab_order(top_layer_fixed_, focusable_facts_, raw);
+    }
     if (raw.empty()) return false;
   }
 
@@ -563,7 +363,8 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   if (focused_node_id_ != 0u) {
     if (GtkNodeView* const* found = tree_.find(focused_node_id_); found != nullptr) focused = *found;
   }
-  const bool composing = focused != nullptr && focused->composing;
+  const bool composing = focused != nullptr && focused->kind == WidgetKind::NativeComponent &&
+                         components_.is_composing(focused->primary_slot, focused->widget);
   const uint32_t flags = mapped.flags | (composing ? NVE_EVENT_FLAG_COMPOSING : 0u);
   const NveInteractionEvent kind = pressed ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP;
 
@@ -586,14 +387,6 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   }
   // `Escape` is a plain `KeyDown`: an unconsumed one becomes the runtime's single close request
   // ([INV:close-request-single-path]); the host never closes an overlay itself.
-  if (focused != nullptr && focused->preedit_ended_awaiting_commit) {
-    flush_pending_preedit_end(focused->id);
-    if (!alive->load(std::memory_order_acquire)) return true;
-    focused = nullptr;
-    if (focused_node_id_ != 0u) {
-      if (GtkNodeView* const* found = tree_.find(focused_node_id_); found != nullptr) focused = *found;
-    }
-  }
 
   const uint32_t target = find_key_target(focused_node_id_, kind);
   bool listener_owned = false;
@@ -614,8 +407,11 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   }
   if (focused == nullptr || focused->sem.disabled) return listener_owned || dispatched;
 
-  const bool is_input = focused->kind == WidgetKind::Entry || focused->kind == WidgetKind::TextView;
-  if (pressed && !is_input && no_cmd_mods && (mapped.key == "Enter" || mapped.key == " ")) {
+  const bool captures_text =
+      focused->captures_text_keys ||
+      (focused->kind == WidgetKind::NativeComponent &&
+       components_.captures_text_keys(focused->primary_slot, focused->widget));
+  if (pressed && !captures_text && no_cmd_mods && (mapped.key == "Enter" || mapped.key == " ")) {
     if (focused->wants_press) {
       (void)simulate_press(focused->id);
       return true;
@@ -625,8 +421,8 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
       return true;
     }
   }
-  // Let GTK's native Entry / TextView process non-Tab typing, caret movement, and IME.
-  return !is_input && (listener_owned || dispatched);
+  // Let text-key-capturing native components process non-Tab typing, caret movement, and IME.
+  return !captures_text && (listener_owned || dispatched);
 }
 
 gboolean NveGtkHost::on_key_pressed(GtkEventControllerKey*, guint keyval, guint keycode, GdkModifierType state,

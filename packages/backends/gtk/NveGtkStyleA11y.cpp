@@ -113,7 +113,6 @@ WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint) noexcep
   if (realizing_paint) return WidgetKind::Fixed;
   switch (node.kind) {
     case host::NodeKind::Text: return WidgetKind::Label;
-    case host::NodeKind::TextInput: return node.input.multiline ? WidgetKind::TextView : WidgetKind::Entry;
     case host::NodeKind::Scroll: return WidgetKind::Scrolled;
     case host::NodeKind::View:
     case host::NodeKind::Link:
@@ -131,7 +130,6 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.label.assign(host::accessible_label(node));
   s.hint.assign(a.hint);
   s.value_text.assign(a.value_text);
-  s.placeholder.assign(node.input.placeholder);
   s.level = a.level;
   s.checked = a.checked;
   s.selected = a.selected;
@@ -142,9 +140,6 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.value_max = a.value_max;
   s.disabled = node.interaction.disabled;
   s.hidden = a.hidden;
-  s.secure = node.input.secure || node.input.input_kind == NVE_INPUT_KIND_PASSWORD;
-  s.multiline = node.input.multiline;
-  s.read_only = node.input.read_only;
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;
@@ -369,7 +364,7 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
   }
   if (std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u) {
     d += "  border: " + css_float(v.border_width) + "px solid " + css_rgba(v.border_color) + ";\n";
-  } else if (kind != WidgetKind::Entry && kind != WidgetKind::TextView) {
+  } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
   if (!shadows.empty()) {
@@ -383,8 +378,8 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
     }
     d += ";\n";
   }
-  // Inherited typography applies to every text-bearing widget.
-  if (kind == WidgetKind::Label || kind == WidgetKind::Entry || kind == WidgetKind::TextView) {
+  // Inherited typography applies to text-bearing and native-component widgets.
+  if (kind == WidgetKind::Label || kind == WidgetKind::NativeComponent) {
     const host::TextStyle& t = node.text_style;
     d += "  color: " + css_rgba(t.color) + ";\n";
     d += "  font-size: " + css_float(t.font_size) + "px;\n";
@@ -500,6 +495,17 @@ void NveGtkHost::apply_semantics(GtkNodeView& view, const host::NodeData& node) 
   gtk_internal::apply_accessibility(view.widget, view.sem);
   if (view.inert) gtk_accessible_update_state(GTK_ACCESSIBLE(view.widget), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
   announce_live_region(view.widget, prev, view.sem, !view.synced);
+}
+
+void NveGtkHost::update_native_semantics(uint32_t node_id, const std::function<void(GtkNodeSemantics&)>& fn) {
+  GtkNodeView* const* found = tree_.find(node_id);
+  if (found == nullptr || *found == nullptr) return;
+  GtkNodeView& view = **found;
+  const GtkNodeSemantics prev = view.sem;
+  fn(view.sem);
+  if (view.sem == prev) return;
+  gtk_internal::apply_accessibility(view.widget, view.sem);
+  if (view.inert) gtk_accessible_update_state(GTK_ACCESSIBLE(view.widget), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
 }
 
 void NveGtkHost::sync_aria_relations() {

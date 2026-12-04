@@ -177,7 +177,8 @@ void test_a11y_inputs_images_and_styles() {
   NVE_CHECK(gtk_label_get_lines(GTK_LABEL(heading)) == 1 && gtk_label_get_ellipsize(GTK_LABEL(heading)) == PANGO_ELLIPSIZE_END);
   NVE_CHECK(approx(gtk_label_get_xalign(GTK_LABEL(heading)), 0.5, 0.01));
 
-  // --- Text inputs.
+  // --- Text inputs (`nve::text_input_gtk` NativeViewComponent plugin).
+#if NVE_MOD_TEXT_INPUT
   GtkWidget* entry = host.widget_for_node_id(kEntry);
   NVE_CHECK(GTK_IS_ENTRY(entry) && role_of(entry) == GTK_ACCESSIBLE_ROLE_TEXT_BOX);
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "hello");
@@ -217,6 +218,10 @@ void test_a11y_inputs_images_and_styles() {
   gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(notes)), "line1\nline2", -1);
   NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "line1\nline2" &&
             app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->ev.node == kNotes);
+#else
+  NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kEntry)));
+  NVE_CHECK(!GTK_IS_TEXT_VIEW(host.widget_for_node_id(kNotes)));
+#endif
 
   // --- Images (`nve::image_gtk` NativeViewComponent plugin).
   NVE_CHECK(host.accessibility_info_for_node_id(kImgUrl)->label == "Logo");
@@ -328,7 +333,9 @@ void test_rejecting_controlled_input() {
     (void)a.w.set_str(kNumber, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, value);
   };
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+#if NVE_MOD_TEXT_INPUT
   GtkWidget* entry = host.widget_for_node_id(kNumber);
   NVE_CHECK(GTK_IS_ENTRY(entry) && std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "1");
   int at = 1;
@@ -342,6 +349,9 @@ void test_rejecting_controlled_input() {
   gtk_editable_insert_text(GTK_EDITABLE(entry), "x9", 2, &at);  // transformed: "x912" -> "912"
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "912" && value == "912");
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 3u);  // write-backs never echo upstream
+#else
+  NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kNumber)));
+#endif
 }
 
 }  // namespace

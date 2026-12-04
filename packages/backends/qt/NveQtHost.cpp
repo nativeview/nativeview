@@ -405,26 +405,11 @@ host::PressResult QtHost::press_top_layer_at(float x, float y, uint32_t hit) {
   return r;
 }
 
-bool QtHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
+bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
+                                       std::string_view text, uint32_t flags) {
   if (syncing_) return false;
   const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
-}
-
-bool QtHost::dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, kind, text);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
-}
-
-bool QtHost::dispatch_submit(uint32_t node_id, std::string_view text) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
   if (alive->load(std::memory_order_acquire)) (void)sync();
   return changed;
 }

@@ -21,3 +21,27 @@ swift_target = "NveTextInputApple"
 java_package = "dev.nve.modules.textinput"
 tables = ["TextInput"]
 shared_value_sets = ["InputKind", "InputMode", "AutofillHint"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.gtk]
+subdir = "text-input/gtk"
+target = "nve::text_input_gtk"
+raw_targets = ["nve_text_input_gtk"]
+header = "<nve/text_input/gtk/text_input_component.hpp>"
+factory = "nve::text_input_gtk::make_text_input_component"
+
+[package.metadata.nve.component.qt]
+subdir = "text-input/qt"
+target = "nve::text_input_qt"
+raw_targets = ["nve_text_input_qt"]
+header = "<nve/text_input/qt/text_input_component.hpp>"
+factory = "nve::text_input_qt::make_text_input_component"
+
+[package.metadata.nve.component.windows]
+subdir = "text-input/windows"
+target = "nve::text_input_windows"
+raw_targets = ["nve_text_input_windows"]
+header = "<nve/text_input/windows/text_input_component.hpp>"
+factory = "nve::text_input_windows::make_text_input_component"

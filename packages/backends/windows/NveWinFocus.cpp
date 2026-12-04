@@ -13,10 +13,10 @@ namespace nve::win {
 
 namespace {
 
-bool is_tab_focusable(const WinNodeVisual& v) noexcept {
+bool is_tab_focusable(const NveWinVisualTree& tree, const WinNodeVisual& v) noexcept {
   const int16_t ti = v.interaction.tab_index.value_or(0);
   if (v.interaction.disabled || ti < 0) return false;
-  return v.kind == host::NodeKind::TextInput || v.interaction.focusable ||
+  return tree.is_scene_focusable(v.id) || v.interaction.focusable ||
          (v.interaction.tab_index.has_value() && *v.interaction.tab_index >= 0) ||
          v.wants(NVE_INTERACTION_EVENT_PRESS) || v.wants(NVE_INTERACTION_EVENT_FOCUS) ||
          v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) || v.wants(NVE_INTERACTION_EVENT_KEY_UP) ||
@@ -42,7 +42,7 @@ void collect_tab_candidates(const NveWinVisualTree& tree, std::span<const uint32
                        : v->visual.visibility == NVE_VISIBILITY_VISIBLE ? true
                                                                         : visible;
     if (!v_vis || !is_node_shown(*v)) continue;
-    if (is_tab_focusable(*v)) {
+    if (is_tab_focusable(tree, *v)) {
       out.push_back(TabEntry{id, v->interaction.tab_index.value_or(0), out.size()});
     }
     collect_tab_candidates(tree, v->children, v_vis, out);
@@ -184,7 +184,7 @@ KeyResult NveWinHost::handle_key(bool pressed, std::string_view key, std::string
   if (pressed && !from_text_input && no_cmd && (key == "Enter" || key == " ") && focused_ != 0u &&
       !is_node_disabled(focused_)) {
     const WinNodeVisual* fv = tree_.find(focused_);
-    if (fv != nullptr && fv->kind != host::NodeKind::TextInput) {
+    if (fv != nullptr && !tree_.captures_text_keys(*fv)) {
       if (fv->wants(NVE_INTERACTION_EVENT_PRESS)) {
         r.changed = simulate_press(fv->id, fv->local.width * 0.5f, fv->local.height * 0.5f) || r.changed;
         r.dispatched = true;

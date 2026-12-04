@@ -3,6 +3,7 @@
 // press targets, wheel scrolling with chaining and programmatic scroll applied once, and
 // controlled text inputs (typing, echo / transform / reject, caret keys, max length, secure,
 // read-only, submit vs. newline, IME composition, Tab traversal, focus / blur).
+#include "nve_host_modules.generated.h"
 #include "qt_quick_helpers.hpp"
 
 #include <QDesktopServices>
@@ -303,7 +304,12 @@ void test_text_inputs_keys_ime_and_focus() {
 
   QuickHarness q(QSize(300, 240));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+#if !NVE_MOD_TEXT_INPUT
+  NVE_CHECK(item.childItems().isEmpty());
+  return;
+#else
   q.window.requestActivate();
   spin();
   NVE_CHECK(item.nodeText(kEcho) == "hello" && item.nodeText(kNotes) == "a\nb c" && item.nodeText(kSecret) == "pwx");
@@ -432,13 +438,25 @@ void test_text_inputs_keys_ime_and_focus() {
   item.setFocus(false);
   spin();
   NVE_CHECK(item.focusedNodeId() == 0u && app.count(NVE_INTERACTION_EVENT_BLUR, kButton) == 3u);
-  // Text inputs are painted: each edit re-rasterized only its own node.
+  // Text inputs are painted by the `nve::text_input_qt` child item: each edit repaints only its
+  // own `QQuickPaintedItem` without triggering core `NveQtQuickItem` text rasterization.
+  QQuickItem* echo_child = nullptr;
+  for (QQuickItem* c : item.childItems()) {
+    if (c->property("nveNodeId").toULongLong() == kEcho) {
+      echo_child = c;
+      break;
+    }
+  }
+  NVE_CHECK(echo_child != nullptr);
   (void)q.grab();
   const uint64_t text_rasters = item.sceneGraphStats().textRasterizations;
+  const uint64_t paints_before = echo_child->property("nvePaintCount").toULongLong();
   q.click(q.center(kEcho));
   q.type(QStringLiteral("!"));
   (void)q.grab();
-  NVE_CHECK(item.sceneGraphStats().textRasterizations == text_rasters + 1u);
+  NVE_CHECK(item.sceneGraphStats().textRasterizations == text_rasters);
+  NVE_CHECK(echo_child->property("nvePaintCount").toULongLong() >= paints_before + 1u);
+#endif
 }
 
 void test_quick_tab_index_modal_trap_root_keys_and_links() {

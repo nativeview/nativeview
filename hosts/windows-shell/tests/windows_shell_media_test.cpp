@@ -191,20 +191,26 @@ void test_scene_inputs_and_pointer() {
     NVE_CHECK(t.text_decoration == NVE_TEXT_DECORATION_UNDERLINE && t.color == h::rgba(10, 20, 30));
   }
 
-  // Text inputs: owned rows, secure / multiline / read-only, the live-input list.
-  NVE_CHECK(tree.text_inputs().size() == 3u);
-  const WinNodeVisual& entry = node(host, kEntry);
-  NVE_CHECK(entry.kind == h::NodeKind::TextInput && entry.input.value == "hi" && entry.input.placeholder == "Name" &&
-            entry.input.max_length == 8u && !entry.input.secure);
-  NVE_CHECK(node(host, kSecret).input.secure && !node(host, kSecret).input.multiline);  // secure: single-line
-  NVE_CHECK(node(host, kNotes).input.multiline && node(host, kNotes).input.read_only);
-  NVE_CHECK(host.dispatch_text_change(kEntry, "hey"));
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "hey" && node(host, kEntry).input.value == "HEY");
-  NVE_CHECK(!host.dispatch_submit(kEntry, "HEY") && app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "HEY");
+  // Text inputs (`nve::text_input_windows` NativeViewComponent plugin): snapshots & dispatch.
+#if NVE_MOD_TEXT_INPUT
+  NVE_CHECK(nve::text_input_windows::text_input_count(tree) == 3u);
+  const auto entry_snap = nve::text_input_windows::text_input_snapshot(tree, kEntry);
+  const auto secret_snap = nve::text_input_windows::text_input_snapshot(tree, kSecret);
+  const auto notes_snap = nve::text_input_windows::text_input_snapshot(tree, kNotes);
+  NVE_CHECK(entry_snap && entry_snap->value == "hi" && entry_snap->placeholder == "Name" &&
+            entry_snap->max_length == 8u && !entry_snap->effective_secure());
+  NVE_CHECK(secret_snap && secret_snap->effective_secure() && !secret_snap->effective_multiline());  // secure: single-line
+  NVE_CHECK(notes_snap && notes_snap->effective_multiline() && notes_snap->read_only);
+  NVE_CHECK(host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kEntry, NVE_TEXT_INPUT_EVENT_CHANGE, "hey"));
+  const auto entry_after = nve::text_input_windows::text_input_snapshot(tree, kEntry);
+  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "hey" && entry_after && entry_after->value == "HEY");
+  NVE_CHECK(!host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kEntry, NVE_TEXT_INPUT_EVENT_SUBMIT, "HEY") &&
+            app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "HEY");
   (void)host.dispatch_focus(kEntry, true);
   (void)host.dispatch_focus(kEntry, false);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_FOCUS, kEntry) == 1u &&
             app.count(NVE_INTERACTION_EVENT_BLUR, kEntry) == 1u);
+#endif
 
   // Images (`nve::image_windows` PaintComponent): URL, inline bytes (content-hash key), empty source.
 #if NVE_MOD_IMAGE
@@ -326,11 +332,18 @@ void test_scene_inputs_and_pointer() {
                             kLink,    kGrab,   kHover, kCard,   kDisabled, kBadLink};
   w.set_children(kColumn, fewer);
   flush(host);
-  NVE_CHECK(tree.find(kSecret) == nullptr && tree.text_inputs().size() == 2u);
+  NVE_CHECK(tree.find(kSecret) == nullptr);
+#if NVE_MOD_TEXT_INPUT
+  NVE_CHECK(nve::text_input_windows::text_input_count(tree) == 2u);
+#endif
   // A kind change (view -> text input) recreates the view.
   (void)w.set_str(kGrab, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "now an input");
   flush(host);
-  NVE_CHECK(node(host, kGrab).kind == h::NodeKind::TextInput && tree.text_inputs().size() == 3u);
+#if NVE_MOD_TEXT_INPUT
+  NVE_CHECK(nve::text_input_windows::text_input_count(tree) == 3u);
+  const auto grab_snap = nve::text_input_windows::text_input_snapshot(tree, kGrab);
+  NVE_CHECK(grab_snap && grab_snap->value == "now an input");
+#endif
 }
 
 }  // namespace

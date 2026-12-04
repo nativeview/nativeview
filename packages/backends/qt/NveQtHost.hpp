@@ -5,8 +5,8 @@
 #pragma once
 
 #include "NveQtPaint.hpp"
+#include "NveQtSemantics.hpp"
 
-#include <nve/host/controlled_text.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
@@ -78,8 +78,22 @@ class QtHost {
 
   // --- Component plugins (shared by Qt Widgets & Qt Quick) ----------------------------------
   bool register_paint_component(std::unique_ptr<QtPaintComponent> component);
+  virtual bool register_widget_native_component(std::unique_ptr<QtWidgetNativeViewComponent>) { return false; }
+  virtual bool register_quick_native_component(std::unique_ptr<QtQuickNativeViewComponent>) { return false; }
   bool register_component(std::unique_ptr<QtPaintComponent> component) {
     return register_paint_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<QtWidgetNativeViewComponent> component) {
+    return register_widget_native_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<QtQuickNativeViewComponent> component) {
+    return register_quick_native_component(std::move(component));
+  }
+  bool register_component(QtNativeComponentBundle bundle) {
+    bool ok = false;
+    if (bundle.widget) ok = register_widget_native_component(std::move(bundle.widget)) || ok;
+    if (bundle.quick) ok = register_quick_native_component(std::move(bundle.quick)) || ok;
+    return ok;
   }
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
   [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
@@ -116,12 +130,34 @@ class QtHost {
   /// Primary pointer DOWN against the top layer (`HostSession::press_top_layer`: every
   /// light-dismissed overlay closes in one batch), resynced after a dismiss.
   host::PressResult press_top_layer_at(float x, float y, uint32_t hit);
-  bool dispatch_text_change(uint32_t node_id, std::string_view text);
-  bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
-  bool dispatch_submit(uint32_t node_id, std::string_view text);
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u);
   bool dispatch_focus(uint32_t node_id, bool focused);
   bool dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
+  /// Generic hooks for `NativeViewComponent` plugins (zero plugin-specific knowledge in core).
+  virtual void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
+    (void)node_id;
+    (void)fn;
+  }
+  virtual void forward_native_hover(uint32_t node_id, NveInteractionEvent kind, QPointF pos) {
+    (void)node_id;
+    (void)kind;
+    (void)pos;
+  }
+  virtual void forward_native_focus(uint32_t node_id, bool focused) {
+    (void)node_id;
+    (void)focused;
+  }
+  virtual void forward_native_key(uint32_t node_id, NveInteractionEvent kind, const QKeyEvent& event, bool composing) {
+    (void)node_id;
+    (void)kind;
+    (void)event;
+    (void)composing;
+  }
+  [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   /// Moves the runtime's scroll offset of `node_id` to the native one, then dispatches Scroll.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
   /// `NVE_INTERACTION_EVENT_POINTER_*` at a node-local point.
@@ -192,8 +228,6 @@ class QtHost {
   /// Payload of published resource `id` of `kind` (empty when absent); valid only in `sync_views`.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;
   [[nodiscard]] bool syncing() const noexcept { return syncing_; }
-  /// Liveness token: copy it before a call that may destroy this host, check it after.
-  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   /// In `sync_views`: whether a view may keep what it decoded from resource `applied` now that
   /// its node reads `id` (same id, incremental sync, bytes not redefined this frame).
   [[nodiscard]] bool resource_unchanged(uint32_t id, uint32_t applied) const noexcept;
@@ -207,22 +241,6 @@ class QtHost {
                                          const BoxVisual& previous) const;
   /// Mirrors the current scene without ticking.
   size_t sync();
-  /// A controlled field of node `id` now shows `current`: the shared edit path
-  /// (`host::dispatch_controlled_edit`). `refind(id)` returns the field after the dispatch
-  /// (`ControlledAnswer<Field>`); an in-process app's transformed or rejected answer is shown
-  /// through `write(field, value)`. May destroy the field (and this host).
-  template <class Field, class Refind, class Write>
-  void edit_text(host::ControlledText& text, std::string_view current, uint32_t id, Refind&& refind, Write&& write) {
-    const auto alive = alive_;
-    (void)host::dispatch_controlled_edit<Field>(
-        text, current, [&](std::string_view sent) { return dispatch_text_change(id, sent); },
-        [&]() -> host::ControlledAnswer<Field> {
-          // Paired answers are asynchronous and arrive through `app_published`.
-          if (!alive->load(std::memory_order_acquire) || is_paired()) return {};
-          return refind(id);
-        },
-        std::forward<Write>(write));
-  }
 
  private:
   void create_session();

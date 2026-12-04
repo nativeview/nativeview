@@ -18,9 +18,12 @@ struct GtkPaintContext {
 
 using GtkPaintComponent = host::PaintComponent<GtkPaintContext>;
 
+class NveGtkHost;
+
 /// Context handed to `GtkNativeViewComponent` batch lifecycle methods.
 struct GtkNativeSyncContext {
   GtkWidget* root_widget = nullptr;
+  NveGtkHost* host = nullptr;
 };
 
 using GtkNativeViewComponent = host::NativeViewComponent<GtkWidget*, GtkNativeSyncContext>;

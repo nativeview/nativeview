@@ -145,10 +145,11 @@ class NveWinHost {
   void pointer_leave();
   /// `NVE_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
-  bool dispatch_text_change(uint32_t node_id, std::string_view text);
-  bool dispatch_submit(uint32_t node_id, std::string_view text);
-  bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u);
   bool dispatch_focus(uint32_t node_id, bool focused);
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
   /// Moves logical focus to `node_id` (0 clears focus), emitting `Blur`/`Focus` transitions.
@@ -197,7 +198,6 @@ class NveWinHost {
  private:
   NveWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session);
   bool dispatch(const NveEvent& ev);
-  bool dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   /// The app source changed (a new `scene_epoch`): the next sync is a full
   /// pass keeping views whose node still matches.
   void source_changed();

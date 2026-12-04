@@ -464,8 +464,8 @@ class RetainedTree {
     e.contents = true;
     store_applied(e, style);
     if (style_changed) {
-      for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
-        cascade_.push_back(node_index(child));  // bounds-checked on pop
+      if (const auto kids = scene.node_children(i)) {
+        for (const uint32_t child : *kids) cascade_.push_back(node_index(child));  // bounds-checked on pop
       }
     }
   }
@@ -514,8 +514,8 @@ class RetainedTree {
                   }
                 }
                 if (scene.paragraph_of(i) == nullptr) {
-                  for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
-                    cascade_.push_back(node_index(child));
+                  if (const auto kids = scene.node_children(i)) {
+                    for (const uint32_t child : *kids) cascade_.push_back(node_index(child));
                   }
                 }
               }

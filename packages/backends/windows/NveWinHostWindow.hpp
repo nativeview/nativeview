@@ -6,7 +6,6 @@
 #endif
 
 #include "NveWinHost.hpp"
-#include "NveWinTextInputs.hpp"
 
 #include <d2d1_1.h>
 #include <windows.h>
@@ -85,8 +84,8 @@ using WinMessageTranslator = std::function<bool(MSG& msg)>;
 
 /// Runtime wake (any thread) -> `NveWinHost::pump()` on the UI thread.
 inline constexpr UINT WM_APP_WAKE = WM_APP + 1u;
-/// Re-place the native `EDIT` overlays after the visual tree changed (coalesced, never inline).
-inline constexpr UINT WM_APP_SYNC_INPUTS = WM_APP + 2u;
+/// Re-place native child-HWND views after the visual tree changed (coalesced, never inline).
+inline constexpr UINT WM_APP_SYNC_NATIVE_VIEWS = WM_APP + 2u;
 /// UIA assistive-technology action marshaled from a COM worker thread onto the UI thread.
 inline constexpr UINT WM_APP_A11Y_ACTION = WM_APP + 3u;
 
@@ -190,7 +189,7 @@ bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeas
 [[nodiscard]] LPCWSTR system_cursor(uint8_t kind) noexcept;
 
 /// Per-monitor-DPI-aware top-level window showing one `NveWinHost` surface: Direct2D painting,
-/// press / link / wheel / hover / cursor input, native `EDIT` text inputs, queued runtime wakes.
+/// press / link / wheel / hover / cursor input, native component child views, queued runtime wakes.
 class NveWinHostWindow {
  public:
   explicit NveWinHostWindow(WinHostWindowOptions options = {}, WinWindowHooks hooks = {});
@@ -245,7 +244,6 @@ class NveWinHostWindow {
   [[nodiscard]] float dpi_scale() const noexcept;
   [[nodiscard]] NveWinHost& host() noexcept { return *host_; }
   [[nodiscard]] const NveWinHost& host() const noexcept { return *host_; }
-  [[nodiscard]] const WinTextInputs& text_inputs() const noexcept { return inputs_; }
   /// Called by the injected `WinA11yProvider` action callback (may run on a COM worker thread).
   void enqueue_a11y_action(WinA11yAction action);
 
@@ -260,10 +258,11 @@ class NveWinHostWindow {
   void sync_surface_size(float scale_override = 0.0f);
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
+  static void on_native_tab(void* user, bool reverse);
   void sync_native_focus(uint32_t focused_node);
   void on_change();
   void sync_live_paint_timer() noexcept;
-  void schedule_input_sync();
+  void schedule_native_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
   void execute_a11y_action(const WinA11yAction& action);
@@ -283,7 +282,6 @@ class NveWinHostWindow {
   WinMessageHook message_hook_;
   std::function<void(uint32_t, HWND)> on_hwnd_ready_;
   std::function<void(uint32_t)> on_hwnd_teardown_;
-  WinTextInputs inputs_;
   D2DPaintCache cache_;
   HWND hwnd_ = nullptr;
   std::atomic<HWND> wake_hwnd_{nullptr};  // read by wake posters on any thread; null once destroyed
@@ -298,9 +296,9 @@ class NveWinHostWindow {
   float active_scale_ = 0.0f;
   bool ole_initialized_ = false;
   bool tracking_leave_ = false;
-  bool input_sync_posted_ = false;
+  bool native_sync_posted_ = false;
   bool in_dpi_change_ = false;
-  bool syncing_inputs_inline_ = false;
+  bool syncing_native_inline_ = false;
   bool live_paint_timer_active_ = false;
   static constexpr UINT_PTR kLivePaintTimerId = 1u;
   std::function<bool(uint32_t)> on_close_request_;

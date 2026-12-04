@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "image;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
+set(NVE_MODULES "image;text-input;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
 
 option(NVE_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nve_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
@@ -194,9 +194,13 @@ nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
 if(NOT TARGET nve::image_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx" "${CMAKE_BINARY_DIR}/nve_image_cxx")
 endif()
+if(NOT TARGET nve::text_input_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nve_text_input_cxx")
+endif()
 target_link_libraries(nve_windows_shell_test PRIVATE
   nve::backend_windows
   nve::image_cxx
+  nve::text_input_cxx
   nve::canvas_cxx
   nve::svg_cxx
   nve::host_test_support

@@ -977,12 +977,15 @@
           "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "verified"
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.text_input table (12-word transitional schema-hash parity with core nve_tables::tables::TextInput), TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language leaves: C++20 nve::text_input_cxx, SwiftPM NveTextInputApple, Android View nve-text-input-android (NveEditText + NveTextInputAndroidComponent + NveTextInputHints), Jetpack Compose nve-text-input-compose (NveTextInputComposeComponent + NveTextInputComposeHints), pure-Dart nve_text_input_dart, and Flutter nve_text_input_flutter (NveTextInputTablePainter + NveTextInputFlutterOverlay).",
+        "summary": "Standalone nve.text_input table (12-word transitional schema-hash parity with core nve_tables::tables::TextInput), TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language leaves: C++20 nve::text_input_cxx, SwiftPM NveTextInputApple, Android View nve-text-input-android (NveEditText + NveTextInputAndroidComponent + NveTextInputHints), Jetpack Compose nve-text-input-compose (NveTextInputComposeComponent + NveTextInputComposeHints), pure-Dart nve_text_input_dart, Flutter nve_text_input_flutter (NveTextInputTablePainter + NveTextInputFlutterOverlay), and desktop NativeViewComponent leaves (GTK4 GtkEntry/GtkTextView, Qt6 Widgets QLineEdit/QPlainTextEdit + Qt Quick QQuickPaintedItem, Win32 EDIT/IME/UIA).",
         "gaps": [
-          "Backend host wiring (GTK/Qt/Win32/Apple/Skia/Web) and core nve_tables::tables::TextInput eviction pending in M6-2b-2/3/5/6."
+          "Backend host wiring (Apple/Skia/Web), live Win32 execution, and core nve_tables::tables::TextInput eviction pending in M6-2b-3/5/6."
         ]
       },
       {

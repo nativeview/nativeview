@@ -1,4 +1,4 @@
-// Portable text / selection offset helpers shared by Win32 UIA actions and portable parity tests.
+// Portable text and UTF-16/CRLF selection offset helpers shared by text-input leaves and tests.
 #pragma once
 
 #include <algorithm>
@@ -8,9 +8,9 @@
 #include <string>
 #include <string_view>
 
-namespace nve::win {
+namespace nve::text_input {
 
-/// Locale-independent decimal formatting for UIA `SetNumericValue`; returns empty for NaN/Inf.
+/// Locale-independent decimal formatting for assistive `SetNumericValue`; returns empty for NaN/Inf.
 [[nodiscard]] inline std::string format_numeric_value(double v) {
   if (!std::isfinite(v)) return {};
   char buf[64]{};
@@ -18,7 +18,7 @@ namespace nve::win {
   return ec == std::errc{} ? std::string(buf, static_cast<size_t>(ptr - buf)) : std::string{};
 }
 
-/// Strips `\r` and `\n` for single-line `TextInput` paste / UIA `SetValue` / `ReplaceSelectedText`.
+/// Strips `\r` and `\n` for single-line paste / assistive `SetValue` / `ReplaceSelectedText`.
 [[nodiscard]] inline std::string sanitize_single_line(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());
@@ -42,7 +42,7 @@ namespace nve::win {
 }
 
 /// Maps a UTF-16 offset in `\n`-normalized `lf_utf8` to the UTF-16 offset in a Win32 multiline
-/// `EDIT` control whose bare `\n` line breaks are expanded to `\r\n` (`to_control_text`).
+/// `EDIT` control whose bare `\n` line breaks are expanded to `\r\n`.
 [[nodiscard]] inline size_t crlf_utf16_offset_from_lf(std::string_view lf_utf8, size_t lf_u16) noexcept {
   size_t i = 0u, cur_lf = 0u, cur_crlf = 0u;
   while (i < lf_utf8.size() && cur_lf < lf_u16) {
@@ -80,11 +80,11 @@ namespace nve::win {
     const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
     const size_t units = step == 4u ? 2u : 1u;
     const size_t take = std::min(units, crlf_u16 - cur_crlf);
-    cur_crlf += take;
     cur_lf += take;
+    cur_crlf += take;
     i += std::min(step, lf_utf8.size() - i);
   }
   return cur_lf;
 }
 
-}  // namespace nve::win
+}  // namespace nve::text_input

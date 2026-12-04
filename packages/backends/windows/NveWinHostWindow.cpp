@@ -1,7 +1,6 @@
 #include "NveWinD2DInternal.hpp"
 #include "NveWinKeyMap.hpp"
 #include "NveWinHostWindowInternal.hpp"
-#include "NveWinTextOffsets.hpp"
 
 #include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
@@ -202,7 +201,7 @@ NveWinHostWindow::~NveWinHostWindow() {
   if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
     teardown(options_.surface_id);
   }
-  inputs_.detach();
+  if (host_ != nullptr) host_->visual_tree().detach_native_children();
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
   discard_render_target();
@@ -288,16 +287,8 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   });
   host_->set_on_change([this] { on_change(); });
   host_->set_on_scene_sync([this](const host::RuntimeSceneGuard& g) { sync_a11y_with_guard(g); });
-  inputs_.attach(hwnd_, host_.get());
-  inputs_.set_on_tab([this](bool reverse) {
-    const auto alive = alive_;
-    if (host_ == nullptr) return;
-    const uint32_t next = host_->step_tab_focus(reverse);
-    if (!alive->load(std::memory_order_acquire)) return;
-    sync_native_focus(next);
-    if (!alive->load(std::memory_order_acquire)) return;
-    sync_a11y_now();
-  });
+  host_->visual_tree().set_native_context(
+      WinNativeSyncContext{hwnd_, host_.get(), effective_dpi_scale(), &NveWinHostWindow::on_native_tab, this});
   const HRESULT ole_hr = ::OleInitialize(nullptr);
   if (ole_hr == S_OK || ole_hr == S_FALSE) {
     ole_initialized_ = true;
@@ -417,12 +408,12 @@ void NveWinHostWindow::on_change() {
     ::InvalidateRect(hwnd_, &r, FALSE);
   }
   sync_live_paint_timer();
-  schedule_input_sync();
+  schedule_native_sync();
 }
 
-void NveWinHostWindow::schedule_input_sync() {
-  if (hwnd_ == nullptr || input_sync_posted_ || syncing_inputs_inline_) return;
-  input_sync_posted_ = ::PostMessageW(hwnd_, WM_APP_SYNC_INPUTS, 0, 0) != FALSE;
+void NveWinHostWindow::schedule_native_sync() {
+  if (hwnd_ == nullptr || native_sync_posted_ || syncing_native_inline_) return;
+  native_sync_posted_ = ::PostMessageW(hwnd_, WM_APP_SYNC_NATIVE_VIEWS, 0, 0) != FALSE;
 }
 
 void NveWinHostWindow::open_link(const std::string& href) {
@@ -495,13 +486,13 @@ void NveWinHostWindow::sync_surface_size(float scale_override) {
     render_target_->SetDpi(dpi, dpi);
   }
   if (has_override) {
-    const ScopedFlag inline_guard(syncing_inputs_inline_);
+    const ScopedFlag inline_guard(syncing_native_inline_);
     host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
-    inputs_.sync(scale);  // rescale native EDIT fonts & placement synchronously on WM_DPICHANGED
+    host_->visual_tree().sync_native_children(scale);  // rescale native child fonts & placement on WM_DPICHANGED
     sync_a11y_now();
   } else {
     host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
-    schedule_input_sync();  // fonts and placement follow the DPI scale
+    schedule_native_sync();  // native children follow the DPI scale
   }
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -519,11 +510,20 @@ void NveWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
   (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy);
 }
 
+void NveWinHostWindow::on_native_tab(void* user, bool reverse) {
+  auto* self = static_cast<NveWinHostWindow*>(user);
+  if (self == nullptr || self->host_ == nullptr) return;
+  const auto alive = self->alive_;
+  const uint32_t next = self->host_->step_tab_focus(reverse);
+  if (!alive->load(std::memory_order_acquire)) return;
+  self->sync_native_focus(next);
+  if (!alive->load(std::memory_order_acquire)) return;
+  self->sync_a11y_now();
+}
+
 void NveWinHostWindow::sync_native_focus(uint32_t focused_node) {
   if (hwnd_ == nullptr) return;
-  if (HWND edit = inputs_.control_for_node(focused_node); edit != nullptr && ::IsWindow(edit)) {
-    ::SetFocus(edit);
-  } else {
+  if (focused_node == 0u || !host_->visual_tree().focus_native_node(focused_node)) {
     ::SetFocus(hwnd_);
   }
 }

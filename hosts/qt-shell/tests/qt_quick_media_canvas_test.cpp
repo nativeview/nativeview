@@ -269,6 +269,7 @@ void test_typography_and_accessibility() {
   A11yRecorder recorder;
   QuickHarness q(QSize(300, 300));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(item.nodeRect(kHeading).height() > item.nodeRect(kButton).height());  // 24px font measured
   const QImage img = q.grab();
@@ -318,8 +319,12 @@ void test_typography_and_accessibility() {
   NVE_CHECK(group->childCount() == 1 && group->child(0)->text(QAccessible::Name) == "Inner");
   NVE_CHECK(group->child(0)->parent() == group);
   QAccessibleInterface* secret = root->child(7);
+#if NVE_MOD_TEXT_INPUT
   NVE_CHECK(secret->role() == QAccessible::EditableText && secret->text(QAccessible::Value) == "••••");
   NVE_CHECK(item.accessibilityInfoForNodeId(kSecret)->secure && !item.accessibilityInfoForNodeId(999u));
+#else
+  NVE_CHECK(!item.accessibilityInfoForNodeId(999u));
+#endif
 
   // Focus: a Focus event, the focused state and the focus child.
   q.click(q.center(kSecret));

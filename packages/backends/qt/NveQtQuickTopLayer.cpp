@@ -65,7 +65,7 @@ bool NveQtQuickItem::Impl::step_tab(bool forward) {
   const auto collect_tab = [&](auto&& self, QuickNodeView& cur, bool include_self) -> void {
     if (include_self) {
       if (skipped(cur)) return;
-      if (cur.focusable && !(cur.tab_index.has_value() && *cur.tab_index < 0)) {
+      if (is_node_focusable(cur) && !(cur.tab_index.has_value() && *cur.tab_index < 0)) {
         // Positive `tab_index` first (ascending), then scene order: one key, ties by visit order.
         const int32_t key = cur.tab_index.has_value() && *cur.tab_index > 0 ? *cur.tab_index : INT32_MAX;
         tab_stops_.push_back(TabStop{key, static_cast<uint32_t>(tab_stops_.size()), &cur});

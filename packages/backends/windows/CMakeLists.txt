@@ -21,12 +21,11 @@ if(NOT TARGET nve_backend_windows)
   )
 
   if(WIN32)
-    # Win32 window, Direct2D / DirectWrite painting, native EDIT overlays + IME + UIA hooks.
+    # Win32 window, Direct2D / DirectWrite painting, generic native child-HWND + UIA hooks.
     target_sources(nve_backend_windows PRIVATE
       NveWinHostWindow.cpp
       NveWinHostWindowA11y.cpp
       NveWinHostWindowMessages.cpp
-      NveWinTextInputs.cpp
       NveWinD2DRenderer.cpp
       NveWinD2DShadow.cpp
     )

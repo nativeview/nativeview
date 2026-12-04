@@ -3,6 +3,7 @@
 // lifecycle (CompositionStart/Update/End, ControlledText guard while composing, focus-leave abort),
 // GtkAccessible parity (AriaRelations, live_region, modal, focus sync), and ABI v6 Frame-0.
 #include "gtk_test_helpers.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <gdk/gdkkeysyms.h>
 
@@ -58,15 +59,20 @@ void test_keyboard_focus_activation_and_readonly() {
   w.set_children(1u, root_kids);
 
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
 
   // `read_only` is decoupled from `disabled`: sensitive & focusable, but non-editable.
   GtkWidget* ro_widget = host.widget_for_node_id(kReadOnly);
-  NVE_CHECK(GTK_IS_ENTRY(ro_widget));
   NVE_CHECK(gtk_widget_get_sensitive(ro_widget));
-  NVE_CHECK(!gtk_editable_get_editable(GTK_EDITABLE(ro_widget)));
   NVE_CHECK(!host.accessibility_info_for_node_id(kReadOnly)->disabled);
+#if NVE_MOD_TEXT_INPUT
+  NVE_CHECK(GTK_IS_ENTRY(ro_widget));
+  NVE_CHECK(!gtk_editable_get_editable(GTK_EDITABLE(ro_widget)));
   NVE_CHECK(host.accessibility_info_for_node_id(kReadOnly)->read_only);
+#else
+  NVE_CHECK(!GTK_IS_ENTRY(ro_widget));
+#endif
   NVE_CHECK(!host.set_focused_node(kDisabled));
 
   // Tab traversal skips disabled nodes and wraps cleanly forward & backward.
@@ -122,9 +128,11 @@ void test_ime_preedit_and_controlled_text_guard() {
   };
 
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+#if NVE_MOD_TEXT_INPUT
   GtkWidget* entry = host.widget_for_node_id(kEntry);
-  GtkIMContext* im = host.im_context_for_node_id(kEntry);
+  GtkIMContext* im = nve::text_input_gtk::im_context_for_node(host, kEntry);
   NVE_CHECK(im != nullptr);
   NVE_CHECK(host.set_focused_node(kEntry));
   gtk_editable_set_position(GTK_EDITABLE(entry), -1);
@@ -198,6 +206,9 @@ void test_ime_preedit_and_controlled_text_guard() {
   NVE_CHECK(host.focused_node_id() == 0u && !host.is_composing_node(kEntry));
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 5u);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_BLUR, kEntry) == blurs_before + 1u);
+#else
+  NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kEntry)));
+#endif
 }
 
 void test_tab_index_order_and_modal_trap() {

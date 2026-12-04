@@ -100,7 +100,10 @@ class RecordAccessible : public QAccessibleInterface,
       case QAccessible::Description: return s.hint;
       case QAccessible::Value: {
         const QuickNodeView* v = record();
-        if (v != nullptr && v->is_input) return s.secure ? QString(v->input.edit.size(), QChar(0x2022)) : v->input.edit;
+        if (v != nullptr && v->native_item != nullptr) {
+          const QVariant prop = v->native_item->property("nveAccessibleValue");
+          if (prop.isValid()) return prop.toString();
+        }
         return accessible_value(s);
       }
       default: return {};

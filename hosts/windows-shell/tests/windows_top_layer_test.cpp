@@ -4,6 +4,7 @@
 // keep-alive close / reopen, Escape forwarded as a plain key (the runtime's close request, never a
 // host close; `handled` iff an open overlay would close), and pointer-down light dismiss (modal
 // swallows, popover lets the press through, anchor excluded).
+#include "nve_host_modules.generated.h"
 #include "windows_test_helpers.hpp"
 
 #include <nve/host/testing/top_layer_scene.hpp>
@@ -30,6 +31,7 @@ void test_top_layer_contract() {
   S::mount(app.w);
   const auto owner = make_host(WinHostConfig{.width = 640.0f, .height = 420.0f});
   NveWinHost& host = *owner;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
 
   // Closed: realized (keep-alive), not painted or hit-testable.
@@ -95,6 +97,7 @@ void test_modal_focus_contract() {
   S::mount_nested(app.w);
   const auto owner = make_host(WinHostConfig{.width = 640.0f, .height = 420.0f});
   NveWinHost& host = *owner;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   const char* failed = S::modal_focus_contract(
       app.w, [&] { flush(host); }, [&] { return host.focused_node(); },

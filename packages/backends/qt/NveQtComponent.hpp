@@ -19,11 +19,25 @@ struct QtPaintContext {
 using QtPaintComponent = host::PaintComponent<QtPaintContext>;
 using QtPaintRegistry = host::ComponentRegistry<QtPaintContext, void*, void*>;
 
-struct QtWidgetSyncContext { QWidget* root_widget = nullptr; };
+class QtHost;
+
+struct QtWidgetSyncContext {
+  QWidget* root_widget = nullptr;
+  QtHost* host = nullptr;
+};
 using QtWidgetNativeViewComponent = host::NativeViewComponent<QWidget*, QtWidgetSyncContext>;
 
-struct QtQuickSyncContext { QQuickItem* root_item = nullptr; };
+struct QtQuickSyncContext {
+  QQuickItem* root_item = nullptr;
+  QtHost* host = nullptr;
+};
 using QtQuickNativeViewComponent = host::NativeViewComponent<QQuickItem*, QtQuickSyncContext>;
+
+/// Combined Widgets + Quick `NativeViewComponent` plugin pair registered via `QtHost::register_component`.
+struct QtNativeComponentBundle {
+  std::unique_ptr<QtWidgetNativeViewComponent> widget;
+  std::unique_ptr<QtQuickNativeViewComponent> quick;
+};
 
 /// Shared zero-overhead component-batch adapter hooks reused by both `NveQtWidget` and `NveQtQuickItem`.
 template <class Derived, class ImplT, class ViewT, class NativePtr, class SyncCtx>

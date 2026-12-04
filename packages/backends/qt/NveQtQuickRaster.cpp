@@ -61,17 +61,15 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       r.shadow = std::move(c.image);  // uploaded into `shadow_rect` (1:1 logical coverage)
     }
   }
-  if (empty || (!v.is_input && v.paint.paints_only_background())) {
+  if (empty || v.paint.paints_only_background()) {
     r.painted = QImage();
     r.foreground = QImage();
     r.solid = !empty && visual.background.alpha() > 0;
     return;
   }
   r.solid = false;
-  const bool focused = focused_ == v.id;
   r.painted = raster(size, dpr, [&](QPainter& p) {
     paint_node(p, QRectF(QPointF(), size), v.paint, &paint_components());  // the raster is the cache
-    if (v.is_input) paint_input(p, QRectF(QPointF(), size), v, focused);
   });
   const bool has_fg = (v.paint.active_paint & paint_components().paint_foreground_mask()).any();
   if (has_fg) {
@@ -86,42 +84,9 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   } else {
     switch (v.paint.content) {
       case NodeContent::Text: ++stats_.textRasterizations; break;
-      case NodeContent::None: v.is_input ? ++stats_.textRasterizations : ++stats_.boxRasterizations; break;
+      case NodeContent::None: ++stats_.boxRasterizations; break;
     }
   }
-}
-
-void paint_input(QPainter& p, const QRectF& box, const QuickNodeView& v, bool focused) {
-  const QuickInput& in = v.input;
-  const QRectF content = v.paint.content_box.translated(box.topLeft());
-  QtTextStyle style = v.paint.style;
-  // Text areas wrap like a browser's (`overflow-wrap: break-word`); single-line fields never.
-  style.wrap = in.multiline ? host::TextWrap::BreakWord : host::TextWrap::None;
-  style.max_lines = in.multiline ? 0 : 1;
-  const QString shown = in.secure ? QString(in.edit.size(), QChar(0x2022)) : in.edit;
-  const int caret = std::clamp(in.caret, 0, static_cast<int>(shown.size()));
-  QString text = shown;
-  text.insert(caret, in.preedit);
-  p.save();
-  p.setClipRect(content);
-  if (text.isEmpty() && !in.placeholder.isEmpty()) {
-    QtTextStyle dim = style;
-    dim.color.setAlphaF(style.color.alphaF() * 0.5f);
-    (void)layout_text(in.placeholder, dim, content.width(), &p, content.topLeft());
-  } else {
-    (void)layout_text(text, style, content.width(), &p, content.topLeft());
-  }
-  const QFontMetricsF fm(style.font);
-  const qreal line = fm.height();
-  if (!in.preedit.isEmpty()) {  // composition underline
-    const qreal x0 = content.left() + fm.horizontalAdvance(shown.left(caret));
-    p.fillRect(QRectF(x0, content.top() + line - 1.0, fm.horizontalAdvance(in.preedit), 1.0), style.color);
-  }
-  if (focused && !in.read_only) {
-    const qreal x = content.left() + fm.horizontalAdvance(text.left(caret + static_cast<int>(in.preedit.size())));
-    p.fillRect(QRectF(std::min(x, content.right() - 1.0), content.top(), 1.0, line), style.color);
-  }
-  p.restore();
 }
 
 uint16_t NveQtQuickItem::Impl::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
@@ -149,10 +114,13 @@ QQuickItem* NveQtQuickItem::Impl::Adapter::detach_unmounted(uint32_t id, Handle&
 void NveQtQuickItem::Impl::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
                                                      QuickNodeView*& v, uint32_t index) {
   if (v == nullptr) return;
-  host->update_record(*v, host::read_node(scene, tables, index, {}));
+  const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, index);
+  host->update_record(*v, host::read_node(scene, tables, index, ts));
   if (v->native_item != nullptr) {
-    v->native_item->setPosition(host->origin_of(*v)); v->native_item->setSize(v->local.size());
-    v->native_item->setVisible(v->visible); v->native_item->setOpacity(v->opacity);
+    v->native_item->setPosition(host->origin_of(*v));
+    v->native_item->setSize(v->local.size());
+    v->native_item->setVisible(v->visible);
+    v->native_item->setOpacity(v->opacity);
   }
 }
 

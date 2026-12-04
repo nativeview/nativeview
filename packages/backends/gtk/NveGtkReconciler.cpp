@@ -14,29 +14,9 @@ using gtk_internal::px;
 
 namespace {
 
-using gtk_internal::editable_text;
 using gtk_internal::on_focus_enter;
 using gtk_internal::on_focus_leave;
 using gtk_internal::remove_controller;
-
-
-void on_text_changed(GtkNodeView* v) {
-  if (v->text.writing()) return;
-  if (v->composing || v->preedit_ended_awaiting_commit) {
-    v->pending_change_after_compose = true;
-    return;
-  }
-  v->host->edit_text(*v);  // may destroy `v`
-}
-
-
-void on_entry_changed(GtkEditable*, gpointer data) { on_text_changed(static_cast<GtkNodeView*>(data)); }
-void on_buffer_changed(GtkTextBuffer*, gpointer data) { on_text_changed(static_cast<GtkNodeView*>(data)); }
-
-void on_entry_activate(GtkEntry*, gpointer data) {
-  auto* v = static_cast<GtkNodeView*>(data);
-  (void)v->host->dispatch_submit(v->id, editable_text(*v));
-}
 
 
 gboolean on_scroll_contain(GtkEventControllerScroll*, gdouble dx, gdouble dy, gpointer data) {
@@ -83,8 +63,7 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
 // inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK widgets,
 // 1-branch bypass on plain nodes). Realizing `PaintComponent` nodes always instantiate this class;
 // modifier `PaintComponent`s also paint on `NveGtkPaintFixed` frames (wrap native leaf controls
-// like `GtkLabel` / `GtkEntry` / `GtkTextView` in a container view to overlay a
-// modifier painter on them).
+// like `GtkLabel` in a container view to overlay a modifier painter on them).
 struct NveGtkPaintFixed {
   GtkFixed parent_instance;
   GtkNodeView* view;
@@ -146,12 +125,6 @@ GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
       gtk_label_set_xalign(GTK_LABEL(w), 0.0f);
       gtk_label_set_yalign(GTK_LABEL(w), 0.0f);
       gtk_widget_set_can_target(w, FALSE);
-      return w;
-    }
-    case WidgetKind::Entry: return GTK_WIDGET(g_object_new(GTK_TYPE_ENTRY, "accessible-role", role, nullptr));
-    case WidgetKind::TextView: {
-      GtkWidget* w = GTK_WIDGET(g_object_new(GTK_TYPE_TEXT_VIEW, "accessible-role", role, nullptr));
-      gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(w), GTK_WRAP_WORD_CHAR);
       return w;
     }
     case WidgetKind::Scrolled: return GTK_WIDGET(g_object_new(GTK_TYPE_SCROLLED_WINDOW, "accessible-role", role, nullptr));
@@ -278,7 +251,8 @@ void NveGtkHost::Adapter::sync_node_chrome(const host::SceneReader& scene, const
                                            GtkNodeView*& v, uint32_t index) {
   if (v == nullptr) return;
   ++host->reconcile_update_count_;
-  const host::NodeData node = host::read_node(scene, tables, index, {});
+  const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, index);
+  const host::NodeData node = host::read_node(scene, tables, index, ts);
   host->apply_chrome(*v, node);
   v->synced = true;
 }
@@ -312,22 +286,6 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
       gtk_event_controller_set_propagation_phase(v->scroll_ctrl, GTK_PHASE_BUBBLE);
       g_signal_connect(v->scroll_ctrl, "scroll", host::to_gcallback(&on_scroll_contain), v);
       gtk_widget_add_controller(v->widget, v->scroll_ctrl);
-      break;
-    }
-    case WidgetKind::Entry:
-    case WidgetKind::TextView: {
-      if (v->kind == WidgetKind::Entry) {
-        v->changed_handler = g_signal_connect(v->widget, "changed", host::to_gcallback(&on_entry_changed), v);
-        v->activate_handler = g_signal_connect(v->widget, "activate", host::to_gcallback(&on_entry_activate), v);
-      } else {
-        v->changed_handler = g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->widget)), "changed",
-                                              host::to_gcallback(&on_buffer_changed), v);
-      }
-      v->focus = gtk_event_controller_focus_new();
-      g_signal_connect(v->focus, "enter", host::to_gcallback(&on_focus_enter), v);
-      g_signal_connect(v->focus, "leave", host::to_gcallback(&on_focus_leave), v);
-      gtk_widget_add_controller(v->widget, v->focus);
-      host->attach_im_context(*v);
       break;
     }
     case WidgetKind::Label:
@@ -373,8 +331,6 @@ void NveGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
                                                                                  : GTK_JUSTIFY_LEFT);
       break;
     }
-    case WidgetKind::Entry:
-    case WidgetKind::TextView: host->update_text_input(*v, node); break;
     case WidgetKind::Scrolled: host->update_scroll(*v, node); break;
     case WidgetKind::Fixed:
     case WidgetKind::NativeComponent: break;
@@ -388,7 +344,7 @@ void NveGtkHost::Adapter::move(GtkNodeView*& v, const host::NodeGeometry& node) 
   host->apply_geometry(*v, node);
   if (v->kind == WidgetKind::NativeComponent) {
     if (auto* native = host->components_.native_for_slot(v->primary_slot)) {
-      GtkNativeSyncContext ctx{host->root_widget_};
+      GtkNativeSyncContext ctx{host->root_widget_, host};
       native->move(ctx, v->widget, node);
     }
   }
@@ -430,12 +386,6 @@ void NveGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   } else if (v->kind == WidgetKind::Fixed) {
     reinterpret_cast<NveGtkPaintFixed*>(v->widget)->view = nullptr;
     gtk_internal::unparent_children(v->content);
-  } else if (v->kind == WidgetKind::Entry || v->kind == WidgetKind::TextView) {
-    host->detach_im_context(*v);
-    GObject* source = v->kind == WidgetKind::Entry ? G_OBJECT(v->widget)
-                                                   : G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->widget)));
-    g_signal_handler_disconnect(source, v->changed_handler);
-    if (v->activate_handler != 0u) g_signal_handler_disconnect(v->widget, v->activate_handler);
   }
   if (v->focus != nullptr) {
     remove_controller(*v, v->focus);

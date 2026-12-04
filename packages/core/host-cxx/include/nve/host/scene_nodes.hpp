@@ -120,6 +120,7 @@ struct InteractionData {
   bool disabled = false;
   bool focusable = false;
   std::optional<int16_t> tab_index;
+  bool captures_text_keys = false;
 };
 
 struct DragDropData {
@@ -423,7 +424,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     static_cast<uint8_t>(r.bits(NVE_TABLE_INTERACTION_CURSOR)),
                                     r.boolean(NVE_TABLE_INTERACTION_DISABLED),
                                     r.boolean(NVE_TABLE_INTERACTION_FOCUSABLE),
-                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt};
+                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
+                                    r.boolean(NVE_TABLE_INTERACTION_CAPTURES_TEXT_KEYS)};
   }
   if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
     n.drag_drop = DragDropData{r.events(NVE_TABLE_DRAG_DROP_EVENTS_WORD),

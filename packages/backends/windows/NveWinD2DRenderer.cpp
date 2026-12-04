@@ -63,7 +63,7 @@ class Painter {
       if (has_before_paint) {
         paint_before_components(n, r, content, radius);
       }
-      if (!has_realizing && (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput)) text(n, content);
+      if (!has_realizing && n.kind == host::NodeKind::Text) text(n, content);
     }
     if (n.clips() && !r.empty()) {
       if (radius > 0.0f) {
@@ -193,30 +193,10 @@ class Painter {
   }
 
   void text(const WinNodeVisual& n, const Rect& r) {
-    std::string shown;
-    float alpha = 1.0f;
-    TextPaint style = n.text_style;
-    if (n.kind == host::NodeKind::TextInput) {  // the live window overlays an EDIT; screenshots see this
-      if (n.input.value.empty()) {
-        shown = n.input.placeholder;
-        alpha = 0.5f;
-      } else if (n.input.secure) {
-        for (const char c : n.input.value) {
-          if ((static_cast<unsigned char>(c) & 0xC0u) != 0x80u) shown += "\xE2\x80\xA2";  // one bullet per code point
-        }
-      } else {
-        shown = n.input.value;
-      }
-      if (!n.input.multiline) {
-        style.white_space = NVE_WHITE_SPACE_NO_WRAP;
-      } else {
-        style.overflow_wrap = NVE_OVERFLOW_WRAP_ANYWHERE;  // a text area breaks long words (`break-word`)
-      }
-    } else {
-      shown = n.text;
-    }
-    const std::span<const WinTextRun> runs =
-        n.kind == host::NodeKind::TextInput ? std::span<const WinTextRun>() : std::span<const WinTextRun>(n.text_runs);
+    const std::string& shown = n.text;
+    constexpr float alpha = 1.0f;
+    const TextPaint& style = n.text_style;
+    const std::span<const WinTextRun> runs(n.text_runs);
     if (shown.empty() || (runs.empty() && (style.color >> 24u) == 0u)) return;
     IDWriteTextLayout* layout = cache_.layout(text_, n.id, shown, style, r.width, r.height, runs);
     if (layout == nullptr) return;

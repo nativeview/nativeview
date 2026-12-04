@@ -2,6 +2,7 @@
 // app, submit, removal), queued wakes, synchronous destruction during EN_CHANGE, WM_GETOBJECT UIA
 // + WM_IME_* messages, WM_DPICHANGED single inline rescale, window manager HWNDs, and desktop menu
 // hooks / accelerator translator.
+#include "nve_host_modules.generated.h"
 #include "windows_d2d_offscreen.hpp"
 
 #include "NveWinShellHooks.hpp"
@@ -62,32 +63,37 @@ void test_window_inputs_and_wakes() {
   };
 
   NveWinHostWindow window(WinHostWindowOptions{.title = "test", .width = 320, .height = 200, .quit_on_destroy = false});
+  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
-  HWND edit = window.text_inputs().control_for_node(kInput);
-  HWND digits = window.text_inputs().control_for_node(kNumber);
-  NVE_CHECK(edit != nullptr && WinTextInputs::control_text(edit) == "hi" && WinTextInputs::control_text(digits) == "1");
+#if NVE_MOD_TEXT_INPUT
+  HWND edit = nve::text_input_windows::control_for_node(window.host().visual_tree(), kInput);
+  HWND digits = nve::text_input_windows::control_for_node(window.host().visual_tree(), kNumber);
+  NVE_CHECK(edit != nullptr && nve::text_input_windows::control_text(edit) == "hi" &&
+            nve::text_input_windows::control_text(digits) == "1");
   ::SetWindowTextW(edit, L"typed");  // EN_CHANGE -> TextChange -> app echo
   pump_messages();
   NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "typed" &&
             app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kInput) == 1u);
-  NVE_CHECK(WinTextInputs::control_text(edit) == "TYPED" && node(window.host(), kInput).input.value == "TYPED");
+  const auto snap = nve::text_input_windows::text_input_snapshot(window.host().visual_tree(), kInput);
+  NVE_CHECK(nve::text_input_windows::control_text(edit) == "TYPED" && snap && snap->value == "TYPED");
   ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
   NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "TYPED");
   // A rejected edit reverts at once; an accepted one stays; write-backs never echo upstream.
   ::SetWindowTextW(digits, L"1a");
-  NVE_CHECK(WinTextInputs::control_text(digits) == "1" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
+  NVE_CHECK(nve::text_input_windows::control_text(digits) == "1" &&
+            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
   ::SetWindowTextW(digits, L"12");
   pump_messages();
-  NVE_CHECK(WinTextInputs::control_text(digits) == "12" && number == "12" &&
+  NVE_CHECK(nve::text_input_windows::control_text(digits) == "12" && number == "12" &&
             app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
   // An app-side change arrives through a queued wake.
   (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "from app");
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   pump_messages();
-  NVE_CHECK(WinTextInputs::control_text(edit) == "from app");
+  NVE_CHECK(nve::text_input_windows::control_text(edit) == "from app");
   // Removing the node destroys its control (its EN_KILLFOCUS is not user input).
   ::SetFocus(edit);
   const size_t blurs = app.count(NVE_INTERACTION_EVENT_BLUR, kInput);
@@ -97,8 +103,9 @@ void test_window_inputs_and_wakes() {
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   (void)window.host().pump();
   pump_messages();
-  NVE_CHECK(window.text_inputs().size() == 1u && !::IsWindow(edit) &&
+  NVE_CHECK(nve::text_input_windows::text_input_count(window.host().visual_tree()) == 1u && !::IsWindow(edit) &&
             app.count(NVE_INTERACTION_EVENT_BLUR, kInput) == blurs);
+#endif
   window.close();
   pump_messages();
 }
@@ -175,12 +182,15 @@ struct CloseOnEditApp {
   }
 };
 
-/// Destroying the owning `NveWinHostWindow` (and its `WinTextInputs`) synchronously inside an
-/// `EN_CHANGE` dispatch must not use-after-free `WinTextInputs` when `dispatch_controlled_edit`
-/// queries the post-dispatch answer.
+/// Destroying the owning `NveWinHostWindow` synchronously inside an `EN_CHANGE` dispatch must not
+/// use-after-free the `text-input` component when `dispatch_controlled_edit` queries the answer.
 void test_destroy_window_during_en_change_dispatch() {
+#if !NVE_MOD_TEXT_INPUT
+  return;
+#else
   auto window = std::make_unique<NveWinHostWindow>(
       WinHostWindowOptions{.title = "uaf-guard", .width = 320, .height = 200, .quit_on_destroy = false});
+  nve::host_modules::register_component_plugins(window->host());
   std::string error;
   NVE_CHECK(window->create(::GetModuleHandleW(nullptr), &error));
   bool destroyed_in_callback = false;
@@ -192,12 +202,13 @@ void test_destroy_window_during_en_change_dispatch() {
   });
   NVE_CHECK(window->host().attach_interface(&CloseOnEditApp::get_interface));
   pump_messages();
-  HWND edit = window->text_inputs().control_for_node(CloseOnEditApp::kInput);
+  HWND edit = nve::text_input_windows::control_for_node(window->host().visual_tree(), CloseOnEditApp::kInput);
   NVE_CHECK(edit != nullptr && ::IsWindow(edit));
   // Raises EN_CHANGE synchronously -> event sink destroys `window` mid-dispatch.
   ::SetWindowTextW(edit, L"close");
   pump_messages();
   NVE_CHECK(destroyed_in_callback && window == nullptr && !::IsWindow(edit));
+#endif
 }
 
 /// Exercises `WM_GETOBJECT` (UIA root + `OBJID_CLIENT` + `OBJID_SYSMENU`) and `WM_IME_*` message
@@ -221,6 +232,7 @@ void test_window_uia_and_ime_messages() {
 
   NveWinHostWindow window(WinHostWindowOptions{.title = "uia-ime", .width = 320, .height = 200, .quit_on_destroy = false},
                           make_win_shell_window_hooks());
+  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
@@ -232,14 +244,16 @@ void test_window_uia_and_ime_messages() {
   (void)::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-4));
   (void)::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-1));
 
+#if NVE_MOD_TEXT_INPUT
   // Child EDIT focus keeps top-level window focus intact; IME messages emit Start/End cleanly.
-  HWND edit = window.text_inputs().control_for_node(kInput);
+  HWND edit = nve::text_input_windows::control_for_node(window.host().visual_tree(), kInput);
   NVE_CHECK(edit != nullptr);
   ::SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
   ::SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
   pump_messages();
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kInput) == 1u);
   NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kInput) == 1u);
+#endif
 
   window.close();
   pump_messages();
@@ -255,7 +269,7 @@ LRESULT CALLBACK dpi_probe_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
   return r;
 }
 
-int edit_font_height(HWND edit) {
+[[maybe_unused]] int edit_font_height(HWND edit) {
   LOGFONTW lf{};
   const auto font = reinterpret_cast<HFONT>(::SendMessageW(edit, WM_GETFONT, 0, 0));
   return font != nullptr && ::GetObjectW(font, sizeof(lf), &lf) == sizeof(lf) ? std::abs(lf.lfHeight) : 0;
@@ -264,7 +278,7 @@ int edit_font_height(HWND edit) {
 /// Synthetic `WM_DPICHANGED` (DPI and suggested rect doubled; the real `GetDpiForWindow` stays
 /// unchanged): the nested `WM_SIZE` from `SetWindowPos` must not lay out at the stale DPI, the
 /// surface and EDIT fonts follow the message's DPI once, inline, and no redundant
-/// `WM_APP_SYNC_INPUTS` (which would resync at the stale DPI) is left queued.
+/// `WM_APP_SYNC_NATIVE_VIEWS` (which would resync at the stale DPI) is left queued.
 void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   constexpr uint32_t kInput = 2u;
   ScriptedApp app;
@@ -275,15 +289,18 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   const uint32_t kids[] = {kInput};
   app.w.set_children(1u, kids);
   NveWinHostWindow window(WinHostWindowOptions{.title = "dpi", .width = 320, .height = 200, .quit_on_destroy = false});
+  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
-  HWND edit = window.text_inputs().control_for_node(kInput);
   const float s0 = window.host().config().scale_factor;
   const float w0 = window.host().config().width;
+#if NVE_MOD_TEXT_INPUT
+  HWND edit = nve::text_input_windows::control_for_node(window.host().visual_tree(), kInput);
   const int font0 = edit_font_height(edit);
   NVE_CHECK(edit != nullptr && font0 > 0);
+#endif
 
   RECT rc{};
   NVE_CHECK(::GetWindowRect(window.hwnd(), &rc));
@@ -308,9 +325,11 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   const WinHostConfig& c = window.host().config();
   NVE_CHECK(std::fabs(c.scale_factor - 2.0f * s0) < 1e-3f && reported_dpi == dpi2);
   NVE_CHECK(std::fabs(c.width - static_cast<float>(client.right) / c.scale_factor) < 1.0f);
+#if NVE_MOD_TEXT_INPUT
   NVE_CHECK(std::abs(edit_font_height(edit) - 2 * font0) <= 2);  // rescaled inline at the new DPI
+#endif
   MSG queued{};
-  NVE_CHECK(!::PeekMessageW(&queued, window.hwnd(), WM_APP_SYNC_INPUTS, WM_APP_SYNC_INPUTS, PM_NOREMOVE));
+  NVE_CHECK(!::PeekMessageW(&queued, window.hwnd(), WM_APP_SYNC_NATIVE_VIEWS, WM_APP_SYNC_NATIVE_VIEWS, PM_NOREMOVE));
   window.close();
   pump_messages();
 }

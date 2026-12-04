@@ -184,6 +184,9 @@ class NativeViewComponent {
   /// Releases native OS focus from the bound widget.
   virtual void blur(SyncContext&, NativeHandle&) {}
 
+  [[nodiscard]] virtual bool captures_text_keys(const NativeHandle&) const noexcept { return false; }
+  [[nodiscard]] virtual bool is_composing(const NativeHandle&) const noexcept { return false; }
+
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
 
   virtual void clear() noexcept {}
@@ -262,28 +265,14 @@ class ComponentRegistry {
     for (const auto& p : paint_plugins_) { if (p->has_live_paint()) p->invalidate_live_nodes(invalidator); }
   }
 
-  [[nodiscard]] PaintComp* paint_for_slot(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots ? paint_by_slot_[slot] : nullptr;
-  }
-
-  [[nodiscard]] NativeComp* native_for_slot(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots ? native_by_slot_[slot] : nullptr;
-  }
-
-  /// Forwards native OS focus to the `NativeViewComponent` registered at `primary_slot`, if any.
-  [[nodiscard]] bool focus_native(uint8_t primary_slot, SyncContext& ctx, NativeHandle& handle) const {
-    if (NativeComp* n = native_for_slot(primary_slot)) return n->focus(ctx, handle);
-    return false;
-  }
-
-  /// Forwards native OS blur to the `NativeViewComponent` registered at `primary_slot`, if any.
-  void blur_native(uint8_t primary_slot, SyncContext& ctx, NativeHandle& handle) const {
-    if (NativeComp* n = native_for_slot(primary_slot)) n->blur(ctx, handle);
-  }
-
-  [[nodiscard]] bool has_realizing_paint(uint8_t primary_slot) const noexcept {
-    return primary_slot < kMaxBatchTableSlots && realizing_paint_mask_.test(primary_slot);
-  }
+  [[nodiscard]] PaintComp* paint_for_slot(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots ? paint_by_slot_[slot] : nullptr; }
+  [[nodiscard]] NativeComp* native_for_slot(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots ? native_by_slot_[slot] : nullptr; }
+  /// Forwards native OS focus/blur and text-input capability queries to the `NativeViewComponent` at `primary_slot`.
+  [[nodiscard]] bool focus_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { auto* n = native_for_slot(s); return n != nullptr && n->focus(ctx, h); }
+  void blur_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->blur(ctx, h); }
+  [[nodiscard]] bool captures_text_keys(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->captures_text_keys(h); }
+  [[nodiscard]] bool is_composing(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->is_composing(h); }
+  [[nodiscard]] bool has_realizing_paint(uint8_t s) const noexcept { return s < kMaxBatchTableSlots && realizing_paint_mask_.test(s); }
 
   /// Active paint mask for a node row: O(1) bitmask test (0 on plain nodes).
   [[nodiscard]] SlotMask128 active_paint_mask(const NveNodeRow& row) const noexcept {
@@ -364,16 +353,10 @@ class ComponentRegistry {
   /// Cold-path lookup by table key (diagnostics/tests).
   [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept { return find_in(paint_plugins_, key); }
   [[nodiscard]] NativeComp* find_native_by_key(uint64_t key) const noexcept { return find_in(native_plugins_, key); }
-
-  void clear_plugins() noexcept {
-    for (auto& p : paint_plugins_) p->clear();
-    for (auto& n : native_plugins_) n->clear();
-  }
-
-  void prune_resources() noexcept {
-    for (auto& p : paint_plugins_) p->prune_resources();
-    for (auto& n : native_plugins_) n->prune_resources();
-  }
+  template <class Fn>
+  void for_each_native(Fn&& fn) const { for (const auto& n : native_plugins_) fn(*n); }
+  void clear_plugins() noexcept { for (auto& p : paint_plugins_) p->clear(); for (auto& n : native_plugins_) n->clear(); }
+  void prune_resources() noexcept { for (auto& p : paint_plugins_) p->prune_resources(); for (auto& n : native_plugins_) n->prune_resources(); }
 
   void reset_binding() noexcept {
     bound_epoch_ = kNoEpoch;

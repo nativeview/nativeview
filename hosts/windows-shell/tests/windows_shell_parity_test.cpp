@@ -2,8 +2,9 @@
 // Shift+Tab focus traversal with positive `tab_index` + modal scoping, Enter / Space activation
 // respecting `disabled` / `TextInput`, IME composition events, `set_on_scene_sync`, and ABI v6
 // Frame-0 file + bytes cold boot.
-#include "NveWinTextOffsets.hpp"
 #include "windows_test_helpers.hpp"
+
+#include <nve/text_input/text_offsets.hpp>
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/drag_events.hpp>
@@ -122,9 +123,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
 
   // TextInput IME composition sequence.
   app.events.clear();
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, "");
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "にほ");
-  (void)host.dispatch_composition(kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "日本");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, "");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "にほ");
+  (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "日本");
   const auto* cs = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_START);
   const auto* cu = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE);
   const auto* ce = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
@@ -251,6 +252,7 @@ void test_frame0_file_and_bytes_boot() {
 }
 
 void test_multiline_crlf_utf16_offsets_and_numeric_formatting() {
+  using namespace nve::text_input;
   // Multiline LF <-> CRLF UTF-16 offset round-trip across lines 1, 2, and 3 (including a 4-byte emoji).
   const std::string text = "a\xF0\x9F\x98\x80\nbc\ndef";  // LF u16: a(0) emoji(1..2) \n(3) b(4) c(5) \n(6) d(7) e(8) f(9)
   // CRLF u16: a(0) emoji(1..2) \r(3) \n(4) b(5) c(6) \r(7) \n(8) d(9) e(10) f(11)

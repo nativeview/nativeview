@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "image;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-qt-shell")
+set(NVE_MODULES "image;text-input;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-qt-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveDesktopToolkits.cmake")
 nve_enable_apple_objc_if_needed()
@@ -52,9 +52,13 @@ nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
 if(NOT TARGET nve::image_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx" "${CMAKE_BINARY_DIR}/nve_image_cxx")
 endif()
+if(NOT TARGET nve::text_input_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nve_text_input_cxx")
+endif()
 target_link_libraries(nve_qt_shell_test PRIVATE
   nve::backend_qt
   nve::image_cxx
+  nve::text_input_cxx
   nve::canvas_cxx
   nve::svg_cxx
   nve::host_test_support
@@ -103,6 +107,7 @@ if(TARGET nve::backend_qt_quick)
   target_link_libraries(nve_qt_quick_test PRIVATE
     nve::backend_qt_quick
     nve::image_cxx
+    nve::text_input_cxx
     nve::canvas_cxx
     nve::svg_cxx
     nve::host_test_support

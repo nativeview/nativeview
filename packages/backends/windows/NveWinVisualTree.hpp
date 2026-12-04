@@ -96,18 +96,6 @@ struct WinTextRun {
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
 
-/// Owned `nve.text_input` row (a secure field is single-line).
-struct WinTextInput {
-  uint32_t events = 0u;  // `NVE_TEXT_INPUT_EVENT_SET_*` bits
-  std::string value;
-  std::string placeholder;
-  bool multiline = false;
-  bool secure = false;  // `secure` or `InputKind::Password`
-  bool read_only = false;
-  uint8_t input_kind = NVE_INPUT_KIND_TEXT;
-  uint32_t max_length = 0u;
-};
-
 /// One retained node: everything painting, hit testing, and native overlays need, owned.
 struct WinNodeVisual {
   uint32_t id = 0u;      // packed `NodeId`
@@ -127,10 +115,9 @@ struct WinNodeVisual {
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint64_t redraw_count = 0u;  // paint-component invalidation count
-  WinTextInput input;
   host::ScrollData scroll;
   host::InteractionData interaction;
-  uint32_t drag_events = 0u;  // `NVE_DRAG_DROP_EVENT_SET_*` bits
+  uint32_t drag_events = 0u;     // `NVE_DRAG_DROP_EVENT_SET_*` bits
   bool draggable = false;
   uint8_t drag_accept = 0u;   // `NVE_DRAG_ACCEPT_MASK_*` bits
   uint8_t drop_effect = 0u;   // `NVE_DROP_EFFECT_*`
@@ -150,9 +137,6 @@ struct WinNodeVisual {
 
   [[nodiscard]] bool wants(NveInteractionEvent ev) const noexcept {
     return !interaction.disabled && (interaction.events & host::event_set_bit(ev)) != 0u;
-  }
-  [[nodiscard]] bool wants(NveTextInputEvent ev) const noexcept {
-    return !interaction.disabled && (input.events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool wants(NveScrollEvent ev) const noexcept {
     return !interaction.disabled && (scroll.events & host::event_set_bit(ev)) != 0u;
@@ -229,8 +213,20 @@ class NveWinVisualTree {
   [[nodiscard]] const WinNodeVisual* parent_in_layer(const WinNodeVisual* node) const noexcept {
     return (node == nullptr || node->is_top_layer) ? nullptr : find(node->parent);
   }
-  /// Live `TextInput` nodes (any order).
-  [[nodiscard]] std::span<const uint32_t> text_inputs() const noexcept { return text_inputs_; }
+  /// Generic native-view window lifecycle & message hooks (`WinNativeChildHook`).
+  void set_native_context(WinNativeSyncContext ctx) noexcept { native_ctx_ = ctx; }
+  [[nodiscard]] const WinNativeSyncContext& native_context() const noexcept { return native_ctx_; }
+  void sync_native_children(float scale);
+  void detach_native_children() noexcept;
+  bool handle_parent_message(uint32_t msg, uintptr_t wparam, intptr_t lparam, intptr_t* out_result);
+  bool handle_native_a11y_action(uint32_t node_id, const WinNativeA11yAction& action);
+  bool focus_native_node(uint32_t node_id);
+  void blur_native_node(uint32_t node_id);
+  [[nodiscard]] bool captures_text_keys(const WinNodeVisual& v) const noexcept;
+  [[nodiscard]] bool is_scene_focusable(uint32_t node_id) const noexcept {
+    const uint32_t idx = host::node_index(node_id);
+    return idx < focusable_facts_.size() && focusable_facts_[idx] != 0u;
+  }
   /// Bumped on every visible change (views, scroll offsets); hosts repaint when it moves.
   [[nodiscard]] uint64_t revision() const noexcept { return revision_; }
   [[nodiscard]] uint64_t created_count() const noexcept { return created_; }
@@ -291,7 +287,7 @@ class NveWinVisualTree {
     WinComponentRegistry& native_registry() const noexcept { return tree->components_; }
     const host::RuntimeSceneGuard* active_scene() const noexcept { return tree->scene_; }
     void invalidate_paint_node(uint32_t nid) noexcept { tree->invalidate_node_paint(nid); }
-    WinNativeSyncContext sync_ctx() const noexcept { return WinNativeSyncContext{}; }
+    WinNativeSyncContext sync_ctx() const noexcept { return tree->native_ctx_; }
     static WinNativeViewHandle* native_slot(Handle& view) noexcept { return &view->native_view; }
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
     Handle adopt_mounted(uint32_t id, uint8_t primary_slot, WinNativeViewHandle native_handle,
@@ -357,8 +353,9 @@ class NveWinVisualTree {
   std::vector<uint32_t> root_children_;
   std::vector<uint32_t> root_paint_order_;
   std::vector<uint32_t> open_top_layers_;  // overlay roots flagged `is_top_layer` by the last handoff
-  std::vector<uint32_t> text_inputs_;
-  std::vector<uint32_t> scrolled_;  // nodes with a non-zero published offset
+  WinNativeSyncContext native_ctx_{};
+  std::vector<uint32_t> scrolled_;       // nodes with a non-zero published offset
+  std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
   std::vector<uint32_t> touched_;   // views whose bounds must be recomputed (damage), unique per pass
   uint64_t touch_pass_ = 1u;        // current damage pass (`settle_damage` ends it)
   std::vector<uint32_t> subtree_;   // `touch_descendants` scratch

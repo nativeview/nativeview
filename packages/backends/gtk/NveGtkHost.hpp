@@ -74,11 +74,11 @@ struct GtkHostConfig {
 
 /// Native GTK4 host: one `libnve_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
-/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, TextInput → `GtkEntry`
-/// / `GtkTextView`, Scroll → `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`),
-/// plus opt-in `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography,
-/// GTK accessible roles/properties/states, Pango text measurement fed to layout, press / text /
-/// submit / focus / scroll events, live resize, and hot-reload / paired / app-state lifecycles.
+/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Scroll →
+/// `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`), plus opt-in
+/// `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography, GTK
+/// accessible roles/properties/states, Pango text measurement fed to layout, press / focus /
+/// scroll / table events, live resize, and hot-reload / paired / app-state lifecycles.
 class NveGtkHost {
  public:
   using EventCallback = host::HostSession::EventSink;
@@ -140,21 +140,23 @@ class NveGtkHost {
   // --- Input --------------------------------------------------------------------------------
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
   bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NVE_EVENT_FLAG_NO_BUBBLE);
-  bool dispatch_text_change(uint32_t node_id, std::string_view text);
-  bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u);
   bool dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
   /// Processes a GDK key press/release (`GtkEventControllerKey` entry point; also callable in tests).
   bool handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkModifierType state);
   /// Moves focus to `node_id` (`0` blurs), syncing GTK focus and dispatching Blur/Focus events.
   bool set_focused_node(uint32_t node_id);
-  /// The entry / text view `view` changed: a user edit dispatches `TextChange`, and an
-  /// in-process app's transformed or rejected answer is written back (`dispatch_controlled_edit`).
-  /// May destroy `view` (and this host).
-  void edit_text(GtkNodeView& view);
   void on_widget_focus_change(GtkNodeView& view, bool focused);
-  bool dispatch_submit(uint32_t node_id, std::string_view text);
   bool dispatch_focus(uint32_t node_id, bool focused);
+  /// Queues a callback to run immediately after the current `sync_views` pass releases its guard.
+  void defer_post_sync(std::function<void()> fn);
+  /// Lets a `GtkNativeViewComponent` enrich a mounted node's `GtkNodeSemantics` and re-apply a11y.
+  void update_native_semantics(uint32_t node_id, const std::function<void(GtkNodeSemantics&)>& fn);
+  [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
   bool dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, float x, float y, uint32_t session_id,
                               uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
@@ -182,7 +184,6 @@ class NveGtkHost {
                                                                     GtkAccessibleRelation rel) const;
   [[nodiscard]] GtkWidget* widget_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] bool has_drop_target_for_node_id(uint32_t node_id) const noexcept;
-  [[nodiscard]] GtkIMContext* im_context_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] bool is_composing_node(uint32_t node_id) const noexcept;
   [[nodiscard]] uint32_t focused_node_id() const noexcept { return focused_node_id_; }
   [[nodiscard]] uint64_t live_announcement_count() const noexcept { return live_announcement_count_; }
@@ -229,7 +230,7 @@ class NveGtkHost {
     GtkComponentRegistry& native_registry() const noexcept { return host->components_; }
     const host::RuntimeSceneGuard* active_scene() const noexcept { return host->scene_; }
     void invalidate_paint_node(uint32_t nid) noexcept { host->invalidate_node_paint(nid); }
-    GtkNativeSyncContext sync_ctx() const noexcept { return GtkNativeSyncContext{host->root_widget_}; }
+    GtkNativeSyncContext sync_ctx() const noexcept { return GtkNativeSyncContext{host->root_widget_, host}; }
     static GtkWidget** native_slot(GtkNodeView* view) noexcept;
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
     Handle adopt_mounted(uint32_t id, uint8_t primary_slot, GtkWidget* widget, GtkNativeViewComponent* native);
@@ -258,7 +259,6 @@ class NveGtkHost {
   };
 
   bool dispatch(const NveEvent& ev);
-  bool dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   void install_wake_poster();
   void sync_views();
   void update_live_paint_timer() noexcept;
@@ -272,20 +272,12 @@ class NveGtkHost {
   /// Queues the scroll view owning content `container` (if any) for `update_scroll_extents`.
   void mark_scroll_extents(GtkWidget* container);
   void update_scroll(GtkNodeView& view, const host::NodeData& node);
-  void update_text_input(GtkNodeView& view, const host::NodeData& node);
   void update_press(GtkNodeView& view, const host::NodeData& node);
   void update_drag_drop(GtkNodeView& view, const host::NodeData& node);
   void update_scroll_extents();
   void sync_aria_relations();
   void announce_live_region(GtkWidget* widget, const GtkNodeSemantics& before, const GtkNodeSemantics& after,
                             bool initial);
-  void attach_im_context(GtkNodeView& view);
-  void detach_im_context(GtkNodeView& view);
-  void on_im_preedit_start(GtkNodeView& view);
-  void on_im_preedit_changed(GtkNodeView& view);
-  void on_im_preedit_end(GtkNodeView& view);
-  void on_im_commit(GtkNodeView& view, const char* text);
-  void flush_pending_preedit_end(uint32_t node_id);
   [[nodiscard]] bool step_tab_focus(bool reverse);
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept;
   // Top layer (NveGtkTopLayer.cpp).
@@ -306,11 +298,6 @@ class NveGtkHost {
   [[nodiscard]] static double query_widget_scale(GtkWidget* widget) noexcept;
   [[nodiscard]] std::string scoped_class(uint32_t node_id) const;
 
-  static void on_im_preedit_start_cb(GtkIMContext* im, gpointer user_data);
-  static void on_im_preedit_changed_cb(GtkIMContext* im, gpointer user_data);
-  static void on_im_preedit_end_cb(GtkIMContext* im, gpointer user_data);
-  static void on_im_commit_cb(GtkIMContext* im, const char* text, gpointer user_data);
-  static void on_input_realize_cb(GtkWidget* widget, gpointer user_data);
   static gboolean on_key_pressed(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
                                  gpointer user_data);
   static void on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
@@ -370,7 +357,8 @@ class NveGtkHost {
   guint live_paint_timer_id_ = 0u;
   uint32_t focused_node_id_ = 0u;
   uint32_t pending_blur_id_ = 0u;
-  uint32_t pending_compose_end_id_ = 0u;
+  std::vector<uint8_t> focusable_facts_;
+  std::vector<std::function<void()>> post_sync_actions_;
   uint32_t drag_session_seq_ = 0u;
   bool relations_dirty_ = false;
   uint64_t live_announcement_count_ = 0u;
