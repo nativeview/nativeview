@@ -107,6 +107,7 @@ public enum NvWidgetImageDownsampler {
 ///
 /// Hoists `.containerBackground(for: .widget)` and `.widgetURL(_:)` directly onto the concrete
 /// root view to honor WidgetKit's archival requirements.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetRootView: View {
     public nonisolated let scene: NvWidgetScene
     public nonisolated let renderInlineContainerBackground: Bool
@@ -179,6 +180,7 @@ public struct NvWidgetInlineView: View {
 /// `.widgetURL(_:)` concretely hoisted on `NvWidgetRootView`) so the static SwiftUI type graph
 /// stays O(1) instead of expanding an exponential `4^10` nested `_ConditionalContent` tree
 /// (which breaks `WidgetRenderer_Default`'s interactive control transition diffing on iOS).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetNodeView: View {
     public nonisolated let node: NvWidgetNode
     public nonisolated let family: NvWidgetFamily
@@ -272,6 +274,7 @@ public struct NvWidgetNodeView: View {
 }
 
 /// Concrete terminal leaf renderer for non-container widget nodes.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetLeafNodeView: View {
     public nonisolated let node: NvWidgetNode
     public nonisolated let family: NvWidgetFamily

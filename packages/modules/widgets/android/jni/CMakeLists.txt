@@ -35,6 +35,19 @@ if(NOT MSVC)
   target_compile_options(nv_widgets_host_jni PRIVATE -Wall -Wextra -Werror)
 endif()
 
+if(ANDROID)
+  # Bundle both the widget provider JNI bridge (`NvWidgetsJni.cpp`) and the Direct-FFI host bridge
+  # (`NvWidgetsHostJni.cpp`) into `libnv_widgets_jni.so` inside `nativeview-widgets-android`'s AAR.
+  # Symbols supplied by the consumer app's Rust widget provider (`nv_widget_*`) and
+  # `libnv_android_shell.so` (`nv_runtime_*`) resolve dynamically at runtime.
+  add_library(nv_widgets_jni_shared SHARED
+    $<TARGET_OBJECTS:nv_widgets_jni>
+    $<TARGET_OBJECTS:nv_widgets_host_jni>
+  )
+  set_target_properties(nv_widgets_jni_shared PROPERTIES OUTPUT_NAME "nv_widgets_jni")
+  target_link_options(nv_widgets_jni_shared PRIVATE "-Wl,--unresolved-symbols=ignore-all")
+endif()
+
 if(NOT ANDROID)
   find_package(JNI REQUIRED)
   target_include_directories(nv_widgets_jni PRIVATE ${JNI_INCLUDE_DIRS})

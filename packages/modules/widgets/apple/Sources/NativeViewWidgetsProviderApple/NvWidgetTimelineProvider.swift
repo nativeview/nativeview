@@ -142,6 +142,7 @@ public struct NvWidgetTimelineEntry: TimelineEntry, Sendable {
 ///
 /// Uses a dedicated synchronous render closure per call so `batchBegin` -> `batchRender*` ->
 /// `batchEnd` executes strictly on one OS thread with zero cross-thread hops and zero idle RSS.
+@available(iOS 17, macOS 14, watchOS 10, *)
 public struct NvWidgetTimelineProvider: AppIntentTimelineProvider, Sendable {
     public typealias Entry = NvWidgetTimelineEntry
     public typealias Intent = NvWidgetEntityConfigIntent

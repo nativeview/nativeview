@@ -70,6 +70,7 @@ internal extension NvWidgetVerticalAlignment {
 
 /// Concrete, flat `ViewModifier` applying node background, clip shape, and border with `O(1)`
 /// static SwiftUI generic metadata (avoiding nested `@ViewBuilder` `_ConditionalContent` fan-out).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetSurfaceModifier: ViewModifier {
     let background: NvWidgetColor?
     let borderColor: NvWidgetColor?
@@ -111,6 +112,7 @@ internal struct NvWidgetSurfaceModifier: ViewModifier {
 }
 
 /// Concrete root container background view honoring both fill and border (`CardVariant::Outlined`).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetRootBackgroundView: View {
     let rootBg: NvWidgetRootBackground
 
@@ -137,6 +139,7 @@ internal struct NvWidgetRootBackgroundView: View {
 
 /// Concrete `ViewModifier` applying node padding, sizing, surface, margin, opacity, privacy,
 /// accentability, and accessibility with minimal static generic branching per depth step.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetStyleModifier: ViewModifier {
     let style: NvWidgetNodeStyle
 
@@ -182,6 +185,7 @@ internal struct NvWidgetStyleModifier: ViewModifier {
 
 /// Concrete `ViewModifier` wrapping a node in `Button(intent:)` and/or `Link(destination:)`
 /// directly on its owning container or leaf node.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetInteractionModifier: ViewModifier {
     let action: NvWidgetActionDescriptor?
     let disabled: Bool
@@ -223,6 +227,7 @@ internal struct NvWidgetInteractionModifier: ViewModifier {
     }
 }
 
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal extension View {
     /// Unconditional `EdgeInsets` padding (zero `_ConditionalContent` generic fan-out).
     func applyPadding(_ insets: NvWidgetEdgeInsets) -> some View {
@@ -322,6 +327,7 @@ internal extension View {
     }
 }
 
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal extension Image {
     @ViewBuilder
     func applyImageTint(_ tint: NvWidgetColor?) -> some View {

@@ -1,4 +1,9 @@
 pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+        id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    }
     repositories {
         google()
         mavenCentral()
@@ -14,7 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nativeview-module-camera-android"
+rootProject.name = "nativeview-camera-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

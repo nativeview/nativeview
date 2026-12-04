@@ -39,6 +39,31 @@ CNV_ABI_HEADERS: tuple[str, ...] = (
     "nv_app_scene_policy.generated.h",
 )
 
+CNV_ABI_HOST_HEADERS: tuple[str, ...] = (
+    "api.h",
+    "table_word.h",
+)
+
+# Private C helper headers included by AppleCore `.m` files from `packages/modules/<mod>/cxx/include/`.
+APPLE_CORE_PRIVATE_HEADERS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "NativeViewDesktopMenuAppleCore": (
+        "packages/modules/desktop-menu/cxx/include",
+        ("nv/desktop_menu/desktop_menu_helpers_c.h",),
+    ),
+    "NativeViewFilesystemAppleCore": (
+        "packages/modules/filesystem/cxx/include",
+        ("nv/filesystem/filesystem_helpers_c.h",),
+    ),
+    "NativeViewLinkingAppleCore": (
+        "packages/modules/linking/cxx/include",
+        ("nv/linking/url_validate_c.h", "nv/linking/nv_deep_link_policy.generated.h"),
+    ),
+    "NativeViewSystemEnvAppleCore": (
+        "packages/modules/system-env/cxx/include",
+        ("nv/system_env/theme_helpers_c.h",),
+    ),
+}
+
 # Exact 32 Wave 1 library products per docs/design/release-pipeline.md §7.2.
 WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     # Core & Backends (5)
@@ -102,6 +127,7 @@ class TargetSpec:
     hybrid_module_name: str | None = None
     hybrid_abi_c: str | None = None
     extra_include_copy: tuple[tuple[str, str], ...] = ()
+    swift_language_mode: str | None = None
     optional: bool = False
 
 
@@ -215,6 +241,7 @@ def build_target_specs() -> list[TargetSpec]:
             name="NativeViewSwiftUI",
             source_rel="packages/backends/swiftui/Sources/NativeViewSwiftUI",
             dependencies=("NativeViewAppleCore", "CNvAbi", "NativeViewHost", "NativeViewHostAbi"),
+            swift_language_mode=".v5",
         ),
     ]
 
@@ -404,6 +431,10 @@ def _ignore_copy(_dir: str, names: list[str]) -> set[str]:
     return {n for n in names if n in EXCLUDED_COPY_NAMES}
 
 
+def _ignore_copy_c_headers(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if n in EXCLUDED_COPY_NAMES or n.endswith(".hpp")}
+
+
 def stage_cnv_abi(repo_root: Path, stage_dir: Path) -> None:
     """Materialize the single authoritative Sources/CNvAbi target with all 5 ABI headers."""
     src_gen_dir = repo_root / "packages/core/host-cxx/include/nv/generated"
@@ -417,13 +448,23 @@ def stage_cnv_abi(repo_root: Path, stage_dir: Path) -> None:
         if not src.is_file():
             missing.append(str(src))
         else:
-            shutil.copy2(src, dst_hdr_dir / header)
+            text = src.read_text(encoding="utf-8")
+            text = text.replace('#include "../host/', '#include "nv/host/')
+            (dst_hdr_dir / header).write_text(text, encoding="utf-8")
 
     if missing:
         raise RuntimeError(
             "missing required generated ABI header(s) — run `cargo xtask codegen abi` first:\n  "
             + "\n  ".join(missing)
         )
+
+    src_host_dir = repo_root / "packages/core/host-cxx/include/nv/host"
+    dst_host_dir = dst_target / "include/nv/host"
+    for host_hdr in CNV_ABI_HOST_HEADERS:
+        src_h = src_host_dir / host_hdr
+        if src_h.is_file():
+            dst_host_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_h, dst_host_dir / host_hdr)
 
     mm_lines = ["module CNvAbi [system] {"]
     mm_lines.extend(f'    header "nv/generated/{h}"' for h in CNV_ABI_HEADERS)
@@ -494,7 +535,36 @@ def stage_target(repo_root: Path, stage_dir: Path, spec: TargetSpec) -> bool:
         if extra_src.is_dir():
             extra_dst = dst / extra_dst_rel
             extra_dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(extra_src, extra_dst, ignore=_ignore_copy, dirs_exist_ok=True)
+            shutil.copytree(extra_src, extra_dst, ignore=_ignore_copy_c_headers, dirs_exist_ok=True)
+
+    private_hdrs = APPLE_CORE_PRIVATE_HEADERS.get(spec.name)
+    if private_hdrs is not None:
+        base_rel, rel_hdrs = private_hdrs
+        base_dir = repo_root / base_rel
+        for rel_hdr in rel_hdrs:
+            src_hdr = base_dir / rel_hdr
+            if src_hdr.is_file():
+                dst_hdr = dst / rel_hdr
+                dst_hdr.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_hdr, dst_hdr)
+                old_inc = f'#include "../../../cxx/include/{rel_hdr}"'
+                new_inc = f'#include "{rel_hdr}"'
+                for fpath in dst.rglob("*"):
+                    if fpath.is_file() and fpath.suffix in {".m", ".mm", ".c", ".h"}:
+                        txt = fpath.read_text(encoding="utf-8")
+                        if old_inc in txt:
+                            fpath.write_text(txt.replace(old_inc, new_inc), encoding="utf-8")
+    # Strip `@retroactive ` on intra-package `NativeViewHost` ABI protocol conformances:
+    # in the monorepo `host-swift` is a separate package, whereas the mirror unifies them.
+    if spec.name in ("NativeViewSwiftUI", "NativeViewWidgetsProviderApple"):
+        abi_proto_re = re.compile(
+            r"@retroactive\s+((?:TableView|NodeRow|LayoutRect|ScrollOffset|TextRun|ParagraphSpan|OverlayItem|SceneView|SceneFact)ABI)\b"
+        )
+        for fpath in dst.rglob("*.swift"):
+            txt = fpath.read_text(encoding="utf-8")
+            updated = abi_proto_re.sub(r"\1", txt)
+            if updated != txt:
+                fpath.write_text(updated, encoding="utf-8")
     return True
 
 
@@ -552,11 +622,15 @@ def render_package_swift(
                 lines.append("            dependencies: [")
                 lines.extend(f'                "{d}",' for d in deps)
                 lines.append("            ],")
-        path_comma = "," if (spec.public_headers_path or spec.linker_frameworks) else ""
+        has_tail = bool(spec.public_headers_path or spec.swift_language_mode or spec.linker_frameworks)
+        path_comma = "," if has_tail else ""
         lines.append(f'            path: "Sources/{spec.name}"{path_comma}')
         if spec.public_headers_path:
-            hdr_comma = "," if spec.linker_frameworks else ""
+            hdr_comma = "," if (spec.swift_language_mode or spec.linker_frameworks) else ""
             lines.append(f'            publicHeadersPath: "{spec.public_headers_path}"{hdr_comma}')
+        if spec.swift_language_mode:
+            sw_comma = "," if spec.linker_frameworks else ""
+            lines.append(f"            swiftSettings: [.swiftLanguageMode({spec.swift_language_mode})]{sw_comma}")
         if spec.linker_frameworks:
             lines.append("            linkerSettings: [")
             for fw, platforms in spec.linker_frameworks:

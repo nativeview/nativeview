@@ -1,9 +1,18 @@
 plugins {
-    id("com.android.library") version "8.8.2"
+    id("com.android.library")
 }
 
 group = "io.github.nativeview"
-version = "0.1.0"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+description = "NativeView Android AppWidgets & RemoteViews module (bundles libnv_widgets_jni.so)."
+
+val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile
+val nvHasGeneratedAbiHeaders =
+    nvRepoRoot.resolve("packages/core/host-cxx/include/nv/generated/nv_abi.generated.h").isFile &&
+        nvRepoRoot.resolve("packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridSpec.generated.hpp").isFile
+val nvEnableWidgetsNativeBuild =
+    providers.gradleProperty("nvSkipWidgetsNativeBuild").orNull?.toBoolean() != true &&
+        nvHasGeneratedAbiHeaders
 
 android {
     namespace = "io.github.nativeview.modules.widgets"
@@ -12,6 +21,24 @@ android {
     defaultConfig {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
+        if (nvEnableWidgetsNativeBuild) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+            }
+            externalNativeBuild {
+                cmake {
+                    targets("nv_widgets_jni_shared")
+                }
+            }
+        }
+    }
+
+    if (nvEnableWidgetsNativeBuild) {
+        externalNativeBuild {
+            cmake {
+                path = file("jni/CMakeLists.txt")
+            }
+        }
     }
 
     compileOptions {

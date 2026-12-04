@@ -1,11 +1,12 @@
 plugins {
-    id("com.android.library") version "8.8.2"
-    id("org.jetbrains.kotlin.android") version "2.1.10"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 group = "io.github.nativeview"
-version = "0.1.0"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+description = "NativeView Jetpack Compose rendering backend."
 
 android {
     namespace = "io.github.nativeview.compose"

@@ -1,1 +1,6 @@
 extern module CameraHybridAbi "../../../../cxx/include/module.modulemap"
+
+module CameraPolicyAbi [system] {
+  header "../../../../cxx/include/nv/camera/nv_camera_policy.generated.h"
+  export *
+}

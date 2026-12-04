@@ -16,12 +16,8 @@ import NativeViewSecureStoreApple
 import NativeViewStandardSwift
 import NativeViewSwiftUI
 import NativeViewSystemEnvApple
-import NativeViewVideoApple
-import NativeViewWebViewApple
 import SecureStoreHybridAbi
 import SystemEnvHybridAbi
-import VideoHybridAbi
-import WebviewHybridAbi
 import XCTest
 
 private final class BytesCollector: @unchecked Sendable {
@@ -177,127 +173,6 @@ final class NvDirectOsModulesTests: XCTestCase {
         try haptics.notification(surface: emptySurface, kind: .success)
         try haptics.selection(surface: emptySurface)
         #endif
-
-        // 7. WebView (real WKWebView session lifecycle, URL allowlist, cancel, and surface teardown)
-        let webView = AppleWebViewHost(isolated: true)
-        let wvCaps = try webView.capabilities(surface: emptySurface)
-        #if os(macOS) || os(iOS) || os(visionOS)
-        XCTAssertTrue(wvCaps.supported)
-        XCTAssertTrue(wvCaps.supportsEvaluateScript)
-        XCTAssertTrue(wvCaps.supportsPostMessage)
-        let s1 = NvSurfaceToken(surface_id: 21, reload_gen: 1)
-        let s2 = NvSurfaceToken(surface_id: 22, reload_gen: 1)
-        XCTAssertThrowsError(try webView.createSession(
-            surface: s1,
-            config: WebViewConfig(
-                initialUrl: "javascript:alert(1)",
-                allowsBackForward: true,
-                javascriptEnabled: true,
-                userAgent: nil
-            )
-        ))
-        let sid1 = try webView.createSession(
-            surface: s1,
-            config: WebViewConfig(
-                initialUrl: "https://example.com/swift",
-                allowsBackForward: true,
-                javascriptEnabled: true,
-                userAgent: nil
-            )
-        )
-        let sid2 = try webView.createSession(
-            surface: s2,
-            config: WebViewConfig(
-                initialUrl: "https://example.com/other",
-                allowsBackForward: true,
-                javascriptEnabled: true,
-                userAgent: nil
-            )
-        )
-        XCTAssertEqual(try webView.currentUrl(surface: s1, sessionId: sid1), "https://example.com/swift")
-        XCTAssertThrowsError(try webView.navigate(surface: s1, sessionId: sid1, url: "file:///etc/passwd"))
-        try webView.navigate(surface: s1, sessionId: sid1, url: "https://example.com/next")
-        XCTAssertEqual(try webView.currentUrl(surface: s1, sessionId: sid1), "https://example.com/next")
-        try webView.setAllowsBackForward(surface: s1, sessionId: sid1, enabled: false)
-        XCTAssertThrowsError(try webView.goBack(surface: s1, sessionId: sid1))
-        // Cross-surface oracle check: s1 probing s2's js-disabled session returns notFound (not permissionDenied).
-        let jsOffSid = try webView.createSession(
-            surface: s2,
-            config: WebViewConfig(
-                initialUrl: "about:blank",
-                allowsBackForward: true,
-                javascriptEnabled: false,
-                userAgent: nil
-            )
-        )
-        let evalOracle = expectation(description: "webview cross-surface oracle returns notFound")
-        webView.evaluateScript(surface: s1, requestId: 403, sessionId: jsOffSid, script: "1+1") { res in
-            if case .failure(.status(let code)) = res {
-                XCTAssertEqual(code, ModStatus.notFound.rawValue)
-            } else {
-                XCTFail("Expected notFound error")
-            }
-            evalOracle.fulfill()
-        }
-        wait(for: [evalOracle], timeout: 2.0)
-        try webView.closeSession(surface: s2, sessionId: jsOffSid)
-
-        // Live evaluateScript completion on about:blank / loadHtml.
-        try webView.loadHtml(surface: s1, sessionId: sid1, html: "<html><body>hi</body></html>", baseUrl: nil)
-        let evalLive = expectation(description: "webview live evaluateScript returns result")
-        webView.evaluateScript(surface: s1, requestId: 405, sessionId: sid1, script: "20 + 22") { res in
-            if case .success(let value) = res {
-                XCTAssertEqual(value, "42")
-            } else {
-                XCTFail("Expected 42 result, got \(res)")
-            }
-            evalLive.fulfill()
-        }
-        wait(for: [evalLive], timeout: 3.0)
-
-        let evalCancel = expectation(description: "webview evaluateScript cancel")
-        webView.cancel(surface: s1, requestId: 404)
-        webView.evaluateScript(surface: s1, requestId: 404, sessionId: sid1, script: "1+1") { res in
-            if case .failure(.status(let code)) = res {
-                XCTAssertEqual(code, ModStatus.cancelled.rawValue)
-            } else {
-                XCTFail("Expected cancelled error")
-            }
-            evalCancel.fulfill()
-        }
-        wait(for: [evalCancel], timeout: 2.0)
-        webView.onSurfaceTeardown(surface: s1)
-        XCTAssertThrowsError(try webView.currentUrl(surface: s1, sessionId: sid1))
-        XCTAssertEqual(try webView.currentUrl(surface: s2, sessionId: sid2), "https://example.com/other")
-        try webView.closeSession(surface: s2, sessionId: sid2)
-        #else
-        XCTAssertFalse(wvCaps.supported)
-        #endif
-
-        // 8. Video (real AVFoundation Direct-FFI session registry, surface-scoped)
-        let video = AppleVideoHost(isolated: true)
-        let videoSurface = NvSurfaceToken(surface_id: 9, reload_gen: 1)
-        let videoCaps = try video.capabilities(surface: videoSurface)
-        #if !os(watchOS)
-        XCTAssertTrue(videoCaps.supported)
-        let vidSid = try video.createSession(
-            surface: videoSurface,
-            config: VideoPlayerConfig(
-                sourceUri: "https://example.com/swift.mp4",
-                autoplay: false,
-                muted: true,
-                looping: false,
-                allowBackgroundAudio: false,
-                volume: 0.8,
-                playbackRate: 1.0,
-                progressIntervalMs: 0
-            )
-        )
-        try video.seekMs(surface: videoSurface, sessionId: vidSid, positionMs: 3_000)
-        XCTAssertEqual(try video.playbackState(surface: videoSurface, sessionId: vidSid).positionMs, 3_000)
-        video.onSurfaceTeardown(surface: videoSurface)
-        XCTAssertThrowsError(try video.playbackState(surface: videoSurface, sessionId: vidSid))
-        #endif
     }
 
     /// `NvDirectOsModules.handleIncomingUrl` (SwiftUI `.onOpenURL`) feeds the one Linking queue;
@@ -427,11 +302,6 @@ final class NvDirectOsModulesTests: XCTestCase {
         XCTAssertEqual(camCaps.supports_photo, camCaps.has_camera)
         XCTAssertEqual(camCaps.supports_video_recording, camCaps.has_camera)
         XCTAssertEqual(camCaps.max_concurrent_sessions >= 1, camCaps.has_camera)
-        XCTAssertNotNil(session.getHostOps(
-            interfaceId: VideoDirectConstants.serviceId,
-            schemaHash: VideoDirectConstants.schemaHash,
-            expectedSize: MemoryLayout<NvModVideoHostOps>.stride
-        ))
 
         // Emit retained theme & deep-link push events directly into `libnv_runtime` v8 DirectEventHub.
         XCTAssertGreaterThanOrEqual(modules.notifyThemeChanged(), 0)

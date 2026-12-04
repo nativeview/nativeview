@@ -1,5 +1,5 @@
 plugins {
-    id("com.android.library") version "8.8.2"
+    id("com.android.library")
 }
 
 group = "io.github.nativeview"

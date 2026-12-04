@@ -3,9 +3,9 @@ import PackageDescription
 
 let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
-    "haptics", "desktop-menu", "webview", "camera", "video", "app-scene",
+    "haptics", "desktop-menu", "camera", "app-scene",
 ]
-let visualModules = ["media-fit", "svg", "canvas", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input"]
+let visualModules = ["media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input"]
 
 let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewSwiftUI", package: "swiftui"),
@@ -20,16 +20,11 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewHapticsApple", package: "haptics"),
     .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
     .product(name: "NativeViewDesktopMenuApple", package: "desktop-menu"),
-    .product(name: "WebviewHybridAbi", package: "webview"),
-    .product(name: "NativeViewWebViewApple", package: "webview"),
     .product(name: "CameraHybridAbi", package: "camera"),
     .product(name: "NativeViewCameraApple", package: "camera"),
-    .product(name: "VideoHybridAbi", package: "video"),
-    .product(name: "NativeViewVideoApple", package: "video"),
     .product(name: "AppSceneHybridAbi", package: "app-scene"),
     .product(name: "NativeViewAppSceneApple", package: "app-scene"),
     .product(name: "NativeViewSvgSwiftUI", package: "svg"),
-    .product(name: "NativeViewCanvasSwiftUI", package: "canvas"),
     .product(name: "NativeViewImageSwiftUI", package: "image"),
     .product(name: "NativeViewToggleSwiftUI", package: "toggle"),
     .product(name: "NativeViewGaugeSwiftUI", package: "gauge"),
@@ -44,7 +39,6 @@ let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
     .product(name: "NativeViewMediaFit", package: "media-fit"),
     .product(name: "NativeViewSvgApple", package: "svg"),
-    .product(name: "NativeViewCanvasApple", package: "canvas"),
     .product(name: "NativeViewImageApple", package: "image"),
     .product(name: "NativeViewToggleApple", package: "toggle"),
     .product(name: "NativeViewGaugeApple", package: "gauge"),

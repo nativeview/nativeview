@@ -11,8 +11,6 @@ import NativeViewLinkingApple
 import NativeViewSecureStoreApple
 import NativeViewSwiftUI
 import NativeViewSystemEnvApple
-import NativeViewVideoApple
-import NativeViewWebViewApple
 
 /// Thin SwiftUI host lifecycle container for the Apple Direct-FFI OS module leaves.
 public final class NvDirectOsModules: @unchecked Sendable {
@@ -24,9 +22,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
     public let haptics = AppleHapticsHost()
     public let desktopMenu: NvDesktopMenuAppleHost
     public let appScene = NvAppSceneAppleHost()
-    public let webView = AppleWebViewHost()
     public let camera = AppleCameraHost()
-    public let video = AppleVideoHost()
 
     private let clipboardReg: ClipboardHostRegistration
     private let filesystemReg: FilesystemHostRegistration
@@ -36,8 +32,6 @@ public final class NvDirectOsModules: @unchecked Sendable {
     private let hapticsReg: HapticsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
     private let appSceneReg: AppSceneHostRegistration
-    private let webViewReg: WebViewHostRegistration
-    private let videoReg: VideoHostRegistration
 
     public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true) {
         self.clipboard = AppleClipboardHost(pasteboardName: pasteboardName)
@@ -46,7 +40,6 @@ public final class NvDirectOsModules: @unchecked Sendable {
         self.secureStoreReg = SecureStoreHostRegistration(secureStore); self.linkingReg = LinkingHostRegistration(linking)
         self.systemEnvReg = SystemEnvHostRegistration(systemEnv); self.hapticsReg = HapticsHostRegistration(haptics)
         self.desktopMenuReg = DesktopMenuHostRegistration(desktopMenu); self.appSceneReg = AppSceneHostRegistration(appScene)
-        self.webViewReg = WebViewHostRegistration(webView); self.videoReg = VideoHostRegistration(video)
     }
 
     deinit { appScene.shutdown(); desktopMenu.shutdown(); unregisterAll() }
@@ -72,12 +65,10 @@ public final class NvDirectOsModules: @unchecked Sendable {
             hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             desktopMenuReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             appSceneReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
-            webViewReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             camera.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
-            videoReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
         ]
         if let err = codes.first(where: { $0 < 0 }) { unregisterAll(); return err }
-        linking.setEventSink(eventSink); webView.setEventSink(eventSink); video.setEventSink(eventSink)
+        linking.setEventSink(eventSink)
         systemEnv.startObserving(sink: eventSink)
         return ModStatus.ok.rawValue
     }
@@ -85,8 +76,8 @@ public final class NvDirectOsModules: @unchecked Sendable {
     public func unregisterAll() {
         let nullSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
         systemEnv.stopObserving(); linking.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
-        appScene.setEventSink(nullSink); webView.setEventSink(nullSink); camera.setEventSink(nullSink); video.setEventSink(nullSink)
-        videoReg.unregister(); camera.unregister(); webViewReg.unregister(); appSceneReg.unregister(); desktopMenuReg.unregister()
+        appScene.setEventSink(nullSink); camera.setEventSink(nullSink)
+        camera.unregister(); appSceneReg.unregister(); desktopMenuReg.unregister()
         hapticsReg.unregister(); systemEnvReg.unregister(); linkingReg.unregister(); secureStoreReg.unregister()
         filesystemReg.unregister(); clipboardReg.unregister()
     }

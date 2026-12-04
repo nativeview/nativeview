@@ -1,11 +1,12 @@
 plugins {
-    id("com.android.library") version "8.8.2"
-    id("org.jetbrains.kotlin.android") version "2.1.10"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 group = "io.github.nativeview"
-version = "0.1.0"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+description = "NativeView standard Android Views and Jetpack Compose pack."
 
 android {
     namespace = "io.github.nativeview.standard"
@@ -49,8 +50,6 @@ dependencies {
     api("io.github.nativeview:nativeview-backend-android")
     api("io.github.nativeview:nativeview-backend-compose")
     api("io.github.nativeview:nativeview-app-scene-android")
-    api("io.github.nativeview:nativeview-canvas-android")
-    api("io.github.nativeview:nativeview-canvas-compose")
     api("io.github.nativeview:nativeview-charts-android")
     api("io.github.nativeview:nativeview-charts-compose")
     api("io.github.nativeview:nativeview-clipboard-android")

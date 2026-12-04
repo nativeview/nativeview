@@ -379,6 +379,7 @@ public struct NvWidgetActionRunner: Sendable {
 /// Static `AppIntentsPackage` marker required for Release/TestFlight intent metadata extraction.
 ///
 /// Consumer `.appex` targets MUST declare `static var includedPackages: [any AppIntentsPackage.Type] { [NvWidgetsAppIntentsPackage.self] }`.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetsAppIntentsPackage: AppIntentsPackage {}
 
 /// Shared implementation for background (`NvWidgetActionIntent`) and foreground
@@ -505,10 +506,12 @@ public struct NvWidgetOpenAppActionIntent: NvWidgetActionIntentProtocol {
 }
 
 #if canImport(ActivityKit) && os(iOS)
+@available(iOS 17, *)
 extension NvWidgetOpenAppActionIntent: LiveActivityIntent {}
 #endif
 
 /// Generic v1 entity picker item backed by `nv_widget_list_config_options`.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetOptionEntity: AppEntity, Hashable, Sendable {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Widget Option")
     public static let defaultQuery = NvWidgetOptionQuery()
@@ -544,6 +547,7 @@ public struct NvWidgetOptionEntity: AppEntity, Hashable, Sendable {
 ///
 /// Supports multi-kind `.appex` extensions via `kindOverride` or `NvWidgetEntityConfigIntent.widgetKind`
 /// (falling back to `NvWidgetProviderRuntime.shared.currentDefaultConfigKind()`).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetOptionQuery: EntityStringQuery, Sendable {
     #if canImport(WidgetKit)
     @IntentParameterDependency<NvWidgetEntityConfigIntent>(\.$widgetKind)
@@ -598,6 +602,7 @@ public struct NvWidgetOptionQuery: EntityStringQuery, Sendable {
 
 #if canImport(WidgetKit)
 /// Generic v1 `WidgetConfigurationIntent` selecting a single `NvWidgetOptionEntity` for a widget kind.
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetEntityConfigIntent: WidgetConfigurationIntent {
     public static let title: LocalizedStringResource = "Configure Widget"
     public static let description = IntentDescription("Choose what this widget displays.")

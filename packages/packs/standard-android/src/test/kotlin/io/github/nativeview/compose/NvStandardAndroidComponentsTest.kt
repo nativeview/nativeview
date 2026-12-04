@@ -20,10 +20,6 @@ import io.github.nativeview.android.TestResourceHost
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
-import io.github.nativeview.modules.canvas.DrawList
-import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent
-import io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent
-import io.github.nativeview.modules.canvas.generated.NvCanvasTables
 import io.github.nativeview.modules.charts.ChartLayout
 import io.github.nativeview.modules.charts.ChartModel
 import io.github.nativeview.modules.charts.ChartTestFixtures
@@ -70,7 +66,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -78,15 +73,6 @@ import java.nio.ByteOrder
 class NvStandardAndroidComponentsTest {
     private fun packRgba(r: Int, g: Int, b: Int, a: Int): Int =
         (r and 0xFF) or ((g and 0xFF) shl 8) or ((b and 0xFF) shl 16) or ((a and 0xFF) shl 24)
-
-    private fun buildDrawListBytes(): ByteArray {
-        val b = ByteBuffer.allocate(DrawList.HEADER_SIZE + 24).order(ByteOrder.LITTLE_ENDIAN)
-        b.putInt(1) // opCount = 1
-        b.putInt(DrawList.OP_FILL_RECT)
-        b.putFloat(2f).putFloat(2f).putFloat(76f).putFloat(76f)
-        b.putInt(packRgba(56, 189, 248, 255))
-        return b.array()
-    }
 
     private fun countNonBgComposePlot(img: ImageBitmap, plot: ChartLayout.Rect, bgArgb: Int): Int {
         val pm = img.toPixelMap()
@@ -143,14 +129,13 @@ class NvStandardAndroidComponentsTest {
     }
 
     @Test
-    fun standardPackRegistersResolvesAndPaintsAllNineComponentsInOneScene() {
+    fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(9, compose.size)
-        assertEquals(9, android.size())
+        assertEquals(8, compose.size)
+        assertEquals(8, android.size())
 
         val svgBytes = SvgFixture.picture
-        val drawListBytes = buildDrawListBytes()
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
         val chartSpecDecoded = ChartModel.Spec.decode(chartSpecBytes)!!
         val chartPlot = ChartLayout.computePlotRect(chartSpecDecoded, 200f, 90f, 1f)
@@ -158,7 +143,6 @@ class NvStandardAndroidComponentsTest {
 
         val scene = TestScene(capacity = 16, frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 100f) // svg
-            .node(3, 1, 110f, 0f, 80f, 80f) // canvas
             .node(4, 1, 200f, 0f, 60f, 32f) // toggle
             .node(5, 1, 270f, 0f, 80f, 80f) // gauge
             .node(6, 1, 0f, 110f, 100f, 16f) // progress
@@ -171,7 +155,6 @@ class NvStandardAndroidComponentsTest {
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
             .set(1, NvTables.Typography.FONT_SIZE, 16f)
         val svgTbl = scene.table(NvSvgTables.Svg.KEY, NvSvgTables.Svg.WORDS)
-        val canvasTbl = scene.table(NvCanvasTables.Canvas.KEY, NvCanvasTables.Canvas.WORDS)
         val toggleTbl = scene.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS)
         val gaugeTbl = scene.table(NvGaugeTables.Gauge.KEY, NvGaugeTables.Gauge.WORDS)
         val progressTbl = scene.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS)
@@ -181,7 +164,6 @@ class NvStandardAndroidComponentsTest {
         val inputTbl = scene.table(NvTextInputTables.TextInput.KEY, NvTextInputTables.TextInput.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
-        canvasTbl.set(3, NvCanvasTables.Canvas.DRAW_LIST, 11)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
         gaugeTbl.set(5, NvGaugeTables.Gauge.VALUE, 75f)
             .set(5, NvGaugeTables.Gauge.MIN, 0f)
@@ -201,14 +183,13 @@ class NvStandardAndroidComponentsTest {
             .set(10, NvTextInputTables.TextInput.PLACEHOLDER, "Enter text")
 
         scene.primary(2, 1)
-            .primary(3, 2)
-            .primary(4, 3)
-            .primary(5, 4)
-            .primary(6, 5)
-            .primary(7, 6)
-            .primary(8, 7)
-            .primary(9, 8)
-            .primary(10, 9)
+            .primary(4, 2)
+            .primary(5, 3)
+            .primary(6, 4)
+            .primary(7, 5)
+            .primary(8, 6)
+            .primary(9, 7)
+            .primary(10, 8)
 
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
@@ -216,7 +197,6 @@ class NvStandardAndroidComponentsTest {
         val composeLookup = { id: Int ->
             when (id) {
                 10 -> NvResource(SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
-                11 -> NvResource(DrawList.KIND, ByteBuffer.wrap(drawListBytes))
                 12 -> NvResource(NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
                 13 -> NvResource(ImageSource.KIND, imgWire)
                 else -> null
@@ -228,7 +208,6 @@ class NvStandardAndroidComponentsTest {
         NvSceneCapture.capture(scene.reader(), composeLookup, state, compose)
         val expectedCompose = listOf(
             2 to Pair(NvSvgComposeComponent::class.java, 100 to 100),
-            3 to Pair(NvCanvasComposeComponent::class.java, 80 to 80),
             4 to Pair(NvToggleComposeComponent::class.java, 60 to 32),
             5 to Pair(NvGaugeComposeComponent::class.java, 80 to 80),
             6 to Pair(NvProgressComposeComponent::class.java, 100 to 16),
@@ -284,10 +263,9 @@ class NvStandardAndroidComponentsTest {
         assertEquals("hello pack", inputSnap.value)
         assertEquals("Enter text", inputSnap.placeholder)
 
-        // 2. Android Views: all 9 components (7 paint leaves + ImageView + EditText) resolve and render.
+        // 2. Android Views: all 8 components (6 paint leaves + ImageView + EditText) resolve and render.
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
-        host.put(11, DrawList.KIND, ByteBuffer.wrap(drawListBytes))
         host.put(12, NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
         host.put(13, ImageSource.KIND, imgWire)
 
@@ -297,7 +275,6 @@ class NvStandardAndroidComponentsTest {
 
         val expectedAndroid = listOf(
             2 to Pair(NvSvgAndroidComponent::class.java, 100 to 100),
-            3 to Pair(NvCanvasAndroidComponent::class.java, 80 to 80),
             4 to Pair(NvToggleAndroidComponent::class.java, 60 to 32),
             5 to Pair(NvGaugeAndroidComponent::class.java, 80 to 80),
             6 to Pair(NvProgressAndroidComponent::class.java, 100 to 16),

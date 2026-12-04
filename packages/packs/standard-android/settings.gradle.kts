@@ -1,4 +1,9 @@
 pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+        id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    }
     repositories {
         google()
         mavenCentral()
@@ -21,8 +26,6 @@ if (gradle.parent == null) {
     includeBuild("../../backends/android") { name = "nativeview-backend-android" }
     includeBuild("../../backends/compose") { name = "nativeview-backend-compose" }
     includeBuild("../../modules/app-scene/android") { name = "nativeview-app-scene-android" }
-    includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }
-    includeBuild("../../modules/canvas/compose") { name = "nativeview-canvas-compose" }
     includeBuild("../../modules/charts/android") { name = "nativeview-charts-android" }
     includeBuild("../../modules/charts/compose") { name = "nativeview-charts-compose" }
     includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }

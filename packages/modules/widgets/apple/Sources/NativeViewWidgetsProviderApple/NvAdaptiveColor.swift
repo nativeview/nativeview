@@ -29,6 +29,20 @@ public struct NvAdaptiveColor: Hashable, Sendable {
 }
 
 #if canImport(SwiftUI)
+public extension NvAdaptiveColor {
+    /// Converts an `Rgba` byte quartet into a concrete SwiftUI `Color` in sRGB.
+    static func srgbColor(_ rgba: Rgba) -> Color {
+        Color(
+            .sRGB,
+            red: Double(rgba.r) / 255.0,
+            green: Double(rgba.g) / 255.0,
+            blue: Double(rgba.b) / 255.0,
+            opacity: Double(rgba.a) / 255.0
+        )
+    }
+}
+
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 extension NvAdaptiveColor: ShapeStyle {
     public func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         let c = rgba(isDark: environment.colorScheme == .dark)
@@ -44,11 +58,6 @@ extension NvAdaptiveColor: ShapeStyle {
             blue: Float(rgba.b) / 255.0,
             opacity: Float(rgba.a) / 255.0
         )
-    }
-
-    /// Converts an `Rgba` byte quartet into a concrete SwiftUI `Color` in sRGB.
-    public static func srgbColor(_ rgba: Rgba) -> Color {
-        Color(resolvedSrgb(rgba))
     }
 }
 #endif
@@ -219,6 +228,7 @@ public enum NvWidgetColor: Hashable, Sendable {
 }
 
 #if canImport(SwiftUI)
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 extension NvWidgetColor: ShapeStyle {
     public func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         switch self {

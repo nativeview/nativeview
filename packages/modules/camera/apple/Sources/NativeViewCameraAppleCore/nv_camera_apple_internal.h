@@ -20,16 +20,16 @@
 #if NV_CAM_APPLE_WIRE_USE_MODULES
 #pragma clang module import CNvAbi
 #pragma clang module import CameraHybridAbi
-#else
-#include <nv/camera/CameraHybridWire.generated.h>
-#endif
-#undef NV_CAM_APPLE_WIRE_USE_MODULES
-
 #if defined(__has_include) && __has_include(<nv/camera/nv_camera_policy.generated.h>)
 #include <nv/camera/nv_camera_policy.generated.h>
 #else
-#include "../../../cxx/include/nv/camera/nv_camera_policy.generated.h"
+#pragma clang module import CameraPolicyAbi
 #endif
+#else
+#include <nv/camera/CameraHybridWire.generated.h>
+#include <nv/camera/nv_camera_policy.generated.h>
+#endif
+#undef NV_CAM_APPLE_WIRE_USE_MODULES
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>

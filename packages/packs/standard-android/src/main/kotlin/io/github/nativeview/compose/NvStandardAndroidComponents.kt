@@ -1,8 +1,6 @@
 package io.github.nativeview.compose
 
 import io.github.nativeview.android.NvAndroidComponentRegistry
-import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent
-import io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent
 import io.github.nativeview.modules.charts.NvChartsAndroidComponent
 import io.github.nativeview.modules.charts.compose.NvChartsComposeComponent
 import io.github.nativeview.modules.datetext.NvDateTextAndroidComponent
@@ -21,23 +19,23 @@ import io.github.nativeview.modules.toggle.NvToggleAndroidComponent
 import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
 
 /**
- * Standard component pack wiring for Android Views and Jetpack Compose: registers all 9 component
- * leaves (`image`, `svg`, `canvas`, `toggle`, `gauge`, `progress`, `date-text`, `charts`,
+ * Standard Wave 1 component pack wiring for Android Views and Jetpack Compose: registers all 8
+ * component leaves (`image`, `svg`, `toggle`, `gauge`, `progress`, `date-text`, `charts`,
  * `text-input`) into module-free backend registries.
  */
 object NvStandardAndroidComponents {
-    /** Creates a Compose component registry with all 9 standard component leaves. */
+    /** Creates a Compose component registry with all 8 standard component leaves. */
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
         .register(NvImageComposeComponent()).register(NvSvgComposeComponent())
-        .register(NvCanvasComposeComponent()).register(NvToggleComposeComponent())
+        .register(NvToggleComposeComponent())
         .register(NvGaugeComposeComponent()).register(NvProgressComposeComponent())
         .register(NvDateTextComposeComponent()).register(NvChartsComposeComponent())
         .register(NvTextInputComposeComponent())
 
-    /** Creates an Android Views component registry with all 9 standard component leaves. */
+    /** Creates an Android Views component registry with all 8 standard component leaves. */
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
         .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent())
-        .register(NvCanvasAndroidComponent()).register(NvToggleAndroidComponent())
+        .register(NvToggleAndroidComponent())
         .register(NvGaugeAndroidComponent()).register(NvProgressAndroidComponent())
         .register(NvDateTextAndroidComponent()).register(NvChartsAndroidComponent())
         .register(NvTextInputAndroidComponent())

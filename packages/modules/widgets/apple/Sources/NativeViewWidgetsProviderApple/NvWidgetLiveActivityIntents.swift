@@ -7,6 +7,7 @@ import Foundation
 /// Kept separate from `NvWidgetActionIntent` because conforming to `LiveActivityIntent` adds
 /// Apple's `SessionStartingAction` system protocol, which routes execution into the host `.app`
 /// process rather than running in-process inside a WidgetKit `.appex`.
+@available(iOS 17, *)
 public struct NvLiveActivityActionIntent: NvWidgetActionIntentProtocol, LiveActivityIntent {
     public static let title: LocalizedStringResource = "Run Live Activity Action"
     public static let openAppWhenRun: Bool = false

@@ -1,10 +1,11 @@
 plugins {
-    id("com.android.library") version "8.8.2"
-    id("org.jetbrains.kotlin.android") version "2.1.10"
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
 }
 
 group = "io.github.nativeview"
-version = "0.1.0"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+description = "NativeView Android Views rendering backend."
 
 android {
     namespace = "io.github.nativeview.android"
@@ -54,6 +55,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-android-runtime")
 
     testFixturesApi(testFixtures("io.github.nativeview:nativeview-host-java"))
     testFixturesImplementation("junit:junit:4.13.2")
