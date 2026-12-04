@@ -11,6 +11,7 @@ namespace {
 class QtTogglePaintComponent final : public nve::qt::QtPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_TOGGLE_DESC.key; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -23,7 +24,8 @@ class QtTogglePaintComponent final : public nve::qt::QtPaintComponent {
     if (ctx.painter == nullptr) return false;
     const toggle::ToggleEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
-    return paint_toggle(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), *e);
+    return paint_toggle(*ctx.painter, QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height),
+                        *e);
   }
 
   void clear() noexcept override { state_.clear(); }

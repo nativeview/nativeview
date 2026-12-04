@@ -127,6 +127,10 @@ NveGtkHost::~NveGtkHost() {
   }
   g_signal_handlers_disconnect_by_data(press_gesture_, this);
   gtk_widget_remove_controller(overlay_wrapper_, press_gesture_);
+  if (live_paint_timer_id_ != 0u) {
+    g_source_remove(live_paint_timer_id_);
+    live_paint_timer_id_ = 0u;
+  }
   if (tick_id_ != 0u) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
   syncing_ = true;
   clear_top_layer_scrims();
@@ -201,6 +205,7 @@ void NveGtkHost::hibernate() noexcept {
     gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
     tick_id_ = 0u;
   }
+  update_live_paint_timer();
   components_.prune_resources();
 }
 
@@ -208,6 +213,34 @@ void NveGtkHost::resume() noexcept {
   if (tick_id_ == 0u && overlay_wrapper_ != nullptr) {
     tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NveGtkHost::on_tick, this, nullptr);
   }
+  update_live_paint_timer();
+}
+
+bool NveGtkHost::tick_live_paint() noexcept {
+  if (!components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<NveGtkHost*>(ctx)->invalidate_node_paint(nid); }, this};
+  components_.invalidate_live_nodes(inv);
+  return components_.has_live_paint();
+}
+
+void NveGtkHost::update_live_paint_timer() noexcept {
+  const bool want = !is_hibernated() && components_.has_live_paint();
+  if (want && live_paint_timer_id_ == 0u) {
+    live_paint_timer_id_ = g_timeout_add_seconds(1u, &NveGtkHost::on_live_paint_tick, this);
+  } else if (!want && live_paint_timer_id_ != 0u) {
+    g_source_remove(live_paint_timer_id_);
+    live_paint_timer_id_ = 0u;
+  }
+}
+
+gboolean NveGtkHost::on_live_paint_tick(gpointer user_data) noexcept {
+  auto* self = static_cast<NveGtkHost*>(user_data);
+  if (self == nullptr || !self->tick_live_paint()) {
+    if (self != nullptr) self->live_paint_timer_id_ = 0u;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 bool NveGtkHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
@@ -349,6 +382,7 @@ void NveGtkHost::sync_views() {
   }
   sync_aria_relations();
   flush_css();
+  update_live_paint_timer();
   syncing_ = false;
   const uint32_t end_compose = std::exchange(pending_compose_end_id_, 0u);
   const uint32_t blur_id = std::exchange(pending_blur_id_, 0u);
@@ -583,18 +617,15 @@ void NveGtkHost::on_viewport_realize(GtkWidget*, gpointer user_data) {
   host->sync_surface_size_from_widget();
 }
 
-void NveGtkHost::on_viewport_unrealize(GtkWidget*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->detach_surface_scale();
-}
+void NveGtkHost::on_viewport_unrealize(GtkWidget*, gpointer u) { static_cast<NveGtkHost*>(u)->detach_surface_scale(); }
 
-void NveGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->sync_surface_size_from_widget();
+void NveGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer u) {
+  static_cast<NveGtkHost*>(u)->sync_surface_size_from_widget();
 }
 
 void NveGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer user_data) {
   auto* host = static_cast<NveGtkHost*>(user_data);
-  int w = 0;
-  int h = 0;
+  int w = 0, h = 0;
   gtk_window_get_default_size(GTK_WINDOW(object), &w, &h);
   if (w > 0 && h > 0) {
     const double scale =
@@ -608,8 +639,6 @@ void NveGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer us
   }
 }
 
-void NveGtkHost::on_window_destroy(GtkWidget*, gpointer user_data) {
-  static_cast<NveGtkHost*>(user_data)->window_binding_ = WindowBinding{};
-}
+void NveGtkHost::on_window_destroy(GtkWidget*, gpointer u) { static_cast<NveGtkHost*>(u)->window_binding_ = {}; }
 
 }  // namespace nve::gtk

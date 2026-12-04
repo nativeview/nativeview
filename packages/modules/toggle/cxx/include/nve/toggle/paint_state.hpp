@@ -5,6 +5,7 @@
 #include "nve_toggle_tables.generated.h"
 
 #include <nve/host/component_registry.hpp>
+#include <nve/host/scene_nodes.hpp>
 #include <nve/paint_helpers.hpp>
 
 #include <algorithm>
@@ -12,8 +13,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <string>
-#include <string_view>
 #include <unordered_map>
 
 namespace nve::toggle {
@@ -21,7 +20,6 @@ namespace nve::toggle {
 struct ToggleEntry {
   bool checked = false;
   bool disabled = false;
-  std::string label;
   std::optional<host::Rgba> tint;
   bool defer_to_children = false;
 
@@ -91,9 +89,6 @@ class TogglePaintState {
       ToggleEntry next{};
       next.checked = table.boolean(*row, NVE_TABLE_TOGGLE_CHECKED).value_or(false);
       next.disabled = table.boolean(*row, NVE_TABLE_TOGGLE_DISABLED).value_or(false);
-      if (const auto span = table.str(*row, NVE_TABLE_TOGGLE_LABEL); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next.label.assign(sv->begin(), sv->end());
-      }
       next.tint = table.color(*row, NVE_TABLE_TOGGLE_TINT);
       next.defer_to_children = has_visual_children(scene, tables, idx);
 
@@ -120,10 +115,11 @@ class TogglePaintState {
     if (!kids || kids->empty()) return false;
     for (const uint32_t cid : *kids) {
       const uint32_t cidx = host::node_index(cid);
+      if (!scene.is_live(cidx) || scene.node_id(cidx) != cid) continue;
+      if (scene.is_inline(cidx) || host::is_display_none(scene, cidx)) continue;
+      if (scene.top_layer_state(cid) == NVE_TOP_LAYER_STATE_HOISTED) continue;
       const host::RowRef ti = tables.text_input.at(cidx);
       if (ti.present() && ti.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND) == NVE_INPUT_KIND_HIDDEN) continue;
-      const host::RowRef lay = tables.layout.at(cidx);
-      if (lay.present() && lay.bits(NVE_TABLE_LAYOUT_DISPLAY) == NVE_DISPLAY_NONE) continue;
       return true;
     }
     return false;

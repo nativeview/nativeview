@@ -203,6 +203,8 @@ NveWinHostWindow::~NveWinHostWindow() {
     teardown(options_.surface_id);
   }
   inputs_.detach();
+  if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+  live_paint_timer_active_ = false;
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
   if (d2d_factory_ != nullptr) d2d_factory_->Release();
@@ -390,8 +392,20 @@ void NveWinHostWindow::close() {
 }
 
 void NveWinHostWindow::hibernate() noexcept {
+  if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+  live_paint_timer_active_ = false;
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
   discard_render_target();
+}
+
+void NveWinHostWindow::sync_live_paint_timer() noexcept {
+  const bool want = hwnd_ != nullptr && host_ != nullptr && host_->has_live_paint();
+  if (want && !live_paint_timer_active_) {
+    live_paint_timer_active_ = ::SetTimer(hwnd_, kLivePaintTimerId, 1000u, nullptr) != 0u;
+  } else if (!want && live_paint_timer_active_) {
+    if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+    live_paint_timer_active_ = false;
+  }
 }
 
 void NveWinHostWindow::on_change() {
@@ -402,6 +416,7 @@ void NveWinHostWindow::on_change() {
     const RECT r{px(damage.x, s) - 1, px(damage.y, s) - 1, px(damage.right(), s) + 1, px(damage.bottom(), s) + 1};
     ::InvalidateRect(hwnd_, &r, FALSE);
   }
+  sync_live_paint_timer();
   schedule_input_sync();
 }
 

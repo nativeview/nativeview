@@ -181,6 +181,13 @@ bool NveWinHost::register_native_view_component(std::unique_ptr<WinNativeViewCom
   return tree_.register_native_view_component(std::move(component));
 }
 
+bool NveWinHost::tick_live_paint() {
+  const uint64_t before = tree_.revision();
+  const bool active = tree_.tick_live_paint();
+  notify_if_changed(before);
+  return active;
+}
+
 size_t NveWinHost::pump() {
   if (syncing_) return 0u;  // re-entrant wake raised while mirroring
   const auto alive = alive_;  // the event sink may destroy this host during the pump

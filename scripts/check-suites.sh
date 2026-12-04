@@ -563,8 +563,7 @@ suite_windows_mingw_cross() {
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
     -DNVE_MODULES="" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw \
-    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES="svg;canvas;camera" || return 1
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
     -DNVE_MODULES=""

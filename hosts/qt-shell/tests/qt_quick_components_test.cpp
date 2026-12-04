@@ -95,11 +95,19 @@ void test_quick_all_five_components() {
   const QImage img = q.grab();
   NVE_CHECK(item.sceneGraphStats().componentRasterizations == 5u);
 
-  // Toggle green track pixel (row 0..40), Gauge red bar pixel (row 40..60), Progress blue bar (row 60..76),
-  // Chart red bar pixel (row 104..200).
+  // Toggle green track (row 0..40), Gauge red bar (row 40..60), Progress blue bar (row 60..76),
+  // DateText dark slate glyphs (row 76..104), Chart red bar (row 104..200).
   NVE_CHECK(img.pixelColor(20, 20).green() > 180 && img.pixelColor(20, 20).red() < 60);
   NVE_CHECK(img.pixelColor(25, 50).red() > 220 && img.pixelColor(25, 50).green() < 80);
   NVE_CHECK(img.pixelColor(25, 68).blue() > 220 && img.pixelColor(25, 68).red() < 80);
+  size_t date_glyph_px = 0u;
+  for (int y = 76; y < 104; ++y) {
+    for (int x = 0; x < 140; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.red() < 120 && c.green() < 120 && c.blue() < 140) ++date_glyph_px;
+    }
+  }
+  NVE_CHECK(date_glyph_px > 20u);
   NVE_CHECK(img.pixelColor(80, 150).red() > 220 && img.pixelColor(80, 150).green() < 70);
 
   // Mutate chart palette resource -> re-rasterizes chart in green.
@@ -128,6 +136,32 @@ void test_quick_all_five_components() {
     }
   }
   NVE_CHECK(blue_px > 120u && orange_px > 100u);
+
+  // Ancestor Typography color change invalidates DateText; Timer mode drives live paint timer on Quick item.
+  w.detach(kDate, NVE_TABLE_TYPOGRAPHY_DESC);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(220, 38, 38));
+  flush(item.host());
+  const QImage img4 = q.grab();
+  size_t red_date_px = 0u;
+  for (int y = 76; y < 104; ++y) {
+    for (int x = 0; x < 140; ++x) {
+      const QColor c = img4.pixelColor(x, y);
+      if (c.red() > 160 && c.green() < 110 && c.blue() < 110) ++red_date_px;
+    }
+  }
+  NVE_CHECK(red_date_px > 15u);
+
+  NVE_CHECK(!item.host().has_live_paint_timer());
+  w.set(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_MODE, NVE_DATE_TEXT_MODE_TIMER);
+  flush(item.host());
+  NVE_CHECK(item.host().has_live_paint_timer());
+  const uint64_t rast_before = item.sceneGraphStats().componentRasterizations;
+  NVE_CHECK(item.host().tick_live_paint());
+  (void)q.grab();
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations > rast_before);
+  w.detach(kDate, NVE_TABLE_DATE_TEXT_DESC);
+  flush(item.host());
+  NVE_CHECK(!item.host().has_live_paint_timer());
 }
 #endif
 

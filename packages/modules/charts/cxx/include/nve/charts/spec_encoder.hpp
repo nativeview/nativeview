@@ -29,10 +29,37 @@ class ChartSpecEncoder {
   explicit ChartSpecEncoder(ChartKind kind, uint32_t flags = kChartFlagShowGrid | kChartFlagShowAxes)
       : kind_(static_cast<uint32_t>(kind)), flags_(flags) {}
 
+  ChartSpecEncoder& y_scale(AxisScale scale) {
+    y_scale_ = static_cast<uint32_t>(scale);
+    return *this;
+  }
+
+  ChartSpecEncoder& y_format(AxisFormat fmt) {
+    y_format_ = static_cast<uint32_t>(fmt);
+    return *this;
+  }
+
+  ChartSpecEncoder& weighting(TreemapWeighting w) {
+    weighting_ = static_cast<uint32_t>(w);
+    return *this;
+  }
+
   ChartSpecEncoder& y_bounds(float min_v, float max_v) {
     y_min_ = min_v;
     y_max_ = max_v;
     flags_ |= kChartFlagHasYMin | kChartFlagHasYMax;
+    return *this;
+  }
+
+  ChartSpecEncoder& y_min(float min_v) {
+    y_min_ = min_v;
+    flags_ |= kChartFlagHasYMin;
+    return *this;
+  }
+
+  ChartSpecEncoder& y_max(float max_v) {
+    y_max_ = max_v;
+    flags_ |= kChartFlagHasYMax;
     return *this;
   }
 
@@ -44,6 +71,9 @@ class ChartSpecEncoder {
     ++op_count_;
     return *this;
   }
+
+  ChartSpecEncoder& x_title(std::string_view title) { return axis_label(kAxisXTitle, 0u, title); }
+  ChartSpecEncoder& y_title(std::string_view title) { return axis_label(kAxisYTitle, 0u, title); }
 
   ChartSpecEncoder& series_meta(uint32_t series_idx, ColorSlot slot, std::string_view name, uint32_t flags = 0u) {
     ops_.push_back(static_cast<uint32_t>(spec_codec::Opcode::SeriesMeta));
@@ -60,6 +90,18 @@ class ChartSpecEncoder {
     ops_.push_back(series_idx);
     ops_.push_back(std::bit_cast<uint32_t>(x));
     ops_.push_back(std::bit_cast<uint32_t>(y));
+    push_str(label);
+    ++op_count_;
+    return *this;
+  }
+
+  ChartSpecEncoder& reference_line(uint32_t axis, float value, ColorSlot slot = ColorSlot::Threshold,
+                                   uint32_t flags = 0u, std::string_view label = {}) {
+    ops_.push_back(static_cast<uint32_t>(spec_codec::Opcode::ReferenceLine));
+    ops_.push_back(axis);
+    ops_.push_back(std::bit_cast<uint32_t>(value));
+    ops_.push_back(static_cast<uint32_t>(slot));
+    ops_.push_back(flags);
     push_str(label);
     ++op_count_;
     return *this;
@@ -105,9 +147,9 @@ class ChartSpecEncoder {
     body.reserve(7u + ops_.size());
     body.push_back(kind_);
     body.push_back(flags_);
-    body.push_back(static_cast<uint32_t>(AxisScale::Linear));
-    body.push_back(static_cast<uint32_t>(AxisFormat::Auto));
-    body.push_back(static_cast<uint32_t>(TreemapWeighting::Sqrt));
+    body.push_back(y_scale_);
+    body.push_back(y_format_);
+    body.push_back(weighting_);
     body.push_back(std::bit_cast<uint32_t>(y_min_));
     body.push_back(std::bit_cast<uint32_t>(y_max_));
     body.insert(body.end(), ops_.begin(), ops_.end());
@@ -143,6 +185,9 @@ class ChartSpecEncoder {
 
   uint32_t kind_ = 0u;
   uint32_t flags_ = 0u;
+  uint32_t y_scale_ = static_cast<uint32_t>(AxisScale::Linear);
+  uint32_t y_format_ = static_cast<uint32_t>(AxisFormat::Auto);
+  uint32_t weighting_ = static_cast<uint32_t>(TreemapWeighting::Sqrt);
   float y_min_ = 0.0f;
   float y_max_ = 0.0f;
   uint32_t op_count_ = 0u;

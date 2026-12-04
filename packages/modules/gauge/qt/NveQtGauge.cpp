@@ -8,14 +8,39 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nve::gauge_qt {
 
 namespace {
 
+class QFontCache {
+ public:
+  [[nodiscard]] const QFont& get(int px) {
+    const int clamped = std::max(1, px);
+    for (const auto& e : entries_) {
+      if (e.px == clamped) return e.font;
+    }
+    if (entries_.size() >= 16u) entries_.clear();
+    QFont f;
+    f.setPixelSize(clamped);
+    f.setWeight(QFont::DemiBold);
+    entries_.push_back({clamped, f});
+    return entries_.back().font;
+  }
+  void clear() noexcept { entries_.clear(); }
+
+ private:
+  struct Entry { int px = 0; QFont font; };
+  std::vector<Entry> entries_;
+};
+
+bool paint_gauge_impl(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry, QFontCache* fonts);
+
 class QtGaugePaintComponent final : public nve::qt::QtPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_GAUGE_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -28,18 +53,20 @@ class QtGaugePaintComponent final : public nve::qt::QtPaintComponent {
     if (ctx.painter == nullptr) return false;
     const gauge::GaugeEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
-    return paint_gauge(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), *e);
+    return paint_gauge_impl(*ctx.painter,
+                            QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height), *e,
+                            &fonts_);
   }
 
   void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { fonts_.clear(); }
 
  private:
   gauge::GaugePaintState state_;
+  QFontCache fonts_;
 };
 
-}  // namespace
-
-bool paint_gauge(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry) {
+bool paint_gauge_impl(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry, QFontCache* fonts) {
   if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y())) return false;
   const float w = static_cast<float>(bounds.width());
   const float h = static_cast<float>(bounds.height());
@@ -65,10 +92,15 @@ bool paint_gauge(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& ent
       p.drawArc(oval, 90 * 16, span);
     }
     if (!entry.value_text.empty()) {
-      QFont font;
-      font.setPixelSize(std::max(1, static_cast<int>(std::lround(vis->font_size))));
-      font.setWeight(QFont::DemiBold);
-      p.setFont(font);
+      const int px = std::max(1, static_cast<int>(std::lround(vis->font_size)));
+      if (fonts != nullptr) {
+        p.setFont(fonts->get(px));
+      } else {
+        QFont font;
+        font.setPixelSize(px);
+        font.setWeight(QFont::DemiBold);
+        p.setFont(font);
+      }
       p.setPen(QColor(vis->text_color.r(), vis->text_color.g(), vis->text_color.b(), vis->text_color.a()));
       const QString txt = QString::fromUtf8(entry.value_text.data(), static_cast<qsizetype>(entry.value_text.size()));
       p.drawText(QRectF(0.0, 0.0, w, h), Qt::AlignCenter, txt);
@@ -88,6 +120,12 @@ bool paint_gauge(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& ent
 
   p.restore();
   return true;
+}
+
+}  // namespace
+
+bool paint_gauge(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry) {
+  return paint_gauge_impl(p, bounds, entry, nullptr);
 }
 
 std::unique_ptr<nve::qt::QtPaintComponent> make_gauge_paint_component() {

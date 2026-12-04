@@ -215,6 +215,9 @@ class NveGtkHost {
                                          host::PaintLayer layer = host::PaintLayer::BeforeBorders) const;
   /// Redraws scheduled for a node's `GtkPaintComponent`s.
   [[nodiscard]] uint64_t component_redraw_count_for_node_id(uint32_t node_id) const noexcept;
+  /// Invalidates every live time-varying `GtkPaintComponent` node; returns `true` if any remain live.
+  bool tick_live_paint() noexcept;
+  [[nodiscard]] bool has_live_paint_timer() const noexcept { return live_paint_timer_id_ != 0u; }
   [[nodiscard]] const std::string& active_css() const noexcept { return active_css_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 
@@ -258,6 +261,8 @@ class NveGtkHost {
   bool dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   void install_wake_poster();
   void sync_views();
+  void update_live_paint_timer() noexcept;
+  static gboolean on_live_paint_tick(gpointer user_data) noexcept;
   void apply_semantics(GtkNodeView& view, const host::NodeData& node);
   void apply_css(GtkNodeView& view, const host::NodeData& node);
   void invalidate_node_paint(uint32_t node_id) noexcept;
@@ -362,6 +367,7 @@ class NveGtkHost {
   GdkDisplay* display_ = nullptr;
   GtkCssProvider* css_provider_ = nullptr;
   guint tick_id_ = 0u;
+  guint live_paint_timer_id_ = 0u;
   uint32_t focused_node_id_ = 0u;
   uint32_t pending_blur_id_ = 0u;
   uint32_t pending_compose_end_id_ = 0u;

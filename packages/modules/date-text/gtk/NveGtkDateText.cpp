@@ -6,39 +6,40 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nve::date_text_gtk {
 
 namespace {
 
-class GtkDateTextPaintComponent final : public nve::gtk::GtkPaintComponent {
+class FontCache {
  public:
-  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_DESC.key; }
-
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
-                     host::PaintInvalidator invalidator, bool full) override {
-    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+  ~FontCache() { clear(); }
+  [[nodiscard]] PangoFontDescription* get(float font_size, PangoWeight weight) {
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(font_size) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == sq && e.weight == weight) return e.desc;
+    }
+    PangoFontDescription* d = pango_font_description_new();
+    pango_font_description_set_family(d, "sans-serif");
+    pango_font_description_set_weight(d, weight);
+    pango_font_description_set_absolute_size(d, (static_cast<double>(sq) / 4.0) * PANGO_SCALE);
+    if (entries_.size() >= 16u) clear();
+    entries_.push_back({sq, weight, d});
+    return d;
   }
-
-  bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
-    const date_text::DateTextEntry* e = state_.find(node_id);
-    if (e == nullptr) return false;
-    return render_date_text_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                     static_cast<double>(content_rect.height), *e, host::current_epoch_seconds());
+  void clear() noexcept {
+    for (const auto& e : entries_) pango_font_description_free(e.desc);
+    entries_.clear();
   }
-
-  void clear() noexcept override { state_.clear(); }
 
  private:
-  date_text::DateTextPaintState state_;
+  struct Entry { int size_q = 0; PangoWeight weight = PANGO_WEIGHT_NORMAL; PangoFontDescription* desc = nullptr; };
+  std::vector<Entry> entries_;
 };
 
-}  // namespace
-
-bool render_date_text_to_cairo(cairo_t* cr, double width, double height, const date_text::DateTextEntry& entry,
-                               int64_t now_epoch_s) noexcept {
+bool render_date_text_impl(cairo_t* cr, double width, double height, const date_text::DateTextEntry& entry,
+                           int64_t now_epoch_s, FontCache* cache) noexcept {
   if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
   char buf[64]{};
   const std::string_view text = date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode,
@@ -51,11 +52,19 @@ bool render_date_text_to_cairo(cairo_t* cr, double width, double height, const d
   cairo_clip(cr);
 
   PangoLayout* layout = pango_cairo_create_layout(cr);
-  PangoFontDescription* desc = pango_font_description_new();
-  pango_font_description_set_family(desc, "sans-serif");
-  pango_font_description_set_weight(desc, static_cast<PangoWeight>(std::clamp<int>(entry.font_weight, 100, 900)));
+  const auto weight = static_cast<PangoWeight>(std::clamp<int>(entry.font_weight, 100, 900));
   const float fs = date_text::resolve_font_size(entry, static_cast<float>(height));
-  pango_font_description_set_absolute_size(desc, static_cast<double>(fs) * PANGO_SCALE);
+  PangoFontDescription* owned = nullptr;
+  PangoFontDescription* desc = nullptr;
+  if (cache != nullptr) {
+    desc = cache->get(fs, weight);
+  } else {
+    owned = pango_font_description_new();
+    pango_font_description_set_family(owned, "sans-serif");
+    pango_font_description_set_weight(owned, weight);
+    pango_font_description_set_absolute_size(owned, static_cast<double>(fs) * PANGO_SCALE);
+    desc = owned;
+  }
   pango_layout_set_font_description(layout, desc);
   pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
 
@@ -64,7 +73,7 @@ bool render_date_text_to_cairo(cairo_t* cr, double width, double height, const d
   double x = 0.0;
   if (entry.text_align == NVE_TEXT_ALIGN_CENTER) {
     x = std::max(0.0, (width - static_cast<double>(tw)) * 0.5);
-  } else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT) {
+  } else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT || entry.text_align == NVE_TEXT_ALIGN_END) {
     x = std::max(0.0, width - static_cast<double>(tw));
   }
   const double y = std::max(0.0, (height - static_cast<double>(th)) * 0.5);
@@ -74,10 +83,56 @@ bool render_date_text_to_cairo(cairo_t* cr, double width, double height, const d
   cairo_move_to(cr, x, y);
   pango_cairo_show_layout(cr, layout);
 
-  pango_font_description_free(desc);
+  if (owned != nullptr) pango_font_description_free(owned);
   g_object_unref(layout);
   cairo_restore(cr);
   return true;
+}
+
+class GtkDateTextPaintComponent final : public nve::gtk::GtkPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
+    state_.invalidate_live_nodes(invalidator);
+  }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
+                     host::PaintInvalidator invalidator, bool full) override {
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+  }
+
+  bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    const date_text::DateTextEntry* e = state_.find(node_id);
+    if (e == nullptr || ctx.cr == nullptr) return false;
+    const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
+    if (offset) {
+      cairo_save(ctx.cr);
+      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+    }
+    const bool ok = render_date_text_impl(ctx.cr, static_cast<double>(content_rect.width),
+                                          static_cast<double>(content_rect.height), *e, host::current_epoch_seconds(),
+                                          &fonts_);
+    if (offset) cairo_restore(ctx.cr);
+    return ok;
+  }
+
+  void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { fonts_.clear(); }
+
+ private:
+  date_text::DateTextPaintState state_;
+  FontCache fonts_;
+};
+
+}  // namespace
+
+bool render_date_text_to_cairo(cairo_t* cr, double width, double height, const date_text::DateTextEntry& entry,
+                               int64_t now_epoch_s) noexcept {
+  return render_date_text_impl(cr, width, height, entry, now_epoch_s, nullptr);
 }
 
 std::unique_ptr<nve::gtk::GtkPaintComponent> make_date_text_paint_component() {

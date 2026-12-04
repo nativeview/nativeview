@@ -11,6 +11,10 @@
 
 namespace nve::charts_gtk {
 
+bool render_chart_to_cairo(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
+                           const charts::ChartPalette& palette, charts::ChartLayoutCache* cache = nullptr,
+                           uint64_t spec_generation = 0u) noexcept;
+
 bool render_chart_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> spec_bytes,
                            const charts::ChartPalette& palette) noexcept;
 

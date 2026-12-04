@@ -9,13 +9,35 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nve::charts_qt {
 
 namespace {
 
+class QFontCache {
+ public:
+  [[nodiscard]] const QFont& get(int pixel_size) {
+    const int px = std::max(1, pixel_size);
+    for (const auto& e : entries_) {
+      if (e.px == px) return e.font;
+    }
+    if (entries_.size() >= 32u) entries_.clear();
+    QFont f;
+    f.setPixelSize(px);
+    entries_.push_back({px, f});
+    return entries_.back().font;
+  }
+  void clear() noexcept { entries_.clear(); }
+
+ private:
+  struct Entry { int px = 0; QFont font; };
+  std::vector<Entry> entries_;
+};
+
 struct QPainterChartBackend {
   QPainter& p;
+  QFontCache* font_cache;
 
   [[nodiscard]] static QColor color_of(uint32_t packed) noexcept {
     const host::Rgba c{packed};
@@ -68,14 +90,43 @@ struct QPainterChartBackend {
 
   void draw_text(std::string_view text, float x, float y, float font_size, uint32_t rgba) {
     if (text.empty()) return;
-    QFont font;
-    font.setPixelSize(std::max(1, static_cast<int>(std::lround(font_size))));
-    p.setFont(font);
+    const int px = std::max(1, static_cast<int>(std::lround(font_size)));
+    if (font_cache != nullptr) {
+      p.setFont(font_cache->get(px));
+    } else {
+      QFont font;
+      font.setPixelSize(px);
+      p.setFont(font);
+    }
     p.setPen(color_of(rgba));
     p.drawText(QRectF(x, y, 240.0, font_size * 1.6), Qt::AlignLeft | Qt::AlignTop | Qt::TextSingleLine,
                QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())));
   }
 };
+
+struct QPainterSaveGuard {
+  QPainter& p;
+  explicit QPainterSaveGuard(QPainter& painter) : p(painter) { p.save(); }
+  ~QPainterSaveGuard() { p.restore(); }
+  QPainterSaveGuard(const QPainterSaveGuard&) = delete;
+  QPainterSaveGuard& operator=(const QPainterSaveGuard&) = delete;
+};
+
+bool paint_chart_impl(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
+                      const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
+                      QFontCache* font_cache) {
+  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
+    return false;
+  }
+  QPainterSaveGuard save(p);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  p.setRenderHint(QPainter::TextAntialiasing, true);
+  p.setClipRect(bounds, Qt::IntersectClip);
+  p.translate(bounds.topLeft());
+  QPainterChartBackend backend{p, font_cache};
+  return charts::draw_chart(spec, palette, static_cast<float>(bounds.width()), static_cast<float>(bounds.height()),
+                            backend, cache, spec_generation);
+}
 
 class QtChartsPaintComponent final : public nve::qt::QtPaintComponent {
  public:
@@ -92,37 +143,32 @@ class QtChartsPaintComponent final : public nve::qt::QtPaintComponent {
   bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     if (ctx.painter == nullptr) return false;
     const charts::ChartPaintState::Entry* e = state_.find(node_id);
-    if (e == nullptr || e->spec_bytes.empty()) return false;
-    return paint_chart(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), e->spec_bytes,
-                       e->palette);
+    if (e == nullptr || !e->decoded_spec) return false;
+    return paint_chart_impl(*ctx.painter,
+                            QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height),
+                            *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, &fonts_);
   }
 
   void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { fonts_.clear(); }
 
  private:
   charts::ChartPaintState state_;
+  QFontCache fonts_;
 };
 
 }  // namespace
 
+bool paint_chart(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
+                 const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation) {
+  return paint_chart_impl(p, bounds, spec, palette, cache, spec_generation, nullptr);
+}
+
 bool paint_chart(QPainter& p, const QRectF& bounds, std::span<const uint8_t> spec_bytes,
                  const charts::ChartPalette& palette) {
-  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
-    return false;
-  }
   const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
   if (!spec) return false;
-  p.save();
-  p.setRenderHint(QPainter::Antialiasing, true);
-  p.setRenderHint(QPainter::TextAntialiasing, true);
-  p.setClipRect(bounds, Qt::IntersectClip);
-  p.translate(bounds.topLeft());
-  QPainterChartBackend backend{p};
-  const bool drawn =
-      charts::draw_chart(*spec, palette, static_cast<float>(bounds.width()), static_cast<float>(bounds.height()),
-                         backend);
-  p.restore();
-  return drawn;
+  return paint_chart(p, bounds, *spec, palette);
 }
 
 std::unique_ptr<nve::qt::QtPaintComponent> make_charts_paint_component() {

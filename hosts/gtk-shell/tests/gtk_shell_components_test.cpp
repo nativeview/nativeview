@@ -117,6 +117,24 @@ void test_gtk_toggle() {
   NVE_CHECK(checked.drawn && checked.at(20, 20).g > 180u && checked.at(20, 20).r < 60u);
   NVE_CHECK(checked.at(52, 20).r > 230u && checked.at(52, 20).g > 230u);
 
+  // Visual child causes Toggle to defer_to_children; child-only display:none flips it back.
+  constexpr uint32_t kChild = 3u;
+  w.create(kChild);
+  size_node(w, kChild, 20.0f, 20.0f);
+  const uint32_t t_kids[] = {kChild};
+  w.set_children(kToggle, t_kids);
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kToggle) == 3u && !paint_node(host, kToggle, 72, 40).drawn);
+
+  w.set(kChild, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE);
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kToggle) == 4u && paint_node(host, kToggle, 72, 40).drawn);
+
+  // Disabled toggle dims alpha.
+  w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_DISABLED, 1u);
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kToggle) == 5u && paint_node(host, kToggle, 72, 40).at(20, 20).a < 180u);
+
   w.detach(kToggle, NVE_TABLE_TOGGLE_DESC);
   flush(host);
   NVE_CHECK(!paint_node(host, kToggle, 72, 40).drawn);
@@ -156,6 +174,15 @@ void test_gtk_gauge() {
 
   const Surface circ = paint_node(host, kCirc, 80, 80);
   NVE_CHECK(circ.drawn && circ.at(40, 6).r > 230u && circ.at(40, 6).a > 200u);  // top of ring filled
+  // Center value_text ("75%") renders non-empty dark glyphs inside the ring interior.
+  size_t center_glyph_px = 0u;
+  for (int y = 24; y < 56; ++y) {
+    for (int x = 18; x < 62; ++x) {
+      if (const Rgba8 c = circ.at(x, y); c.a > 40u && c.r < 90u && c.g < 90u && c.b < 90u) ++center_glyph_px;
+    }
+  }
+  NVE_CHECK(center_glyph_px > 12u);
+
   const Surface lin = paint_node(host, kLin, 100, 20);
   NVE_CHECK(lin.drawn && lin.at(25, 10).g > 180u && lin.at(25, 10).a > 220u);   // filled left half
   NVE_CHECK(lin.at(80, 10).a < 100u && lin.at(80, 10).a > 10u);                 // dimmer track right half
@@ -165,6 +192,24 @@ void test_gtk_gauge() {
   NVE_CHECK(host.component_redraw_count_for_node_id(kLin) == 2u);
   const Surface lin2 = paint_node(host, kLin, 100, 20);
   NVE_CHECK(lin2.drawn && lin2.at(80, 10).a > 220u);
+
+  // Ancestor Typography color propagates into untinted Gauge fallback tint.
+  constexpr uint32_t kInherit = 4u;
+  w.create(kInherit);
+  size_node(w, kInherit, 100.0f, 20.0f);
+  w.set_f32(kInherit, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE, 80.0f);
+  w.set_f32(kInherit, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_MAX, 100.0f);
+  w.set(kInherit, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_STYLE, NVE_GAUGE_STYLE_LINEAR);
+  const uint32_t kids3[] = {kCirc, kLin, kInherit};
+  w.set_children(1u, kids3);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(220, 38, 38));
+  flush(host);
+  const uint64_t inh_before = host.component_redraw_count_for_node_id(kInherit);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(37, 99, 235));
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kInherit) == inh_before + 1u);
+  const Surface inh_typo = paint_node(host, kInherit, 100, 20);
+  NVE_CHECK(inh_typo.at(25, 10).b > 200u && inh_typo.at(25, 10).r < 80u);
 
   w.detach(kCirc, NVE_TABLE_GAUGE_DESC);
   flush(host);
@@ -201,9 +246,20 @@ void test_gtk_progress() {
   const Surface ind = paint_node(host, kProg, 100, 16);
   NVE_CHECK(ind.drawn && ind.at(50, 8).a > 220u && ind.at(10, 8).a < 100u);
 
+  // Timer interval + counts_down activates live 1 Hz timer and stops on detach.
+  NVE_CHECK(!host.has_live_paint_timer());
+  w.set(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_INDETERMINATE, 0u);
+  w.set_i64(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TIMER_START_S, 1000);
+  w.set_i64(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TIMER_END_S, 2000000000LL);
+  w.set(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_COUNTS_DOWN, 1u);
+  flush(host);
+  NVE_CHECK(host.has_live_paint_timer());
+  const uint64_t r_live = host.component_redraw_count_for_node_id(kProg);
+  NVE_CHECK(host.tick_live_paint() && host.component_redraw_count_for_node_id(kProg) == r_live + 1u);
+
   w.detach(kProg, NVE_TABLE_PROGRESS_DESC);
   flush(host);
-  NVE_CHECK(!paint_node(host, kProg, 100, 16).drawn);
+  NVE_CHECK(!host.has_live_paint_timer() && !paint_node(host, kProg, 100, 16).drawn);
 }
 #endif
 
@@ -232,13 +288,40 @@ void test_gtk_date_text() {
 
   w.set_i64(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S, 0);
   (void)w.set_str(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_FALLBACK, "Done");
+  w.set(kDate, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN, NVE_TEXT_ALIGN_END);
   flush(host);
   NVE_CHECK(host.component_redraw_count_for_node_id(kDate) == 2u);
-  NVE_CHECK(paint_node(host, kDate, 140, 32).count_opaque_pixels() > 15u);
+  const Surface end_aligned = paint_node(host, kDate, 140, 32);
+  size_t left_px = 0u, right_px = 0u;
+  for (int y = 0; y < 32; ++y) {
+    for (int x = 0; x < 140; ++x) {
+      if (end_aligned.at(x, y).a > 16u) (x < 70 ? left_px : right_px)++;
+    }
+  }
+  NVE_CHECK(right_px > 15u && left_px == 0u);
+
+  // Ancestor Typography color change invalidates DateText without touching DateText table.
+  w.detach(kDate, NVE_TABLE_TYPOGRAPHY_DESC);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(16, 185, 129));
+  flush(host);
+  const uint64_t before_anc = host.component_redraw_count_for_node_id(kDate);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(37, 99, 235));
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kDate) == before_anc + 1u);
+  const Surface blue_date = paint_node(host, kDate, 140, 32);
+  NVE_CHECK(blue_date.count_pixels([](Rgba8 c) { return c.a > 40u && c.b > 180u && c.r < 90u; }) > 12u);
+
+  // Relative mode enables live 1 Hz timer; detach disables it.
+  w.set(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_MODE, NVE_DATE_TEXT_MODE_RELATIVE);
+  w.set_i64(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S, 1709215509);
+  flush(host);
+  NVE_CHECK(host.has_live_paint_timer());
+  const uint64_t r_live = host.component_redraw_count_for_node_id(kDate);
+  NVE_CHECK(host.tick_live_paint() && host.component_redraw_count_for_node_id(kDate) == r_live + 1u);
 
   w.detach(kDate, NVE_TABLE_DATE_TEXT_DESC);
   flush(host);
-  NVE_CHECK(!paint_node(host, kDate, 140, 32).drawn);
+  NVE_CHECK(!host.has_live_paint_timer() && !paint_node(host, kDate, 140, 32).drawn);
 }
 #endif
 
@@ -335,12 +418,28 @@ void test_gtk_charts() {
   NVE_CHECK(hm_s.count_pixels([](Rgba8 c) { return c.a > 200u && c.g > c.r + 35u; }) > 150u);
   NVE_CHECK(hm_s.count_pixels([](Rgba8 c) { return c.a > 200u && c.b > c.r + 35u; }) > 150u);
 
+  // Chrome flags (show_axes / show_grid / show_legend) paint axes, grid, legend, and bar series.
+  nve::charts::ChartSpecEncoder chrome(nve::charts::ChartKind::Bar,
+                                       nve::charts::kChartFlagShowAxes | nve::charts::kChartFlagShowGrid |
+                                           nve::charts::kChartFlagShowLegend);
+  chrome.y_bounds(0.0f, 100.0f)
+      .x_title("X")
+      .y_title("Y")
+      .series_meta(0u, nve::charts::ColorSlot::Series0, "CPU")
+      .data_point(0u, 0.0f, 100.0f)
+      .data_point(0u, 1.0f, 50.0f);
+  w.define_resource(kSpecRes, nve::charts::kChartSpecKind, chrome.finish());
+  flush(host);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kChart) == 6u);
+  const Surface with_chrome = paint_node(host, kChart, 200, 120);
+  NVE_CHECK(with_chrome.drawn && with_chrome.count_pixels([](Rgba8 c) { return c.g > 180u && c.r < 70u; }) > 120u);
+
   // Malformed spec bytes: redraws and paints nothing.
   std::vector<uint8_t> broken = spec_bytes;
   broken[12] ^= 0xFFu;
   w.define_resource(kSpecRes, nve::charts::kChartSpecKind, broken);
   flush(host);
-  NVE_CHECK(host.component_redraw_count_for_node_id(kChart) == 6u);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kChart) == 7u);
   NVE_CHECK(!paint_node(host, kChart, 200, 120).drawn);
 
   w.detach(kChart, NVE_TABLE_CHART_DESC);
@@ -395,11 +494,11 @@ void test_gtk_full_sync_pruning() {
       {kDate, NVE_TABLE_DATE_TEXT_DESC.key, nve::date_text_gtk::make_date_text_paint_component()},
       {kChart, NVE_TABLE_CHART_DESC.key, nve::charts_gtk::make_charts_paint_component()},
   };
-  const auto paint_comp = [](GtkPaintComponent& comp, uint32_t nid) {
-    Surface out(120, 80);
+  const auto paint_comp = [](GtkPaintComponent& comp, uint32_t nid, float ox = 0.0f, float oy = 0.0f) {
+    Surface out(140, 100);
     cairo_t* cr = cairo_create(out.s);
     GtkPaintContext ctx{cr};
-    out.drawn = comp.paint(ctx, nid, NveLayoutRect{0.0f, 0.0f, 120.0f, 80.0f});
+    out.drawn = comp.paint(ctx, nid, NveLayoutRect{ox, oy, 100.0f, 60.0f});
     cairo_destroy(cr);
     cairo_surface_flush(out.s);
     return out;
@@ -448,8 +547,9 @@ void test_gtk_full_sync_pruning() {
     cases[4].comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, h::ResourceLookup::from_guard(&*guard),
                                  inv, true);
     NVE_CHECK(inv_count == 1u);
-    const Surface s = paint_comp(*cases[4].comp, nid);
-    NVE_CHECK(s.drawn && s.count_pixels([](Rgba8 c) { return c.g > 180u && c.r < 70u; }) > 100u);
+    const Surface s = paint_comp(*cases[4].comp, nid, 20.0f, 16.0f);
+    NVE_CHECK(s.drawn && s.at(4, 4).a == 0u);  // content_rect.x/y honored (top-left margin stays transparent)
+    NVE_CHECK(s.count_pixels([](Rgba8 c) { return c.g > 180u && c.r < 70u; }) > 100u);
   }
 
   // Detach all 5 tables, then pass EMPTY detached_owners: full=false keeps entries, full=true prunes all 5.

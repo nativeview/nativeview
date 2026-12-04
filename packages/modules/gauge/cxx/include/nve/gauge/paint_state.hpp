@@ -5,6 +5,7 @@
 #include "nve_gauge_tables.generated.h"
 
 #include <nve/host/component_registry.hpp>
+#include <nve/host/text_style.hpp>
 #include <nve/paint_helpers.hpp>
 
 #include <algorithm>
@@ -53,16 +54,15 @@ struct GaugeEntry {
   float min_value = 0.0f;
   float max_value = 1.0f;
   GaugeStyle style = GaugeStyle::Circular;
-  std::string label;
   std::string value_text;
   std::optional<host::Rgba> tint;
-  host::Rgba text_color = host::rgba_color(24u, 24u, 27u, 255u);
+  host::Rgba text_color{0xFF000000u};
 
   [[nodiscard]] bool operator==(const GaugeEntry& o) const noexcept {
     return std::bit_cast<uint32_t>(value) == std::bit_cast<uint32_t>(o.value) &&
            std::bit_cast<uint32_t>(min_value) == std::bit_cast<uint32_t>(o.min_value) &&
            std::bit_cast<uint32_t>(max_value) == std::bit_cast<uint32_t>(o.max_value) && style == o.style &&
-           label == o.label && value_text == o.value_text && tint == o.tint && text_color == o.text_color;
+           value_text == o.value_text && tint == o.tint && text_color == o.text_color;
   }
 };
 
@@ -91,7 +91,7 @@ struct GaugeVisual {
   GaugeVisual out{};
   out.circular = is_circular(entry.style);
   out.fraction = normalize_fraction(entry.value, entry.min_value, entry.max_value);
-  out.fg = entry.tint.value_or(host::rgba_color(0u, 122u, 255u, 255u));
+  out.fg = entry.tint.value_or(entry.text_color);
   const uint32_t raw_track_a = (static_cast<uint32_t>(out.fg.a()) * 51u + 127u) / 255u;
   const uint8_t track_a = static_cast<uint8_t>(raw_track_a < 24u ? 24u : raw_track_a);
   out.track = host::rgba_color(out.fg.r(), out.fg.g(), out.fg.b(), track_a);
@@ -137,17 +137,11 @@ class GaugePaintState {
       const uint32_t raw_style = table.enum_value(*row, NVE_TABLE_GAUGE_STYLE).value_or(0u);
       next.style = raw_style <= NVE_GAUGE_STYLE_LINEAR_CAPACITY ? static_cast<GaugeStyle>(raw_style)
                                                                 : GaugeStyle::Circular;
-      if (const auto span = table.str(*row, NVE_TABLE_GAUGE_LABEL); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next.label.assign(sv->begin(), sv->end());
-      }
       if (const auto span = table.str(*row, NVE_TABLE_GAUGE_VALUE_TEXT); span && span->len > 0u) {
         if (const auto sv = scene.text(span->offset, span->len)) next.value_text.assign(sv->begin(), sv->end());
       }
       next.tint = table.color(*row, NVE_TABLE_GAUGE_TINT);
-      const host::RowRef typo = tables.typography.at(idx);
-      if (typo.present() && typo.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) {
-        next.text_color = host::Rgba{typo.bits(NVE_TABLE_TYPOGRAPHY_COLOR)};
-      }
+      next.text_color = host::Rgba{host::resolve_inherited_text_color(scene, tables.typography, idx)};
 
       auto [it, inserted] = entries_.try_emplace(nid);
       if (inserted || !(it->second == next)) {

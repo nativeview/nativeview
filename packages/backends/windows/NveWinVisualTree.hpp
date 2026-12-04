@@ -209,6 +209,8 @@ class NveWinVisualTree {
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
   void prune_paint_resources() noexcept { components_.prune_resources(); }
+  [[nodiscard]] bool has_live_paint() const noexcept { return components_.has_live_paint(); }
+  bool tick_live_paint() noexcept;
 
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.
   size_t sync(const host::RuntimeSceneGuard& scene);

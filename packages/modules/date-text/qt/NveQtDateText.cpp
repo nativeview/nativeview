@@ -6,39 +6,35 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nve::date_text_qt {
 
 namespace {
 
-class QtDateTextPaintComponent final : public nve::qt::QtPaintComponent {
+class QFontCache {
  public:
-  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_DESC.key; }
-
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
-                     host::PaintInvalidator invalidator, bool full) override {
-    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+  [[nodiscard]] const QFont& get(int px, QFont::Weight weight) {
+    const int clamped = std::max(1, px);
+    for (const auto& e : entries_) {
+      if (e.px == clamped && e.weight == weight) return e.font;
+    }
+    if (entries_.size() >= 16u) entries_.clear();
+    QFont f;
+    f.setPixelSize(clamped);
+    f.setWeight(weight);
+    entries_.push_back({clamped, weight, f});
+    return entries_.back().font;
   }
-
-  bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
-    if (ctx.painter == nullptr) return false;
-    const date_text::DateTextEntry* e = state_.find(node_id);
-    if (e == nullptr) return false;
-    return paint_date_text(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), *e,
-                           host::current_epoch_seconds());
-  }
-
-  void clear() noexcept override { state_.clear(); }
+  void clear() noexcept { entries_.clear(); }
 
  private:
-  date_text::DateTextPaintState state_;
+  struct Entry { int px = 0; QFont::Weight weight = QFont::Normal; QFont font; };
+  std::vector<Entry> entries_;
 };
 
-}  // namespace
-
-bool paint_date_text(QPainter& p, const QRectF& bounds, const date_text::DateTextEntry& entry, int64_t now_epoch_s) {
+bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::DateTextEntry& entry,
+                          int64_t now_epoch_s, QFontCache* fonts) {
   if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
     return false;
   }
@@ -51,21 +47,66 @@ bool paint_date_text(QPainter& p, const QRectF& bounds, const date_text::DateTex
   p.setRenderHint(QPainter::TextAntialiasing, true);
   p.setClipRect(bounds, Qt::IntersectClip);
 
-  QFont font;
   const float fs = date_text::resolve_font_size(entry, static_cast<float>(bounds.height()));
-  font.setPixelSize(std::max(1, static_cast<int>(std::lround(fs))));
-  font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(entry.font_weight, 100, 900)));
-  p.setFont(font);
+  const int px = std::max(1, static_cast<int>(std::lround(fs)));
+  const auto weight = static_cast<QFont::Weight>(std::clamp<int>(entry.font_weight, 100, 900));
+  if (fonts != nullptr) {
+    p.setFont(fonts->get(px, weight));
+  } else {
+    QFont font;
+    font.setPixelSize(px);
+    font.setWeight(weight);
+    p.setFont(font);
+  }
   p.setPen(QColor(entry.color.r(), entry.color.g(), entry.color.b(), entry.color.a()));
 
   int flags = Qt::AlignVCenter | Qt::TextSingleLine;
   if (entry.text_align == NVE_TEXT_ALIGN_CENTER) flags |= Qt::AlignHCenter;
-  else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT) flags |= Qt::AlignRight;
+  else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT || entry.text_align == NVE_TEXT_ALIGN_END) flags |= Qt::AlignRight;
   else flags |= Qt::AlignLeft;
 
   p.drawText(bounds, flags, QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())));
   p.restore();
   return true;
+}
+
+class QtDateTextPaintComponent final : public nve::qt::QtPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
+    state_.invalidate_live_nodes(invalidator);
+  }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
+                     host::PaintInvalidator invalidator, bool full) override {
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+  }
+
+  bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    if (ctx.painter == nullptr) return false;
+    const date_text::DateTextEntry* e = state_.find(node_id);
+    if (e == nullptr) return false;
+    return paint_date_text_impl(*ctx.painter,
+                                QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height), *e,
+                                host::current_epoch_seconds(), &fonts_);
+  }
+
+  void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { fonts_.clear(); }
+
+ private:
+  date_text::DateTextPaintState state_;
+  QFontCache fonts_;
+};
+
+}  // namespace
+
+bool paint_date_text(QPainter& p, const QRectF& bounds, const date_text::DateTextEntry& entry, int64_t now_epoch_s) {
+  return paint_date_text_impl(p, bounds, entry, now_epoch_s, nullptr);
 }
 
 std::unique_ptr<nve::qt::QtPaintComponent> make_date_text_paint_component() {

@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QMetaObject>
 #include <QObject>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -188,6 +189,11 @@ void QtHost::create_session() {
 
 void QtHost::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
+  if (live_paint_timer_ != nullptr) {
+    live_paint_timer_->stop();
+    delete live_paint_timer_;
+    live_paint_timer_ = nullptr;
+  }
   if (!session_) return;
   session_->set_wake_poster({});  // drains in-flight wakes
   session_->set_event_sink({});
@@ -328,9 +334,37 @@ size_t QtHost::sync() {
       scene_ = nullptr;
     }
   }
+  update_live_paint_timer();
   syncing_ = false;
   after_sync();
   return touched;
+}
+
+bool QtHost::tick_live_paint() noexcept {
+  if (!paint_components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<QtHost*>(ctx)->invalidate_node_paint(nid); }, this};
+  paint_components_.invalidate_live_nodes(inv);
+  return paint_components_.has_live_paint();
+}
+
+bool QtHost::has_live_paint_timer() const noexcept {
+  return live_paint_timer_ != nullptr && live_paint_timer_->isActive();
+}
+
+void QtHost::update_live_paint_timer() {
+  if (paint_components_.has_live_paint()) {
+    if (live_paint_timer_ == nullptr) {
+      live_paint_timer_ = new QTimer();
+      live_paint_timer_->setInterval(1000);
+      QObject::connect(live_paint_timer_, &QTimer::timeout, live_paint_timer_, [this] {
+        if (!tick_live_paint() && live_paint_timer_ != nullptr) live_paint_timer_->stop();
+      });
+    }
+    if (!live_paint_timer_->isActive()) live_paint_timer_->start();
+  } else if (live_paint_timer_ != nullptr && live_paint_timer_->isActive()) {
+    live_paint_timer_->stop();
+  }
 }
 
 // --- Input -------------------------------------------------------------------------------------

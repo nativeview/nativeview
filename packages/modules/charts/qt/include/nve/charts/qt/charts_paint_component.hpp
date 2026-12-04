@@ -13,6 +13,10 @@
 
 namespace nve::charts_qt {
 
+bool paint_chart(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
+                 const charts::ChartPalette& palette, charts::ChartLayoutCache* cache = nullptr,
+                 uint64_t spec_generation = 0u);
+
 bool paint_chart(QPainter& p, const QRectF& bounds, std::span<const uint8_t> spec_bytes,
                  const charts::ChartPalette& palette);
 

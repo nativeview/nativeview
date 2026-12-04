@@ -69,6 +69,13 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       return 0;
     }
     case WM_APP_WAKE: (void)host_->pump(); return 0;
+    case WM_TIMER:
+      if (wparam == kLivePaintTimerId) {
+        (void)host_->tick_live_paint();
+        sync_live_paint_timer();
+        return 0;
+      }
+      break;
     case WM_APP_SYNC_INPUTS:
       input_sync_posted_ = false;
       inputs_.sync(effective_dpi_scale());
@@ -198,6 +205,10 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       on_hwnd_ready_ = {};
       if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
         teardown(options_.surface_id);
+      }
+      if (live_paint_timer_active_) {
+        ::KillTimer(hwnd, kLivePaintTimerId);
+        live_paint_timer_active_ = false;
       }
       inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
       discard_render_target();

@@ -9,12 +9,65 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 namespace nve::charts_gtk {
 
 namespace {
 
 constexpr double kPi = std::numbers::pi;
+
+struct CairoSaveGuard {
+  cairo_t* cr;
+  explicit CairoSaveGuard(cairo_t* c) noexcept : cr(c) { cairo_save(cr); }
+  ~CairoSaveGuard() noexcept { cairo_restore(cr); }
+  CairoSaveGuard(const CairoSaveGuard&) = delete;
+  CairoSaveGuard& operator=(const CairoSaveGuard&) = delete;
+};
+
+struct PangoLayoutGuard {
+  PangoLayout* p = nullptr;
+  explicit PangoLayoutGuard(PangoLayout* l) noexcept : p(l) {}
+  ~PangoLayoutGuard() noexcept { if (p != nullptr) g_object_unref(p); }
+  PangoLayoutGuard(const PangoLayoutGuard&) = delete;
+  PangoLayoutGuard& operator=(const PangoLayoutGuard&) = delete;
+};
+
+class PangoFontCache {
+ public:
+  ~PangoFontCache() { clear(); }
+  PangoFontCache() = default;
+  PangoFontCache(const PangoFontCache&) = delete;
+  PangoFontCache& operator=(const PangoFontCache&) = delete;
+
+  [[nodiscard]] PangoFontDescription* get(float font_size, PangoWeight weight = PANGO_WEIGHT_NORMAL) {
+    const int size_q = std::max(4, static_cast<int>(std::lround(static_cast<double>(font_size) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == size_q && e.weight == weight) return e.desc;
+    }
+    PangoFontDescription* desc = pango_font_description_new();
+    pango_font_description_set_family(desc, "sans-serif");
+    pango_font_description_set_weight(desc, weight);
+    pango_font_description_set_absolute_size(desc, (static_cast<double>(size_q) / 4.0) * PANGO_SCALE);
+    if (entries_.size() >= 32u) clear();
+    entries_.push_back({size_q, weight, desc});
+    return desc;
+  }
+
+  void clear() noexcept {
+    for (const auto& e : entries_) pango_font_description_free(e.desc);
+    entries_.clear();
+  }
+
+ private:
+  struct Entry {
+    int size_q = 0;
+    PangoWeight weight = PANGO_WEIGHT_NORMAL;
+    PangoFontDescription* desc = nullptr;
+  };
+  std::vector<Entry> entries_;
+};
 
 void set_rgba(cairo_t* cr, uint32_t rgba) noexcept {
   const double r = static_cast<double>(rgba & 0xFFu) / 255.0;
@@ -26,6 +79,8 @@ void set_rgba(cairo_t* cr, uint32_t rgba) noexcept {
 
 struct CairoChartBackend {
   cairo_t* cr;
+  PangoLayout* layout;
+  PangoFontCache* font_cache;
 
   void trace_rrect(float x, float y, float w, float h, float r) const noexcept {
     cairo_new_path(cr);
@@ -101,21 +156,34 @@ struct CairoChartBackend {
     cairo_fill(cr);
   }
 
-  void draw_text(std::string_view text, float x, float y, float font_size, uint32_t rgba) noexcept {
-    if (text.empty()) return;
-    PangoLayout* layout = pango_cairo_create_layout(cr);
-    PangoFontDescription* desc = pango_font_description_new();
-    pango_font_description_set_family(desc, "sans-serif");
-    pango_font_description_set_absolute_size(desc, static_cast<double>(font_size) * PANGO_SCALE);
-    pango_layout_set_font_description(layout, desc);
+  void draw_text(std::string_view text, float x, float y, float font_size, uint32_t rgba) {
+    if (text.empty() || layout == nullptr || font_cache == nullptr) return;
+    pango_layout_set_font_description(layout, font_cache->get(font_size));
     pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
     set_rgba(cr, rgba);
     cairo_move_to(cr, x, y);
     pango_cairo_show_layout(cr, layout);
-    pango_font_description_free(desc);
-    g_object_unref(layout);
   }
 };
+
+bool render_chart_impl(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
+                       const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
+                       PangoFontCache& font_cache) noexcept {
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
+  try {
+    CairoSaveGuard save(cr);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+    cairo_new_path(cr);
+    cairo_rectangle(cr, 0.0, 0.0, width, height);
+    cairo_clip(cr);
+    PangoLayoutGuard layout(pango_cairo_create_layout(cr));
+    CairoChartBackend backend{cr, layout.p, &font_cache};
+    return charts::draw_chart(spec, palette, static_cast<float>(width), static_cast<float>(height), backend, cache,
+                              spec_generation);
+  } catch (...) {
+    return false;
+  }
+}
 
 class GtkChartsPaintComponent final : public nve::gtk::GtkPaintComponent {
  public:
@@ -131,35 +199,38 @@ class GtkChartsPaintComponent final : public nve::gtk::GtkPaintComponent {
 
   bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     const charts::ChartPaintState::Entry* e = state_.find(node_id);
-    if (e == nullptr || e->spec_bytes.empty()) return false;
-    return render_chart_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                 static_cast<double>(content_rect.height), e->spec_bytes, e->palette);
+    if (e == nullptr || !e->decoded_spec || ctx.cr == nullptr) return false;
+    CairoSaveGuard offset_guard(ctx.cr);
+    if (content_rect.x != 0.0f || content_rect.y != 0.0f) {
+      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+    }
+    return render_chart_impl(ctx.cr, static_cast<double>(content_rect.width), static_cast<double>(content_rect.height),
+                             *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, font_cache_);
   }
 
   void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { font_cache_.clear(); }
 
  private:
   charts::ChartPaintState state_;
+  PangoFontCache font_cache_;
 };
 
 }  // namespace
 
+bool render_chart_to_cairo(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
+                           const charts::ChartPalette& palette, charts::ChartLayoutCache* cache,
+                           uint64_t spec_generation) noexcept {
+  PangoFontCache local_fonts;
+  return render_chart_impl(cr, width, height, spec, palette, cache, spec_generation, local_fonts);
+}
+
 bool render_chart_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> spec_bytes,
                            const charts::ChartPalette& palette) noexcept {
-  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
   try {
     const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
     if (!spec) return false;
-    cairo_save(cr);
-    cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
-    cairo_new_path(cr);
-    cairo_rectangle(cr, 0.0, 0.0, width, height);
-    cairo_clip(cr);
-    CairoChartBackend backend{cr};
-    const bool drawn =
-        charts::draw_chart(*spec, palette, static_cast<float>(width), static_cast<float>(height), backend);
-    cairo_restore(cr);
-    return drawn;
+    return render_chart_to_cairo(cr, width, height, *spec, palette);
   } catch (...) {
     return false;
   }

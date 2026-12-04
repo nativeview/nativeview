@@ -109,6 +109,8 @@ class NveWinHost {
     return register_native_view_component(std::move(component));
   }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
+  [[nodiscard]] bool has_live_paint() const noexcept { return tree_.has_live_paint(); }
+  bool tick_live_paint();
 
   /// Ticks the runtime and mirrors the scene; returns the views created or updated.
   size_t pump();

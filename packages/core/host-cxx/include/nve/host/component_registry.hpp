@@ -123,6 +123,14 @@ class PaintComponent {
   /// `false` (default) for realizing components (dispatched by `primary_slot`); `true` for
   /// priority-0 modifier painters that overlay any node carrying their table.
   [[nodiscard]] virtual bool is_modifier() const noexcept { return false; }
+  /// `true` when painted state depends on the owner node's children (e.g. `Toggle` defer).
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
+  /// `true` when painted state reads inherited `nve.typography` (node or ancestor).
+  [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
+  /// `true` while at least one live node needs periodic 1 Hz repaints.
+  [[nodiscard]] virtual bool has_live_paint() const noexcept { return false; }
+  /// Invalidates every live time-varying node owned by this component.
+  virtual void invalidate_live_nodes(PaintInvalidator) noexcept {}
 
   /// Table-major batch preparation driven by ABI v15 `dirty_owners`, `detached_owners`, and
   /// `ResourceUsers`-routed `resource_dirty_owners` (`full == true` on non-incremental syncs:
@@ -219,6 +227,8 @@ class ComponentRegistry {
           realizing_paint_mask_.set(s);
         }
         (p->paint_layer() == PaintLayer::Foreground ? paint_fg_mask_ : paint_before_mask_).set(s);
+        if (p->invalidates_on_children()) children_watch_mask_.set(s);
+        if (p->watches_typography()) typo_watch_mask_.set(s);
       }
     }
     for (const auto& n : native_plugins_) {
@@ -242,6 +252,15 @@ class ComponentRegistry {
   [[nodiscard]] SlotMask128 paint_before_mask() const noexcept { return paint_before_mask_; }
   [[nodiscard]] SlotMask128 paint_foreground_mask() const noexcept { return paint_fg_mask_; }
   [[nodiscard]] SlotMask128 native_mask() const noexcept { return native_mask_; }
+  [[nodiscard]] SlotMask128 children_watch_mask() const noexcept { return children_watch_mask_; }
+  [[nodiscard]] SlotMask128 typo_watch_mask() const noexcept { return typo_watch_mask_; }
+  [[nodiscard]] bool has_live_paint() const noexcept {
+    for (const auto& p : paint_plugins_) { if (p->has_live_paint()) return true; }
+    return false;
+  }
+  void invalidate_live_nodes(PaintInvalidator invalidator) noexcept {
+    for (const auto& p : paint_plugins_) { if (p->has_live_paint()) p->invalidate_live_nodes(invalidator); }
+  }
 
   [[nodiscard]] PaintComp* paint_for_slot(uint8_t slot) const noexcept {
     return slot < kMaxBatchTableSlots ? paint_by_slot_[slot] : nullptr;
@@ -399,7 +418,8 @@ class ComponentRegistry {
     paint_by_slot_.fill(nullptr);
     native_by_slot_.fill(nullptr);
     modifier_count_ = 0u;
-    paint_mask_ = realizing_paint_mask_ = modifier_paint_mask_ = paint_before_mask_ = paint_fg_mask_ = native_mask_ = {};
+    paint_mask_ = realizing_paint_mask_ = modifier_paint_mask_ = paint_before_mask_ = paint_fg_mask_ =
+        native_mask_ = children_watch_mask_ = typo_watch_mask_ = {};
   }
 
   std::vector<std::unique_ptr<PaintComp>> paint_plugins_;
@@ -414,6 +434,8 @@ class ComponentRegistry {
   SlotMask128 paint_before_mask_{};
   SlotMask128 paint_fg_mask_{};
   SlotMask128 native_mask_{};
+  SlotMask128 children_watch_mask_{};
+  SlotMask128 typo_watch_mask_{};
   uint32_t bound_epoch_ = kNoEpoch;
   uint32_t bound_table_count_ = 0u;
   uint64_t reg_gen_ = 0u;
@@ -449,6 +471,20 @@ struct ComponentBatchAdapterBase {
   [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
     const auto& d = derived();
     return d.paint_registry().wants_table_prepare(slot) || d.native_registry().wants_table_prepare(slot);
+  }
+  [[nodiscard]] bool has_children_watchers() const noexcept {
+    return derived().paint_registry().children_watch_mask().any();
+  }
+  [[nodiscard]] bool has_typography_watchers() const noexcept {
+    return derived().paint_registry().typo_watch_mask().any();
+  }
+  template <class Fn>
+  void for_each_children_watcher(const NveNodeRow& row, Fn&& fn) const {
+    (SlotMask128::from_row(row) & derived().paint_registry().children_watch_mask()).for_each_slot(fn);
+  }
+  template <class Fn>
+  void for_each_typography_watcher(const NveNodeRow& row, Fn&& fn) const {
+    (SlotMask128::from_row(row) & derived().paint_registry().typo_watch_mask()).for_each_slot(fn);
   }
 
   void prepare_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,

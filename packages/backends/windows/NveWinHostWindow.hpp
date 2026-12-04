@@ -262,6 +262,7 @@ class NveWinHostWindow {
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
   void sync_native_focus(uint32_t focused_node);
   void on_change();
+  void sync_live_paint_timer() noexcept;
   void schedule_input_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
@@ -300,6 +301,8 @@ class NveWinHostWindow {
   bool input_sync_posted_ = false;
   bool in_dpi_change_ = false;
   bool syncing_inputs_inline_ = false;
+  bool live_paint_timer_active_ = false;
+  static constexpr UINT_PTR kLivePaintTimerId = 1u;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
   std::function<void(uint32_t)> on_deactivate_;

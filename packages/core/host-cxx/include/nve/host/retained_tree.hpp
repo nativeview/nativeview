@@ -221,8 +221,14 @@ class RetainedTree {
       drain_cascade(scene, tables, adapter);
     }
     batch_.flush_mounts(scene, tables, adapter);
+    if constexpr (TableWatchAdapter<Adapter>) {
+      if (!full && adapter.has_children_watchers()) {
+        for (const uint32_t r : relink_) note_children_watcher_node(scene, adapter, link_target(scene, r));
+      }
+    }
     batch_.res_dirty.finalize();
     batch_.removed_by_slot.finalize();
+    batch_.extra_dirty.finalize();
     batch_.notify_paint_invalidations(scene, entries_, adapter);
     batch_.sync_tables(scene, tables, entries_, users_, adapter, full);
     if constexpr (MovingAdapter<Adapter>) {
@@ -418,6 +424,27 @@ class RetainedTree {
     return row != nullptr ? node_index(box_parent(scene, i, *row)) : i;
   }
 
+  void note_children_watcher_node(const SceneReader& scene, const Adapter& adapter, uint32_t idx) {
+    if constexpr (TableWatchAdapter<Adapter>) {
+      if (const NveNodeRow* r = scene.is_live(idx) ? scene.row(idx) : nullptr) {
+        const uint32_t nid = make_node_id(idx, r->generation);
+        adapter.for_each_children_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+      }
+    }
+  }
+
+  void note_children_watchers(const SceneReader& scene, const Adapter& adapter, uint32_t idx, const NveNodeRow& row) {
+    if constexpr (TableWatchAdapter<Adapter>) {
+      if (!incremental_ || !adapter.has_children_watchers()) return;
+      const uint32_t nid = make_node_id(idx, row.generation);
+      adapter.for_each_children_watcher(row, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+      if (const uint32_t pidx = node_index(row.parent);
+          row.parent != 0u && scene.is_live(pidx) && scene.node_id(pidx) == row.parent) {
+        note_children_watcher_node(scene, adapter, pidx);
+      }
+    }
+  }
+
   /// Mirrors `display: contents` node `i` (view-less): a node that just lost its box (or appeared)
   /// hands its children to its box ancestor. Their frames need no extra pass: layout places a
   /// contents node's zero rect at its box ancestor's origin, so a child's rect relative to its scene
@@ -426,6 +453,7 @@ class RetainedTree {
                       const TextStyle& style) {
     Entry& e = entries_[i];
     const NveNodeRow& row = *scene.row(i);
+    note_children_watchers(scene, adapter, i, row);
     const uint32_t id = make_node_id(i, row.generation);
     const bool entered = !e.contents || e.id != id;
     if (e.live) queue_destroy(i, adapter);  // box -> contents: its view goes, its children reattach
@@ -477,6 +505,14 @@ class RetainedTree {
               const TextStyle style = resolve_style(scene, tables, i);
               if (!was_live || !same_applied(e, style)) {
                 store_applied(e, style);
+                if constexpr (TableWatchAdapter<Adapter>) {
+                  if (incremental_ && adapter.has_typography_watchers()) {
+                    if (const NveNodeRow* r = scene.row(i)) {
+                      const uint32_t nid = make_node_id(i, r->generation);
+                      adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+                    }
+                  }
+                }
                 if (scene.paragraph_of(i) == nullptr) {
                   for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
                     cascade_.push_back(node_index(child));
@@ -484,12 +520,21 @@ class RetainedTree {
                 }
               }
             })) {
+      if (const NveNodeRow* r = scene.row(i)) note_children_watchers(scene, adapter, i, *r);
       ++updated_;
       return;
     }
     const TextStyle style = resolve_style(scene, tables, i);
     const NodeData node = read_node(scene, tables, i, style);
     const bool style_changed = !e.live || !same_applied(e, style);
+    if constexpr (TableWatchAdapter<Adapter>) {
+      if (const NveNodeRow* r = scene.row(i)) {
+        note_children_watchers(scene, adapter, i, *r);
+        if (incremental_ && style_changed && adapter.has_typography_watchers()) {
+          adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, node.id); });
+        }
+      }
+    }
     if (i == kRootIndex) {
       if (!e.live) batch_.mounted_nodes.push_back(node.id);
       adapter.update_root(node);

@@ -13,20 +13,25 @@ namespace {
 class QtProgressPaintComponent final : public nve::qt::QtPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_PROGRESS_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
+    state_.invalidate_live_nodes(invalidator);
+  }
 
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
                      host::PaintInvalidator invalidator, bool full) override {
-    state_.prepare_batch(scene, table, dirty_owners, detached_owners, invalidator, full);
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
   }
 
   bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     if (ctx.painter == nullptr) return false;
     const progress::ProgressEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
-    return paint_progress(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), *e,
-                          host::current_epoch_seconds());
+    return paint_progress(*ctx.painter, QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height),
+                          *e, host::current_epoch_seconds());
   }
 
   void clear() noexcept override { state_.clear(); }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 namespace nve::gauge_gtk {
 
@@ -14,14 +15,47 @@ namespace {
 
 constexpr double kPi = std::numbers::pi;
 
-void draw_centered_text(cairo_t* cr, double w, double h, std::string_view text, float font_size,
-                        host::Rgba color) noexcept {
+class FontCache {
+ public:
+  ~FontCache() { clear(); }
+  [[nodiscard]] PangoFontDescription* get(float font_size) {
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(font_size) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == sq) return e.desc;
+    }
+    PangoFontDescription* d = pango_font_description_new();
+    pango_font_description_set_family(d, "sans-serif");
+    pango_font_description_set_weight(d, PANGO_WEIGHT_SEMIBOLD);
+    pango_font_description_set_absolute_size(d, (static_cast<double>(sq) / 4.0) * PANGO_SCALE);
+    if (entries_.size() >= 16u) clear();
+    entries_.push_back({sq, d});
+    return d;
+  }
+  void clear() noexcept {
+    for (const auto& e : entries_) pango_font_description_free(e.desc);
+    entries_.clear();
+  }
+
+ private:
+  struct Entry { int size_q = 0; PangoFontDescription* desc = nullptr; };
+  std::vector<Entry> entries_;
+};
+
+void draw_centered_text(cairo_t* cr, double w, double h, std::string_view text, float font_size, host::Rgba color,
+                        FontCache* cache) noexcept {
   if (text.empty()) return;
   PangoLayout* layout = pango_cairo_create_layout(cr);
-  PangoFontDescription* desc = pango_font_description_new();
-  pango_font_description_set_family(desc, "sans-serif");
-  pango_font_description_set_weight(desc, PANGO_WEIGHT_SEMIBOLD);
-  pango_font_description_set_absolute_size(desc, static_cast<double>(font_size) * PANGO_SCALE);
+  PangoFontDescription* owned = nullptr;
+  PangoFontDescription* desc = nullptr;
+  if (cache != nullptr) {
+    desc = cache->get(font_size);
+  } else {
+    owned = pango_font_description_new();
+    pango_font_description_set_family(owned, "sans-serif");
+    pango_font_description_set_weight(owned, PANGO_WEIGHT_SEMIBOLD);
+    pango_font_description_set_absolute_size(owned, static_cast<double>(font_size) * PANGO_SCALE);
+    desc = owned;
+  }
   pango_layout_set_font_description(layout, desc);
   pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
   int tw = 0, th = 0;
@@ -29,13 +63,17 @@ void draw_centered_text(cairo_t* cr, double w, double h, std::string_view text, 
   cairo_set_source_rgba(cr, color.r() / 255.0, color.g() / 255.0, color.b() / 255.0, color.a() / 255.0);
   cairo_move_to(cr, (w - static_cast<double>(tw)) * 0.5, (h - static_cast<double>(th)) * 0.5);
   pango_cairo_show_layout(cr, layout);
-  pango_font_description_free(desc);
+  if (owned != nullptr) pango_font_description_free(owned);
   g_object_unref(layout);
 }
+
+bool render_gauge_impl(cairo_t* cr, double width, double height, const gauge::GaugeEntry& entry,
+                       FontCache* cache) noexcept;
 
 class GtkGaugePaintComponent final : public nve::gtk::GtkPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_GAUGE_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -46,20 +84,28 @@ class GtkGaugePaintComponent final : public nve::gtk::GtkPaintComponent {
 
   bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     const gauge::GaugeEntry* e = state_.find(node_id);
-    if (e == nullptr) return false;
-    return render_gauge_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                 static_cast<double>(content_rect.height), *e);
+    if (e == nullptr || ctx.cr == nullptr) return false;
+    const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
+    if (offset) {
+      cairo_save(ctx.cr);
+      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+    }
+    const bool ok = render_gauge_impl(ctx.cr, static_cast<double>(content_rect.width),
+                                      static_cast<double>(content_rect.height), *e, &fonts_);
+    if (offset) cairo_restore(ctx.cr);
+    return ok;
   }
 
   void clear() noexcept override { state_.clear(); }
+  void prune_resources() noexcept override { fonts_.clear(); }
 
  private:
   gauge::GaugePaintState state_;
+  FontCache fonts_;
 };
 
-}  // namespace
-
-bool render_gauge_to_cairo(cairo_t* cr, double width, double height, const gauge::GaugeEntry& entry) noexcept {
+bool render_gauge_impl(cairo_t* cr, double width, double height, const gauge::GaugeEntry& entry,
+                       FontCache* cache) noexcept {
   if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height)) return false;
   const std::optional<gauge::GaugeVisual> vis =
       gauge::compute_visual(entry, static_cast<float>(width), static_cast<float>(height));
@@ -89,7 +135,7 @@ bool render_gauge_to_cairo(cairo_t* cr, double width, double height, const gauge
       cairo_stroke(cr);
     }
     if (!entry.value_text.empty()) {
-      draw_centered_text(cr, width, height, entry.value_text, vis->font_size, vis->text_color);
+      draw_centered_text(cr, width, height, entry.value_text, vis->font_size, vis->text_color, cache);
     }
   } else {
     const auto arc = [cr](double cx, double cy, double rr, double a0, double a1) {
@@ -117,6 +163,12 @@ bool render_gauge_to_cairo(cairo_t* cr, double width, double height, const gauge
 
   cairo_restore(cr);
   return true;
+}
+
+}  // namespace
+
+bool render_gauge_to_cairo(cairo_t* cr, double width, double height, const gauge::GaugeEntry& entry) noexcept {
+  return render_gauge_impl(cr, width, height, entry, nullptr);
 }
 
 std::unique_ptr<nve::gtk::GtkPaintComponent> make_gauge_paint_component() {

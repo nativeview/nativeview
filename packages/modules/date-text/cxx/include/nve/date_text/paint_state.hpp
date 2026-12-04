@@ -5,6 +5,7 @@
 #include "nve_date_text_tables.generated.h"
 
 #include <nve/host/component_registry.hpp>
+#include <nve/host/text_style.hpp>
 #include <nve/paint_helpers.hpp>
 
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nve::date_text {
 
@@ -253,10 +255,22 @@ struct DateTextEntry {
   int64_t target_epoch_s = 0;
   DateTextMode mode = DateTextMode::Timer;
   std::string fallback;
-  float font_size = 0.0f;
+  float font_size = 16.0f;
   uint16_t font_weight = 400u;
-  uint8_t text_align = NVE_TEXT_ALIGN_LEFT;
-  host::Rgba color = host::rgba_color(24u, 24u, 27u, 255u);
+  uint8_t text_align = NVE_TEXT_ALIGN_START;
+  host::Rgba color{0xFF000000u};
+
+  [[nodiscard]] bool is_time_varying() const noexcept {
+    switch (mode) {
+      case DateTextMode::Timer:
+      case DateTextMode::BoundedCountdown: return target_epoch_s != 0 || start_epoch_s != 0;
+      case DateTextMode::Relative:
+      case DateTextMode::Offset: return target_epoch_s != 0 || fallback.empty();
+      case DateTextMode::Time:
+      case DateTextMode::Date: return false;
+    }
+    return false;
+  }
 
   [[nodiscard]] bool operator==(const DateTextEntry& o) const noexcept {
     return start_epoch_s == o.start_epoch_s && target_epoch_s == o.target_epoch_s && mode == o.mode &&
@@ -276,6 +290,7 @@ class DateTextPaintState {
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      host::PaintInvalidator invalidator, bool full) {
     const auto drop_owner = [&](uint32_t nid) {
+      live_nodes_.erase(nid);
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
     host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
@@ -294,21 +309,14 @@ class DateTextPaintState {
       if (const auto span = table.str(*row, NVE_TABLE_DATE_TEXT_FALLBACK); span && span->len > 0u) {
         if (const auto sv = scene.text(span->offset, span->len)) next.fallback.assign(sv->begin(), sv->end());
       }
-      const host::RowRef typo = tables.typography.at(idx);
-      if (typo.present()) {
-        if (typo.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) {
-          next.font_size = typo.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
-        }
-        if (typo.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
-          next.font_weight = static_cast<uint16_t>(typo.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
-        }
-        if (typo.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) {
-          next.text_align = static_cast<uint8_t>(typo.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN));
-        }
-        if (typo.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) {
-          next.color = host::Rgba{typo.bits(NVE_TABLE_TYPOGRAPHY_COLOR)};
-        }
-      }
+      const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, idx);
+      next.font_size = ts.font_size;
+      next.font_weight = ts.font_weight;
+      next.text_align = ts.text_align;
+      next.color = host::Rgba{ts.color};
+
+      if (next.is_time_varying()) live_nodes_.insert(nid);
+      else live_nodes_.erase(nid);
 
       auto [it, inserted] = entries_.try_emplace(nid);
       if (inserted || !(it->second == next)) {
@@ -323,11 +331,19 @@ class DateTextPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
+  [[nodiscard]] bool has_live_nodes() const noexcept { return !live_nodes_.empty(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) const noexcept {
+    for (const uint32_t nid : live_nodes_) invalidator.invalidate(nid);
+  }
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
-  void clear() noexcept { entries_.clear(); }
+  void clear() noexcept {
+    entries_.clear();
+    live_nodes_.clear();
+  }
 
  private:
   std::unordered_map<uint32_t, DateTextEntry> entries_;
+  std::unordered_set<uint32_t> live_nodes_;
 };
 
 }  // namespace nve::date_text

@@ -11,19 +11,32 @@ namespace {
 class GtkProgressPaintComponent final : public nve::gtk::GtkPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_PROGRESS_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
+    state_.invalidate_live_nodes(invalidator);
+  }
 
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
                      host::PaintInvalidator invalidator, bool full) override {
-    state_.prepare_batch(scene, table, dirty_owners, detached_owners, invalidator, full);
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
   }
 
   bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     const progress::ProgressEntry* e = state_.find(node_id);
-    if (e == nullptr) return false;
-    return render_progress_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                    static_cast<double>(content_rect.height), *e, host::current_epoch_seconds());
+    if (e == nullptr || ctx.cr == nullptr) return false;
+    const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
+    if (offset) {
+      cairo_save(ctx.cr);
+      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+    }
+    const bool ok = render_progress_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
+                                             static_cast<double>(content_rect.height), *e,
+                                             host::current_epoch_seconds());
+    if (offset) cairo_restore(ctx.cr);
+    return ok;
   }
 
   void clear() noexcept override { state_.clear(); }

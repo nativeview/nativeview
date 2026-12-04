@@ -22,6 +22,29 @@ using namespace nve::win::test;
 namespace h = nve::host;
 
 #if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
+#if defined(_WIN32)
+struct Rgb {
+  uint8_t r = 0u, g = 0u, b = 0u;
+};
+
+Rgb px_rgb(const Offscreen& s, UINT x, UINT y) {
+  const uint32_t p = s.pixel(x, y);
+  return {static_cast<uint8_t>((p >> 16u) & 0xFFu), static_cast<uint8_t>((p >> 8u) & 0xFFu),
+          static_cast<uint8_t>(p & 0xFFu)};
+}
+
+template <class Pred>
+size_t count_region(const Offscreen& s, UINT x0, UINT y0, UINT x1, UINT y1, Pred&& pred) {
+  size_t n = 0u;
+  for (UINT y = y0; y < y1; ++y) {
+    for (UINT x = x0; x < x1; ++x) {
+      if (pred(px_rgb(s, x, y))) ++n;
+    }
+  }
+  return n;
+}
+#endif
+
 void test_win_components_portable() {
   constexpr uint32_t kToggle = 2u, kGauge = 3u, kProg = 4u, kDate = 5u, kChart = 6u;
   constexpr uint32_t kSpecRes = 30u, kPalRes = 31u;
@@ -42,28 +65,36 @@ void test_win_components_portable() {
   const uint32_t kids[] = {kToggle, kGauge, kProg, kDate, kChart};
   const auto init_scene = [&](h::Nve2Writer& w) {
     w.create(1u);
+    w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+    w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_DIRECTION, NVE_FLEX_DIRECTION_COLUMN);
 
-    w.create(kToggle);
+    w.create(kToggle);  // y = [0..32)
     sized(w, kToggle, 60.0f, 32.0f);
     w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_CHECKED, 0u);
+    w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_TINT, h::rgba(34, 197, 94));
 
-    w.create(kGauge);
+    w.create(kGauge);  // y = [32..112)
     sized(w, kGauge, 80.0f, 80.0f);
-    w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE, 60.0f);
+    w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE, 75.0f);
     w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_MAX, 100.0f);
-    (void)w.set_str(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE_TEXT, "60%");
+    w.set(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_STYLE, NVE_GAUGE_STYLE_CIRCULAR);
+    w.set(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_TINT, h::rgba(255, 59, 48));
+    (void)w.set_str(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE_TEXT, "75%");
 
-    w.create(kProg);
+    w.create(kProg);  // y = [112..128)
     sized(w, kProg, 100.0f, 16.0f);
-    w.set_f32(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_VALUE, 30.0f);
+    w.set_f32(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_VALUE, 40.0f);
     w.set_f32(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TOTAL, 100.0f);
+    w.set(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TINT, h::rgba(59, 130, 246));
 
-    w.create(kDate);
-    sized(w, kDate, 120.0f, 28.0f);
+    w.create(kDate);  // y = [128..156)
+    sized(w, kDate, 140.0f, 28.0f);
     w.set(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_MODE, NVE_DATE_TEXT_MODE_DATE);
     w.set_i64(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S, 1709215509);
+    w.set(kDate, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(225, 29, 72));
+    w.set_f32(kDate, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 16.0f);
 
-    w.create(kChart);
+    w.create(kChart);  // y = [156..276)
     sized(w, kChart, 200.0f, 120.0f);
     w.define_resource(kSpecRes, nve::charts::kChartSpecKind, spec_bytes);
     w.define_resource(kPalRes, nve::charts::kChartPaletteKind, nve::charts::encode_palette(pal));
@@ -77,7 +108,7 @@ void test_win_components_portable() {
   {
     ScriptedApp plain_app;
     init_scene(plain_app.w);
-    const auto plain_owner = make_host();
+    const auto plain_owner = make_host(WinHostConfig{.width = 240.0f, .height = 360.0f});
     NVE_CHECK(plain_owner->attach_interface(&ScriptedApp::get_interface));
     for (const uint32_t id : kids) {
       const WinNodeVisual* v = plain_owner->visual_tree().find(id);
@@ -89,7 +120,7 @@ void test_win_components_portable() {
   h::Nve2Writer& w = app.w;
   init_scene(w);
 
-  const auto host_owner = make_host(WinHostConfig{.width = 240.0f, .height = 300.0f});
+  const auto host_owner = make_host(WinHostConfig{.width = 240.0f, .height = 360.0f});
   NveWinHost& host = *host_owner;
   nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
@@ -106,14 +137,37 @@ void test_win_components_portable() {
   check_plugin(kDate, NVE_TABLE_DATE_TEXT_DESC.key);
   check_plugin(kChart, NVE_TABLE_CHART_DESC.key);
 
+#if defined(_WIN32)
+  // State 1 pixel assertions: Toggle unchecked, Gauge circular + value_text, Progress determinate,
+  // DateText date, and Chart Bar (red series).
+  Offscreen s(240u, 360u);
+  const auto render_now = [&]() {
+    NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  };
+  render_now();
+  const Rgb tog_right = px_rgb(s, 46u, 16u);
+  NVE_CHECK(tog_right.r < 210u && tog_right.g < 210u && tog_right.b < 210u);  // unchecked gray track on right
+  const Rgb gauge_top = px_rgb(s, 40u, 38u);
+  NVE_CHECK(gauge_top.r > 200u && gauge_top.g < 100u);  // circular red arc
+  NVE_CHECK(count_region(s, 18u, 54u, 62u, 90u, [](Rgb c) { return c.r < 120u && c.g < 120u && c.b < 120u; }) > 10u);
+  const Rgb prog_fill = px_rgb(s, 15u, 120u);
+  NVE_CHECK(prog_fill.b > 200u && prog_fill.r < 110u);
+  const Rgb prog_track = px_rgb(s, 80u, 120u);
+  NVE_CHECK(prog_track.r > 150u && prog_track.b > 170u);
+  NVE_CHECK(count_region(s, 0u, 128u, 140u, 156u, [](Rgb c) { return c.r > 170u && c.g < 120u; }) > 20u);
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.r > 200u && c.g < 80u; }) > 150u);
+#endif
+
   // Unrelated visual mutation causes zero component redraws.
-  w.set(kToggle, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(10, 20, 30));
+  w.set(kToggle, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
   flush(host);
   NVE_CHECK(host.visual_tree().find(kToggle)->redraw_count == 1u);
 
   // Mutate each module + republish chart palette via ResourceUsers.
   w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_CHECKED, 1u);
+  w.set(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_STYLE, NVE_GAUGE_STYLE_LINEAR);
   w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE, 90.0f);
+  w.set(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_TINT, h::rgba(0, 200, 83));
   w.set(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_INDETERMINATE, 1u);
   w.set_i64(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S, 0);
   (void)w.set_str(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_FALLBACK, "Done");
@@ -123,6 +177,20 @@ void test_win_components_portable() {
   for (const uint32_t id : kids) {
     NVE_CHECK(host.visual_tree().find(id)->redraw_count == 2u);
   }
+#if defined(_WIN32)
+  // State 2 pixel assertions: Toggle checked (green left), Gauge linear (green fill), Progress
+  // indeterminate (center blue, left light), DateText fallback ("Done"), Chart Bar recolored green.
+  render_now();
+  const Rgb tog_left = px_rgb(s, 14u, 16u);
+  NVE_CHECK(tog_left.g > 170u && tog_left.r < 80u);
+  const Rgb lin_fill = px_rgb(s, 40u, 72u);
+  NVE_CHECK(lin_fill.g > 170u && lin_fill.r < 80u);
+  const Rgb ind_mid = px_rgb(s, 50u, 120u);
+  const Rgb ind_left = px_rgb(s, 8u, 120u);
+  NVE_CHECK(ind_mid.b > 200u && ind_mid.r < 110u && ind_left.r > 150u);
+  NVE_CHECK(count_region(s, 0u, 128u, 140u, 156u, [](Rgb c) { return c.r > 170u && c.g < 120u; }) > 10u);
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.g > 180u && c.r < 80u; }) > 150u);
+#endif
 
   // Switch chart spec through Line, Treemap, and Heatmap (ResourceUsers-routed redraws).
   nve::charts::ChartSpecEncoder line(nve::charts::ChartKind::Line, 0u);
@@ -133,6 +201,10 @@ void test_win_components_portable() {
   w.define_resource(kSpecRes, nve::charts::kChartSpecKind, line.finish());
   flush(host);
   NVE_CHECK(host.visual_tree().find(kChart)->redraw_count == 3u);
+#if defined(_WIN32)
+  render_now();
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.g > 140u && c.g > c.r + 70u; }) > 20u);
+#endif
 
   nve::charts::ChartSpecEncoder tm(nve::charts::ChartKind::Treemap, 0u);
   tm.treemap_group(0u, nve::charts::ColorSlot::Series1, "Core")
@@ -141,6 +213,11 @@ void test_win_components_portable() {
   w.define_resource(kSpecRes, nve::charts::kChartSpecKind, tm.finish());
   flush(host);
   NVE_CHECK(host.visual_tree().find(kChart)->redraw_count == 4u);
+#if defined(_WIN32)
+  render_now();
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.b > c.r + 35u; }) > 150u);
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.r > c.b + 35u; }) > 100u);
+#endif
 
   nve::charts::ChartSpecEncoder hm(nve::charts::ChartKind::Heatmap, 0u);
   hm.heatmap_cell(0u, 0u, 1.0f, nve::charts::ColorSlot::Series0)
@@ -148,11 +225,10 @@ void test_win_components_portable() {
   w.define_resource(kSpecRes, nve::charts::kChartSpecKind, hm.finish());
   flush(host);
   NVE_CHECK(host.visual_tree().find(kChart)->redraw_count == 5u);
-
 #if defined(_WIN32)
-  // Full Direct2D + DirectWrite scene render pass exercising all 5 plugins end-to-end.
-  Offscreen s(240u, 300u);
-  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  render_now();
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.g > c.r + 35u; }) > 100u);
+  NVE_CHECK(count_region(s, 0u, 156u, 200u, 276u, [](Rgb c) { return c.b > c.r + 35u; }) > 100u);
 #endif
 
   // Full-sync pruning + resource refresh check across all 5 Windows PaintComponent plugins.
@@ -246,6 +322,102 @@ void test_win_components_portable() {
     }
   }
 }
+
+void test_win_components_parity_edges() {
+  constexpr uint32_t kToggle = 2u, kToggleChild = 3u, kGauge = 4u, kProg = 5u, kDate = 6u, kChart = 7u;
+  constexpr uint32_t kSpecRes = 50u, kPalRes = 51u;
+  nve::charts::ChartSpecEncoder bar(nve::charts::ChartKind::Bar, 0u);
+  bar.y_bounds(0.0f, 100.0f).series_meta(0u, nve::charts::ColorSlot::Series0, "CPU").data_point(0u, 0.0f, 60.0f);
+
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(10, 20, 200));
+
+  w.create(kToggle);
+  sized(w, kToggle, 60.0f, 32.0f);
+  w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_CHECKED, 1u);
+  w.set(kToggle, NVE_TABLE_TOGGLE_DESC, NVE_TABLE_TOGGLE_DISABLED, 1u);
+  w.create(kToggleChild);
+  sized(w, kToggleChild, 20.0f, 20.0f);
+  const uint32_t t_kids[] = {kToggleChild};
+  w.set_children(kToggle, t_kids);
+
+  w.create(kGauge);  // no explicit tint -> inherits ancestor Typography color
+  sized(w, kGauge, 80.0f, 20.0f);
+  w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_VALUE, 50.0f);
+  w.set_f32(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_MAX, 100.0f);
+  w.set(kGauge, NVE_TABLE_GAUGE_DESC, NVE_TABLE_GAUGE_STYLE, NVE_GAUGE_STYLE_LINEAR);
+
+  w.create(kProg);
+  sized(w, kProg, 100.0f, 16.0f);
+  w.set_i64(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TIMER_START_S, 1000);
+  w.set_i64(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_TIMER_END_S, 2000000000LL);
+  w.set(kProg, NVE_TABLE_PROGRESS_DESC, NVE_TABLE_PROGRESS_COUNTS_DOWN, 1u);
+
+  w.create(kDate);
+  sized(w, kDate, 140.0f, 28.0f);
+  w.set(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_MODE, NVE_DATE_TEXT_MODE_RELATIVE);
+  w.set_i64(kDate, NVE_TABLE_DATE_TEXT_DESC, NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S, 1709215509);
+  w.set(kDate, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN, NVE_TEXT_ALIGN_END);
+
+  w.create(kChart);
+  sized(w, kChart, 200.0f, 120.0f);
+  w.define_resource(kSpecRes, nve::charts::kChartSpecKind, bar.finish());
+  w.define_resource(kPalRes, nve::charts::kChartPaletteKind, nve::charts::encode_palette(nve::charts::kDefaultDarkPalette));
+  w.set(kChart, NVE_TABLE_CHART_DESC, NVE_TABLE_CHART_SPEC, kSpecRes);
+  w.set(kChart, NVE_TABLE_CHART_DESC, NVE_TABLE_CHART_PALETTE, kPalRes);
+  const uint32_t kids[] = {kToggle, kGauge, kProg, kDate, kChart};
+  w.set_children(1u, kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 240.0f, .height = 360.0f});
+  NveWinHost& host = *host_owner;
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+
+  // Child-only display:none mutation flips Toggle defer_to_children without touching Toggle table.
+  const uint64_t tog_r0 = host.visual_tree().find(kToggle)->redraw_count;
+  w.set(kToggleChild, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE);
+  flush(host);
+  NVE_CHECK(host.visual_tree().find(kToggle)->redraw_count == tog_r0 + 1u);
+
+  // Ancestor Typography mutation invalidates Gauge, Progress (inherited tint), and DateText.
+  const uint64_t g_r0 = host.visual_tree().find(kGauge)->redraw_count;
+  const uint64_t p_r0 = host.visual_tree().find(kProg)->redraw_count;
+  const uint64_t d_r0 = host.visual_tree().find(kDate)->redraw_count;
+  w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(220, 38, 38));
+  flush(host);
+  NVE_CHECK(host.visual_tree().find(kGauge)->redraw_count == g_r0 + 1u);
+  NVE_CHECK(host.visual_tree().find(kProg)->redraw_count == p_r0 + 1u);
+  NVE_CHECK(host.visual_tree().find(kDate)->redraw_count == d_r0 + 1u);
+
+  // Live 1 Hz paint invalidation ticks both timer Progress and relative DateText, then stops on detach.
+  NVE_CHECK(host.has_live_paint());
+  const uint64_t p_live0 = host.visual_tree().find(kProg)->redraw_count;
+  const uint64_t d_live0 = host.visual_tree().find(kDate)->redraw_count;
+  NVE_CHECK(host.tick_live_paint());
+  NVE_CHECK(host.visual_tree().find(kProg)->redraw_count == p_live0 + 1u);
+  NVE_CHECK(host.visual_tree().find(kDate)->redraw_count == d_live0 + 1u);
+
+  // Chart chrome flags (show_axes / show_grid / show_legend) spec update triggers redraw.
+  const uint64_t c_r0 = host.visual_tree().find(kChart)->redraw_count;
+  nve::charts::ChartSpecEncoder chrome(nve::charts::ChartKind::Bar,
+                                       nve::charts::kChartFlagShowAxes | nve::charts::kChartFlagShowGrid |
+                                           nve::charts::kChartFlagShowLegend);
+  chrome.y_bounds(0.0f, 100.0f)
+      .x_title("Day")
+      .y_title("Pct")
+      .series_meta(0u, nve::charts::ColorSlot::Series0, "CPU")
+      .data_point(0u, 0.0f, 60.0f);
+  w.define_resource(kSpecRes, nve::charts::kChartSpecKind, chrome.finish());
+  flush(host);
+  NVE_CHECK(host.visual_tree().find(kChart)->redraw_count == c_r0 + 1u);
+
+  w.detach(kProg, NVE_TABLE_PROGRESS_DESC);
+  w.detach(kDate, NVE_TABLE_DATE_TEXT_DESC);
+  flush(host);
+  NVE_CHECK(!host.has_live_paint() && !host.tick_live_paint());
+}
 #endif
 
 }  // namespace
@@ -253,5 +425,6 @@ void test_win_components_portable() {
 void nve_test_win_components() {
 #if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
   test_win_components_portable();
+  test_win_components_parity_edges();
 #endif
 }

@@ -5,6 +5,7 @@
 #include "nve_progress_tables.generated.h"
 
 #include <nve/host/component_registry.hpp>
+#include <nve/host/text_style.hpp>
 #include <nve/paint_helpers.hpp>
 
 #include <bit>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nve::progress {
 
@@ -24,6 +26,7 @@ struct ProgressEntry {
   int64_t timer_start_s = 0;
   int64_t timer_end_s = 0;
   std::optional<host::Rgba> tint;
+  host::Rgba fallback_color{0xFF000000u};
 
   [[nodiscard]] constexpr bool has_timer_interval() const noexcept {
     return !indeterminate && timer_end_s > timer_start_s;
@@ -33,7 +36,7 @@ struct ProgressEntry {
     return std::bit_cast<uint32_t>(value) == std::bit_cast<uint32_t>(o.value) &&
            std::bit_cast<uint32_t>(total) == std::bit_cast<uint32_t>(o.total) &&
            indeterminate == o.indeterminate && counts_down == o.counts_down && timer_start_s == o.timer_start_s &&
-           timer_end_s == o.timer_end_s && tint == o.tint;
+           timer_end_s == o.timer_end_s && tint == o.tint && fallback_color == o.fallback_color;
   }
 };
 
@@ -88,7 +91,7 @@ struct ProgressBarGeometry {
                                                                          int64_t now_s) noexcept {
   if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return std::nullopt;
   ProgressBarGeometry out{};
-  out.fg = entry.tint.value_or(host::rgba_color(0u, 122u, 255u, 255u));
+  out.fg = entry.tint.value_or(entry.fallback_color);
   const uint32_t raw_bg_a = (static_cast<uint32_t>(out.fg.a()) * 51u + 127u) / 255u;
   const uint8_t bg_a = static_cast<uint8_t>(raw_bg_a < 24u ? 24u : raw_bg_a);
   out.track = host::rgba_color(out.fg.r(), out.fg.g(), out.fg.b(), bg_a);
@@ -111,10 +114,11 @@ struct ProgressBarGeometry {
 
 class ProgressPaintState {
  public:
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      host::PaintInvalidator invalidator, bool full) {
     const auto drop_owner = [&](uint32_t nid) {
+      live_nodes_.erase(nid);
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
     host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
@@ -133,6 +137,10 @@ class ProgressPaintState {
       next.timer_start_s = table.i64(*row, NVE_TABLE_PROGRESS_TIMER_START_S).value_or(0);
       next.timer_end_s = table.i64(*row, NVE_TABLE_PROGRESS_TIMER_END_S).value_or(0);
       next.tint = table.color(*row, NVE_TABLE_PROGRESS_TINT);
+      next.fallback_color = host::Rgba{host::resolve_inherited_text_color(scene, tables.typography, idx)};
+
+      if (next.has_timer_interval()) live_nodes_.insert(nid);
+      else live_nodes_.erase(nid);
 
       auto [it, inserted] = entries_.try_emplace(nid);
       if (inserted || !(it->second == next)) {
@@ -147,11 +155,19 @@ class ProgressPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
+  [[nodiscard]] bool has_live_nodes() const noexcept { return !live_nodes_.empty(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) const noexcept {
+    for (const uint32_t nid : live_nodes_) invalidator.invalidate(nid);
+  }
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
-  void clear() noexcept { entries_.clear(); }
+  void clear() noexcept {
+    entries_.clear();
+    live_nodes_.clear();
+  }
 
  private:
   std::unordered_map<uint32_t, ProgressEntry> entries_;
+  std::unordered_set<uint32_t> live_nodes_;
 };
 
 }  // namespace nve::progress

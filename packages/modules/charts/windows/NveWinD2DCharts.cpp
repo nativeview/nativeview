@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #if defined(_WIN32)
 #include <dwrite.h>
@@ -15,6 +16,83 @@ namespace nve::charts_windows {
 
 #if defined(_WIN32)
 namespace {
+
+template <class T>
+struct ComGuard {
+  T* p = nullptr;
+  ComGuard() = default;
+  explicit ComGuard(T* ptr) noexcept : p(ptr) {}
+  ~ComGuard() noexcept { reset(); }
+  ComGuard(const ComGuard&) = delete;
+  ComGuard& operator=(const ComGuard&) = delete;
+  void reset() noexcept {
+    if (p != nullptr) {
+      p->Release();
+      p = nullptr;
+    }
+  }
+  [[nodiscard]] T** put() noexcept {
+    reset();
+    return &p;
+  }
+};
+
+struct D2DClipTransformGuard {
+  ID2D1RenderTarget* rt = nullptr;
+  D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
+
+  D2DClipTransformGuard(ID2D1RenderTarget* target, const D2D1_RECT_F& bounds) noexcept : rt(target) {
+    rt->GetTransform(&prev);
+    rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    rt->SetTransform(D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
+  }
+  ~D2DClipTransformGuard() noexcept {
+    rt->SetTransform(prev);
+    rt->PopAxisAlignedClip();
+  }
+  D2DClipTransformGuard(const D2DClipTransformGuard&) = delete;
+  D2DClipTransformGuard& operator=(const D2DClipTransformGuard&) = delete;
+};
+
+class DWriteFormatCache {
+ public:
+  ~DWriteFormatCache() noexcept { clear(); }
+  DWriteFormatCache() = default;
+  DWriteFormatCache(const DWriteFormatCache&) = delete;
+  DWriteFormatCache& operator=(const DWriteFormatCache&) = delete;
+
+  [[nodiscard]] IDWriteTextFormat* get(IDWriteFactory* dwrite, float font_size) noexcept {
+    if (dwrite == nullptr) return nullptr;
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(font_size) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == sq) return e.fmt;
+    }
+    IDWriteTextFormat* fmt = nullptr;
+    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(sq) / 4.0f, L"", &fmt)) ||
+        fmt == nullptr) {
+      return nullptr;
+    }
+    (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    try {
+      if (entries_.size() >= 32u) clear();
+      entries_.push_back({sq, fmt});
+    } catch (...) {
+      fmt->Release();
+      return nullptr;
+    }
+    return fmt;
+  }
+
+  void clear() noexcept {
+    for (const auto& e : entries_) e.fmt->Release();
+    entries_.clear();
+  }
+
+ private:
+  struct Entry { int size_q = 0; IDWriteTextFormat* fmt = nullptr; };
+  std::vector<Entry> entries_;
+};
 
 D2D1_COLOR_F to_d2d(uint32_t rgba) noexcept {
   return D2D1::ColorF(static_cast<float>(rgba & 0xFFu) / 255.0f,
@@ -30,6 +108,7 @@ struct D2DChartBackend {
   IDWriteFactory* dwrite;
   ID2D1StrokeStyle* solid;
   ID2D1StrokeStyle* dashed;
+  DWriteFormatCache* format_cache;
 
   void fill_rrect(float x, float y, float w, float h, float r, uint32_t rgba) const noexcept {
     const float rr = std::clamp(r, 0.0f, 0.5f * std::min(w, h));
@@ -57,87 +136,69 @@ struct D2DChartBackend {
     if (pts.size() < 2u) return;
     brush->SetColor(to_d2d(rgba));
     ID2D1StrokeStyle* st = is_dashed ? dashed : solid;
-    ID2D1PathGeometry* geo = nullptr;
-    ID2D1GeometrySink* sink = nullptr;
-    if (factory != nullptr && SUCCEEDED(factory->CreatePathGeometry(&geo)) && SUCCEEDED(geo->Open(&sink))) {
-      sink->BeginFigure(D2D1::Point2F(pts[0].x, pts[0].y), D2D1_FIGURE_BEGIN_HOLLOW);
-      for (size_t i = 1u; i < pts.size(); ++i) sink->AddLine(D2D1::Point2F(pts[i].x, pts[i].y));
-      sink->EndFigure(D2D1_FIGURE_END_OPEN);
-      if (SUCCEEDED(sink->Close())) rt->DrawGeometry(geo, brush, lw, st);
+    ComGuard<ID2D1PathGeometry> geo;
+    ComGuard<ID2D1GeometrySink> sink;
+    if (factory != nullptr && SUCCEEDED(factory->CreatePathGeometry(geo.put())) && SUCCEEDED(geo.p->Open(sink.put()))) {
+      sink.p->BeginFigure(D2D1::Point2F(pts[0].x, pts[0].y), D2D1_FIGURE_BEGIN_HOLLOW);
+      for (size_t i = 1u; i < pts.size(); ++i) sink.p->AddLine(D2D1::Point2F(pts[i].x, pts[i].y));
+      sink.p->EndFigure(D2D1_FIGURE_END_OPEN);
+      if (SUCCEEDED(sink.p->Close())) rt->DrawGeometry(geo.p, brush, lw, st);
     } else {
       for (size_t i = 1u; i < pts.size(); ++i) {
         rt->DrawLine(D2D1::Point2F(pts[i - 1u].x, pts[i - 1u].y), D2D1::Point2F(pts[i].x, pts[i].y), brush, lw, st);
       }
     }
-    if (sink != nullptr) sink->Release();
-    if (geo != nullptr) geo->Release();
   }
 
   void fill_polygon(std::span<const charts::Point2f> pts, uint32_t rgba) const noexcept {
     if (pts.size() < 3u || factory == nullptr) return;
     brush->SetColor(to_d2d(rgba));
-    ID2D1PathGeometry* geo = nullptr;
-    ID2D1GeometrySink* sink = nullptr;
-    if (SUCCEEDED(factory->CreatePathGeometry(&geo)) && SUCCEEDED(geo->Open(&sink))) {
-      sink->BeginFigure(D2D1::Point2F(pts[0].x, pts[0].y), D2D1_FIGURE_BEGIN_FILLED);
-      for (size_t i = 1u; i < pts.size(); ++i) sink->AddLine(D2D1::Point2F(pts[i].x, pts[i].y));
-      sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-      if (SUCCEEDED(sink->Close())) rt->FillGeometry(geo, brush);
+    ComGuard<ID2D1PathGeometry> geo;
+    ComGuard<ID2D1GeometrySink> sink;
+    if (SUCCEEDED(factory->CreatePathGeometry(geo.put())) && SUCCEEDED(geo.p->Open(sink.put()))) {
+      sink.p->BeginFigure(D2D1::Point2F(pts[0].x, pts[0].y), D2D1_FIGURE_BEGIN_FILLED);
+      for (size_t i = 1u; i < pts.size(); ++i) sink.p->AddLine(D2D1::Point2F(pts[i].x, pts[i].y));
+      sink.p->EndFigure(D2D1_FIGURE_END_CLOSED);
+      if (SUCCEEDED(sink.p->Close())) rt->FillGeometry(geo.p, brush);
     }
-    if (sink != nullptr) sink->Release();
-    if (geo != nullptr) geo->Release();
   }
 
   void draw_text(std::string_view text, float x, float y, float font_size, uint32_t rgba) const noexcept {
-    if (dwrite == nullptr || text.empty()) return;
+    if (dwrite == nullptr || text.empty() || format_cache == nullptr) return;
     const std::wstring w = host::utf8_to_wstring_lossy(text);
     if (w.empty()) return;
-    IDWriteTextFormat* fmt = nullptr;
-    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                        DWRITE_FONT_STRETCH_NORMAL, font_size, L"", &fmt)) ||
-        fmt == nullptr) {
-      return;
-    }
-    (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    IDWriteTextFormat* fmt = format_cache->get(dwrite, font_size);
+    if (fmt == nullptr) return;
     brush->SetColor(to_d2d(rgba));
     rt->DrawText(w.c_str(), static_cast<UINT32>(w.size()), fmt, D2D1::RectF(x, y, x + 240.0f, y + font_size * 1.6f),
                  brush);
-    fmt->Release();
   }
 };
 
+void create_stroke_styles(ID2D1Factory* factory, ID2D1StrokeStyle** solid, ID2D1StrokeStyle** dashed) noexcept {
+  if (factory == nullptr) return;
+  const D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+      D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+  const D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
+      D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.0f,
+      D2D1_DASH_STYLE_DASH);
+  (void)factory->CreateStrokeStyle(&sp, nullptr, 0u, solid);
+  (void)factory->CreateStrokeStyle(&dp, nullptr, 0u, dashed);
+}
+
 bool paint_chart_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
-                          IDWriteFactory* dwrite, const D2D1_RECT_F& bounds, std::span<const uint8_t> spec_bytes,
-                          const charts::ChartPalette& palette) noexcept {
+                          IDWriteFactory* dwrite, ID2D1StrokeStyle* solid, ID2D1StrokeStyle* dashed,
+                          DWriteFormatCache& format_cache, const D2D1_RECT_F& bounds,
+                          const charts::ChartSpecModelView& spec, const charts::ChartPalette& palette,
+                          charts::ChartLayoutCache* cache, uint64_t spec_generation) noexcept {
   if (rt == nullptr || brush == nullptr || !std::isfinite(bounds.left) || !std::isfinite(bounds.top)) return false;
   const float w = bounds.right - bounds.left;
   const float h = bounds.bottom - bounds.top;
   if (!(w > 0.0f && h > 0.0f)) return false;
   try {
-    const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
-    if (!spec) return false;
-    ID2D1StrokeStyle* solid = nullptr;
-    ID2D1StrokeStyle* dashed = nullptr;
-    if (factory != nullptr) {
-      const D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
-          D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-      const D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
-          D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.0f,
-          D2D1_DASH_STYLE_DASH);
-      (void)factory->CreateStrokeStyle(&sp, nullptr, 0u, &solid);
-      (void)factory->CreateStrokeStyle(&dp, nullptr, 0u, &dashed);
-    }
-    D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
-    rt->GetTransform(&prev);
-    rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    rt->SetTransform(D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
-    D2DChartBackend backend{rt, brush, factory, dwrite, solid, dashed};
-    const bool drawn = charts::draw_chart(*spec, palette, w, h, backend);
-    rt->SetTransform(prev);
-    rt->PopAxisAlignedClip();
-    if (dashed != nullptr) dashed->Release();
-    if (solid != nullptr) solid->Release();
-    return drawn;
+    D2DClipTransformGuard clip_guard(rt, bounds);
+    D2DChartBackend backend{rt, brush, factory, dwrite, solid, dashed, &format_cache};
+    return charts::draw_chart(spec, palette, w, h, backend, cache, spec_generation);
   } catch (...) {
     return false;
   }
@@ -146,14 +207,30 @@ bool paint_chart_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID
 }  // namespace
 
 bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
+                         const D2D1_RECT_F& bounds, const charts::ChartSpecModelView& spec,
+                         const charts::ChartPalette& palette, charts::ChartLayoutCache* cache,
+                         uint64_t spec_generation) noexcept {
+  ComGuard<IDWriteFactory> dwrite;
+  (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                              reinterpret_cast<IUnknown**>(dwrite.put()));
+  ComGuard<ID2D1StrokeStyle> solid;
+  ComGuard<ID2D1StrokeStyle> dashed;
+  create_stroke_styles(factory, solid.put(), dashed.put());
+  DWriteFormatCache local_formats;
+  return paint_chart_d2d_impl(rt, brush, factory, dwrite.p, solid.p, dashed.p, local_formats, bounds, spec, palette,
+                              cache, spec_generation);
+}
+
+bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                          const D2D1_RECT_F& bounds, std::span<const uint8_t> spec_bytes,
                          const charts::ChartPalette& palette) noexcept {
-  IDWriteFactory* dwrite = nullptr;
-  (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                              reinterpret_cast<IUnknown**>(&dwrite));
-  const bool ok = paint_chart_d2d_impl(rt, brush, factory, dwrite, bounds, spec_bytes, palette);
-  if (dwrite != nullptr) dwrite->Release();
-  return ok;
+  try {
+    const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
+    if (!spec) return false;
+    return render_chart_to_d2d(rt, brush, factory, bounds, *spec, palette);
+  } catch (...) {
+    return false;
+  }
 }
 #endif
 
@@ -161,11 +238,7 @@ namespace {
 
 class WinChartsPaintComponent final : public nve::win::WinPaintComponent {
  public:
-  ~WinChartsPaintComponent() override {
-#if defined(_WIN32)
-    if (dwrite_ != nullptr) dwrite_->Release();
-#endif
-  }
+  ~WinChartsPaintComponent() override { prune_resources(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_CHART_DESC.key; }
 
@@ -180,14 +253,20 @@ class WinChartsPaintComponent final : public nve::win::WinPaintComponent {
   bool paint(nve::win::WinPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
 #if defined(_WIN32)
     const charts::ChartPaintState::Entry* e = state_.find(node_id);
-    if (e == nullptr || e->spec_bytes.empty()) return false;
+    if (e == nullptr || !e->decoded_spec) return false;
     if (dwrite_ == nullptr) {
       (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                   reinterpret_cast<IUnknown**>(&dwrite_));
     }
+    if (ctx.factory != cached_factory_) {
+      release_strokes();
+      cached_factory_ = ctx.factory;
+      create_stroke_styles(cached_factory_, &solid_stroke_, &dashed_stroke_);
+    }
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
-    return paint_chart_d2d_impl(ctx.rt, ctx.brush, ctx.factory, dwrite_, bounds, e->spec_bytes, e->palette);
+    return paint_chart_d2d_impl(ctx.rt, ctx.brush, ctx.factory, dwrite_, solid_stroke_, dashed_stroke_, formats_,
+                                bounds, *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation);
 #else
     (void)ctx;
     (void)node_id;
@@ -200,6 +279,9 @@ class WinChartsPaintComponent final : public nve::win::WinPaintComponent {
 
   void prune_resources() noexcept override {
 #if defined(_WIN32)
+    formats_.clear();
+    release_strokes();
+    cached_factory_ = nullptr;
     if (dwrite_ != nullptr) {
       dwrite_->Release();
       dwrite_ = nullptr;
@@ -208,9 +290,26 @@ class WinChartsPaintComponent final : public nve::win::WinPaintComponent {
   }
 
  private:
+#if defined(_WIN32)
+  void release_strokes() noexcept {
+    if (dashed_stroke_ != nullptr) {
+      dashed_stroke_->Release();
+      dashed_stroke_ = nullptr;
+    }
+    if (solid_stroke_ != nullptr) {
+      solid_stroke_->Release();
+      solid_stroke_ = nullptr;
+    }
+  }
+#endif
+
   charts::ChartPaintState state_;
 #if defined(_WIN32)
   IDWriteFactory* dwrite_ = nullptr;
+  DWriteFormatCache formats_;
+  ID2D1Factory* cached_factory_ = nullptr;
+  ID2D1StrokeStyle* solid_stroke_ = nullptr;
+  ID2D1StrokeStyle* dashed_stroke_ = nullptr;
 #endif
 };
 

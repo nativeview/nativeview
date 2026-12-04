@@ -99,6 +99,15 @@ void NveWinVisualTree::invalidate_node_paint(uint32_t node_id) noexcept {
   ++revision_;
 }
 
+bool NveWinVisualTree::tick_live_paint() noexcept {
+  if (!components_.has_live_paint()) return false;
+  const host::PaintInvalidator inv{
+      [](void* ctx, uint32_t nid) noexcept { static_cast<NveWinVisualTree*>(ctx)->invalidate_node_paint(nid); }, this};
+  components_.invalidate_live_nodes(inv);
+  settle_damage();
+  return components_.has_live_paint();
+}
+
 size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
   scene_ = &scene;
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);

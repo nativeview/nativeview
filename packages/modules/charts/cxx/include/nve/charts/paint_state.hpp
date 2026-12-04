@@ -1,8 +1,8 @@
-// Shared per-node snapshot cache for `nve.chart` `PaintComponent` adapters
-// (GTK4, Qt Widgets/Quick, Windows D2D), reusing `nve_charts_cxx` (`chart_model.hpp`).
+// Shared per-node cached snapshot & decoded `ChartSpecModelView` for `nve.chart` `PaintComponent`
+// adapters (GTK4, Qt Widgets/Quick, Windows D2D).
 #pragma once
 
-#include "chart_model.hpp"
+#include "chart_layout.hpp"
 
 #include <nve/host/component_registry.hpp>
 #include <nve/paint_helpers.hpp>
@@ -10,8 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
-#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -19,14 +19,23 @@ namespace nve::charts {
 
 class ChartPaintState {
  public:
+  /// Pointer-stable, non-copyable/non-movable per-node chart cache: `decoded_spec` borrows
+  /// `std::string_view` slices directly from `spec_bytes` and is always cleared before mutating it.
   struct Entry {
     uint32_t spec_id = 0u;
     uint32_t palette_id = 0u;
-    std::string title;
-    std::string aria_label;
     std::vector<uint8_t> spec_bytes;
+    std::optional<ChartSpecModelView> decoded_spec;
+    uint64_t spec_generation = 0u;
     std::vector<uint8_t> palette_bytes;
     ChartPalette palette = kDefaultDarkPalette;
+    mutable ChartLayoutCache layout_cache;
+
+    Entry() = default;
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+    Entry(Entry&&) = delete;
+    Entry& operator=(Entry&&) = delete;
   };
 
   void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
@@ -59,33 +68,23 @@ class ChartPaintState {
         binder.set(nid, std::span<const uint32_t>(res_ids.data(), res_count));
       }
 
-      std::string next_title;
-      if (const auto span = table.str(*row, NVE_TABLE_CHART_TITLE); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next_title.assign(sv->begin(), sv->end());
-      }
-      std::string next_aria;
-      if (const auto span = table.str(*row, NVE_TABLE_CHART_ARIA_LABEL); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next_aria.assign(sv->begin(), sv->end());
-      }
-
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
       bool changed = inserted;
-      if (e.title != next_title) {
-        e.title = std::move(next_title);
-        changed = true;
-      }
-      if (e.aria_label != next_aria) {
-        e.aria_label = std::move(next_aria);
-        changed = true;
-      }
 
       const bool spec_id_changed = inserted || e.spec_id != spec_id;
       e.spec_id = spec_id;
       if (spec_id_changed || force_reread) {
         const std::span<const uint8_t> bytes = resources.get(spec_id, kChartSpecKind);
         if (inserted || !std::ranges::equal(bytes, e.spec_bytes)) {
+          e.decoded_spec.reset();
+          e.layout_cache.invalidate();
           e.spec_bytes.assign(bytes.begin(), bytes.end());
+          if (!e.spec_bytes.empty()) {
+            e.decoded_spec = decode_spec_view(e.spec_bytes);
+            ++decode_count_;
+          }
+          ++e.spec_generation;
           changed = true;
         }
       }
@@ -112,11 +111,13 @@ class ChartPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
+  [[nodiscard]] uint64_t decode_count() const noexcept { return decode_count_; }
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
   void clear() noexcept { entries_.clear(); }
 
  private:
   std::unordered_map<uint32_t, Entry> entries_;
+  uint64_t decode_count_ = 0u;
 };
 
 }  // namespace nve::charts

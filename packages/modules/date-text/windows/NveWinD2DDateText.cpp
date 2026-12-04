@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #if defined(_WIN32)
 #include <dwrite.h>
@@ -15,9 +16,52 @@ namespace nve::date_text_windows {
 #if defined(_WIN32)
 namespace {
 
+class DWriteDateFormatCache {
+ public:
+  ~DWriteDateFormatCache() noexcept { clear(); }
+  [[nodiscard]] IDWriteTextFormat* get(IDWriteFactory* dwrite, float fs, DWRITE_FONT_WEIGHT weight,
+                                       DWRITE_TEXT_ALIGNMENT align) noexcept {
+    if (dwrite == nullptr) return nullptr;
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(fs) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == sq && e.weight == weight && e.align == align) return e.fmt;
+    }
+    IDWriteTextFormat* fmt = nullptr;
+    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(sq) / 4.0f, L"", &fmt)) ||
+        fmt == nullptr) {
+      return nullptr;
+    }
+    (void)fmt->SetTextAlignment(align);
+    (void)fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    try {
+      if (entries_.size() >= 16u) clear();
+      entries_.push_back({sq, weight, align, fmt});
+    } catch (...) {
+      fmt->Release();
+      return nullptr;
+    }
+    return fmt;
+  }
+  void clear() noexcept {
+    for (const auto& e : entries_) e.fmt->Release();
+    entries_.clear();
+  }
+
+ private:
+  struct Entry {
+    int size_q = 0;
+    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+    DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    IDWriteTextFormat* fmt = nullptr;
+  };
+  std::vector<Entry> entries_;
+};
+
 bool paint_date_text_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
-                              const D2D1_RECT_F& bounds, const date_text::DateTextEntry& entry,
-                              int64_t now_epoch_s) noexcept {
+                              DWriteDateFormatCache& formats, const D2D1_RECT_F& bounds,
+                              const date_text::DateTextEntry& entry, int64_t now_epoch_s) noexcept {
   if (rt == nullptr || brush == nullptr || dwrite == nullptr || !std::isfinite(bounds.left) ||
       !std::isfinite(bounds.top)) {
     return false;
@@ -35,25 +79,19 @@ bool paint_date_text_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush
 
   const float fs = date_text::resolve_font_size(entry, h);
   const auto weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(entry.font_weight, 100, 950));
-  IDWriteTextFormat* fmt = nullptr;
-  if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                      DWRITE_FONT_STRETCH_NORMAL, fs, L"", &fmt)) ||
-      fmt == nullptr) {
-    return false;
-  }
   DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
   if (entry.text_align == NVE_TEXT_ALIGN_CENTER) align = DWRITE_TEXT_ALIGNMENT_CENTER;
-  else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT) align = DWRITE_TEXT_ALIGNMENT_TRAILING;
-  (void)fmt->SetTextAlignment(align);
-  (void)fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  else if (entry.text_align == NVE_TEXT_ALIGN_RIGHT || entry.text_align == NVE_TEXT_ALIGN_END) {
+    align = DWRITE_TEXT_ALIGNMENT_TRAILING;
+  }
+  IDWriteTextFormat* fmt = formats.get(dwrite, fs, weight, align);
+  if (fmt == nullptr) return false;
 
   rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   brush->SetColor(D2D1::ColorF(entry.color.r() / 255.0f, entry.color.g() / 255.0f, entry.color.b() / 255.0f,
                                entry.color.a() / 255.0f));
   rt->DrawText(wide.c_str(), static_cast<UINT32>(wide.size()), fmt, bounds, brush);
   rt->PopAxisAlignedClip();
-  fmt->Release();
   return true;
 }
 
@@ -64,7 +102,8 @@ bool render_date_text_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
   IDWriteFactory* dwrite = nullptr;
   (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                               reinterpret_cast<IUnknown**>(&dwrite));
-  const bool ok = paint_date_text_d2d_impl(rt, brush, dwrite, bounds, entry, now_epoch_s);
+  DWriteDateFormatCache local_formats;
+  const bool ok = paint_date_text_d2d_impl(rt, brush, dwrite, local_formats, bounds, entry, now_epoch_s);
   if (dwrite != nullptr) dwrite->Release();
   return ok;
 }
@@ -74,13 +113,14 @@ namespace {
 
 class WinDateTextPaintComponent final : public nve::win::WinPaintComponent {
  public:
-  ~WinDateTextPaintComponent() override {
-#if defined(_WIN32)
-    if (dwrite_ != nullptr) dwrite_->Release();
-#endif
-  }
+  ~WinDateTextPaintComponent() override { prune_resources(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
+  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
+    state_.invalidate_live_nodes(invalidator);
+  }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -99,7 +139,7 @@ class WinDateTextPaintComponent final : public nve::win::WinPaintComponent {
     }
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
-    return paint_date_text_d2d_impl(ctx.rt, ctx.brush, dwrite_, bounds, *e, host::current_epoch_seconds());
+    return paint_date_text_d2d_impl(ctx.rt, ctx.brush, dwrite_, formats_, bounds, *e, host::current_epoch_seconds());
 #else
     (void)ctx;
     (void)node_id;
@@ -112,6 +152,7 @@ class WinDateTextPaintComponent final : public nve::win::WinPaintComponent {
 
   void prune_resources() noexcept override {
 #if defined(_WIN32)
+    formats_.clear();
     if (dwrite_ != nullptr) {
       dwrite_->Release();
       dwrite_ = nullptr;
@@ -123,6 +164,7 @@ class WinDateTextPaintComponent final : public nve::win::WinPaintComponent {
   date_text::DateTextPaintState state_;
 #if defined(_WIN32)
   IDWriteFactory* dwrite_ = nullptr;
+  DWriteDateFormatCache formats_;
 #endif
 };
 

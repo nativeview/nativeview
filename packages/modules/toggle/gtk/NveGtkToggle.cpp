@@ -15,6 +15,7 @@ constexpr double kPi = std::numbers::pi;
 class GtkTogglePaintComponent final : public nve::gtk::GtkPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_TOGGLE_DESC.key; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -25,9 +26,16 @@ class GtkTogglePaintComponent final : public nve::gtk::GtkPaintComponent {
 
   bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
     const toggle::ToggleEntry* e = state_.find(node_id);
-    if (e == nullptr) return false;
-    return render_toggle_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                  static_cast<double>(content_rect.height), *e);
+    if (e == nullptr || ctx.cr == nullptr) return false;
+    const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
+    if (offset) {
+      cairo_save(ctx.cr);
+      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+    }
+    const bool ok = render_toggle_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
+                                           static_cast<double>(content_rect.height), *e);
+    if (offset) cairo_restore(ctx.cr);
+    return ok;
   }
 
   void clear() noexcept override { state_.clear(); }
