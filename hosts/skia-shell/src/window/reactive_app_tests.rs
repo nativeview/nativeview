@@ -7,11 +7,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_backend_skia_desktop::ReactiveSkiaApp;
+use nativeview_backend_skia_desktop::{
+    render_reactive_headless_screenshot_with_bridge, ReactiveSkiaApp,
+};
 use nativeview_engine::{HotPatchMsg, Viewport};
 use nativeview_reactive::{spawn, LocalSignal};
+use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, Text};
 
@@ -89,6 +92,16 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
 
     let live_before = session.replica().store().live_nodes().count();
     assert!(live_before > 1);
+    let read_status = |s: &DesktopSession<ReactiveSkiaApp>| {
+        let id = s.replica().store().get_by_test_id("status").expect("replica status");
+        s.replica()
+            .store()
+            .try_row::<TextContent>(id)
+            .expect("replica TextContent")
+            .text()
+            .to_owned()
+    };
+    assert_eq!(read_status(&session), "PENDING#0");
 
     // Pointer press updates reactive tree & emits new NV02 frame.
     let btn = session.app().app().surface().store().get_by_test_id("inc").unwrap();
@@ -98,6 +111,7 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     let bytes_before = session.last_frame_bytes().to_vec();
     session.render_and_rasterize().unwrap();
     assert_ne!(session.last_frame_bytes(), bytes_before.as_slice());
+    assert_eq!(read_status(&session), "PENDING#1");
 
     // Rejected dylib reload preserves replica & subsequent incremental updates.
     let err = session
@@ -124,9 +138,10 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     assert!(wake_hits.load(Ordering::SeqCst) > before);
     assert!(session.app_mut().poll_async_work());
     session.render_and_rasterize().unwrap();
+    assert_eq!(read_status(&session), "RESOLVED#1");
     assert!(!session.app_mut().poll_async_work());
 
-    // Verify `DesktopWindowHost::new_runtime_app_with_bridge` works with `SkiaHostServices`.
+    // Verify `DesktopWindowHost::new_runtime_app_with_bridge` binds `SkiaHostServices` + Direct-FFI.
     let _lock = DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -138,4 +153,42 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     )
     .expect("DesktopWindowHost::new_runtime_app_with_bridge with ReactiveRuntimeApp");
     assert_eq!(host.window_count(), 0);
+    assert!(host.session().app().has_host_interface());
+    assert!(host.session().app().has_direct_host_interface());
+    assert_ne!(host.session().host_owner_tag(), 0);
+    assert_ne!(host.session().direct_surface_token(), SurfaceToken::NULL);
+}
+
+#[test]
+fn render_reactive_headless_screenshot_with_bridge_writes_valid_png() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let bridge = SkiaHostServices::new();
+    let path = std::env::temp_dir().join(format!(
+        "nv_reactive_headless_shot_{}_{:?}.png",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    let options = DesktopPreviewOptions {
+        width: 160.0,
+        height: 96.0,
+        scale_factor: 1.0,
+        ..DesktopPreviewOptions::default()
+    };
+    render_reactive_headless_screenshot_with_bridge(options, path.clone(), bridge, || {
+        Node::new().child(Text("png-ok").test_id("png-lbl"))
+    })
+    .expect("render_reactive_headless_screenshot_with_bridge");
+
+    let bytes = std::fs::read(&path).expect("read emitted PNG");
+    let _ = std::fs::remove_file(&path);
+    assert!(bytes.len() > 24, "PNG payload too small: {}", bytes.len());
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "missing PNG signature");
+    assert_eq!(&bytes[12..16], b"IHDR", "missing PNG IHDR chunk");
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    assert_eq!((width, height), (160, 96));
 }

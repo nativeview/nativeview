@@ -21,7 +21,7 @@ skia-d3d = ["nativeview-backend-skia/skia-d3d"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-app = { workspace = true }
+nativeview-app = { workspace = true, features = ["hot-reload"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }

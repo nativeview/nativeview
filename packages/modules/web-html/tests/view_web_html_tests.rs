@@ -154,3 +154,115 @@ fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
         stack.extend_from_slice(surface.store().children(id));
     }
 }
+
+#[test]
+fn stream_slot_container_fallback_children_input_role_and_for_slot() {
+    use nativeview_tables::tables::TextContent;
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        Node::new()
+            .child(
+                NvStreamSlot::new("composer")
+                    .role(StreamSlotRole::Input)
+                    .test_id("input-slot")
+                    .child(Text("Draft form").test_id("draft-txt")),
+            )
+            .child(
+                StreamSlot::new("feed-fallback")
+                    .test_id("output-slot")
+                    .children((
+                        Text("Skeleton A").test_id("skel-a"),
+                        Text("Skeleton B").test_id("skel-b"),
+                    )),
+            )
+            .child(
+                StreamBoundaryBuilder::for_slot("for-slot-id", StreamSlotRole::Input)
+                    .test_id("boundary-for-slot")
+                    .child(Text("Inline control").test_id("inline-ctrl")),
+            )
+    });
+
+    surface.reconcile(FrameId(1));
+
+    let input_slot = surface.store().get_by_test_id("input-slot").unwrap();
+    let in_row = surface.store().try_row::<StreamBoundary>(input_slot).unwrap();
+    assert_eq!(in_row.stream_slot(), "composer");
+    assert_eq!(in_row.slot_role(), Some(StreamSlotRole::Input));
+    assert_eq!(surface.store().children(input_slot).len(), 1);
+    let draft = surface.store().get_by_test_id("draft-txt").unwrap();
+    assert_eq!(surface.store().parent(draft), Some(input_slot));
+    assert_eq!(
+        surface.store().try_row::<TextContent>(draft).unwrap().text(),
+        "Draft form"
+    );
+
+    let output_slot = surface.store().get_by_test_id("output-slot").unwrap();
+    let out_row = surface.store().try_row::<StreamBoundary>(output_slot).unwrap();
+    assert_eq!(out_row.stream_slot(), "feed-fallback");
+    assert_eq!(out_row.slot_role(), Some(StreamSlotRole::Output));
+    assert_eq!(surface.store().children(output_slot).len(), 2);
+
+    let for_slot = surface.store().get_by_test_id("boundary-for-slot").unwrap();
+    let fs_row = surface.store().try_row::<StreamBoundary>(for_slot).unwrap();
+    assert_eq!(fs_row.suspense(), "");
+    assert_eq!(fs_row.stream_slot(), "for-slot-id");
+    assert_eq!(fs_row.slot_role(), Some(StreamSlotRole::Input));
+    assert_eq!(surface.store().children(for_slot).len(), 1);
+}
+
+#[test]
+fn stream_slot_modifier_empty_slot_id_clears_slot_role_none() {
+    let id_slot = Rc::new(RefCell::new(None::<LocalSignal<String>>));
+    let role_slot = Rc::new(RefCell::new(None::<LocalSignal<StreamSlotRole>>));
+    let id_cap = Rc::clone(&id_slot);
+    let role_cap = Rc::clone(&role_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let slot_id = LocalSignal::new("live-slot".to_owned());
+        let role = LocalSignal::new(StreamSlotRole::Input);
+        *id_cap.borrow_mut() = Some(slot_id);
+        *role_cap.borrow_mut() = Some(role);
+        Node::new()
+            .child(
+                StreamSlot::new(slot_id)
+                    .role(role)
+                    .test_id("dyn-slot"),
+            )
+            .child(StreamSlot::new("").role(StreamSlotRole::Input).test_id("static-empty"))
+    });
+
+    surface.reconcile(FrameId(1));
+
+    let static_empty = surface.store().get_by_test_id("static-empty").unwrap();
+    let se_row = surface.store().try_row::<StreamBoundary>(static_empty).unwrap();
+    assert_eq!(se_row.stream_slot(), "");
+    assert_eq!(se_row.slot_role(), None);
+
+    let dyn_slot = surface.store().get_by_test_id("dyn-slot").unwrap();
+    let row = surface.store().try_row::<StreamBoundary>(dyn_slot).unwrap();
+    assert_eq!(row.stream_slot(), "live-slot");
+    assert_eq!(row.slot_role(), Some(StreamSlotRole::Input));
+
+    // Clearing reactive `slot_id` to "" must also clear `slot_role` to `None`.
+    let slot_id = id_slot.borrow().expect("slot_id");
+    let role = role_slot.borrow().expect("role");
+    surface.run_in_runtime(|| slot_id.set(String::new()));
+    surface.reconcile(FrameId(2));
+    let row = surface.store().try_row::<StreamBoundary>(dyn_slot).unwrap();
+    assert_eq!(row.stream_slot(), "");
+    assert_eq!(row.slot_role(), None);
+
+    // Changing role while `slot_id` is empty must keep `slot_role == None`.
+    surface.run_in_runtime(|| role.set(StreamSlotRole::Output));
+    surface.reconcile(FrameId(3));
+    let row = surface.store().try_row::<StreamBoundary>(dyn_slot).unwrap();
+    assert_eq!(row.stream_slot(), "");
+    assert_eq!(row.slot_role(), None);
+
+    // Restoring a non-empty `slot_id` restores the latest reactive role.
+    surface.run_in_runtime(|| slot_id.set("restored-slot".to_owned()));
+    surface.reconcile(FrameId(4));
+    let row = surface.store().try_row::<StreamBoundary>(dyn_slot).unwrap();
+    assert_eq!(row.stream_slot(), "restored-slot");
+    assert_eq!(row.slot_role(), Some(StreamSlotRole::Output));
+}

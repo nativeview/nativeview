@@ -5,7 +5,7 @@ use std::hint::black_box;
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_adaptive_paint::{
-    AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, SemanticTone, SystemColor,
+    adaptive_bg, AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, SemanticTone, SystemColor,
     TypedStyleAdaptiveExt,
 };
 use nativeview_reactive::LocalSignal;
@@ -14,7 +14,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Typography, Visual};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
-use nativeview_view::{Node, ReactiveSurface, Text};
+use nativeview_view::{Node, ReactiveSurface, Show, Text};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -201,13 +201,21 @@ fn reactive_adaptive_modifier_updates_and_clears_channel() {
         surface.store().try_row::<Visual>(chip).unwrap().background(),
         Rgba::rgb(1, 2, 3)
     );
-    let ap = surface.store().try_row::<AdaptivePaint>(chip).unwrap();
-    assert_eq!(ap.bg_system(), SystemColor::None);
-    assert_eq!(ap.dark_bg(), None);
+    assert!(
+        !surface.store().has::<AdaptivePaint>(chip),
+        "transitioning the last adaptive channel to Fixed must detach sparse AdaptivePaint row"
+    );
 
-    // Sanity check direct clear_from with override_color_channels == 0 detaches row completely.
+    // Direct clear_from on a node without AdaptivePaint must never allocate an empty row.
     let mut store = NodeStore::new();
     let style = TypedStyle::new().bg_adaptive(SystemColor::SurfaceBase);
+    let mut tx = store.tx();
+    let bare = tx.create();
+    style.clear_diff_from(None, &mut tx, bare, None);
+    tx.commit_into(&mut Default::default());
+    assert!(!store.has::<AdaptivePaint>(bare));
+
+    // Direct clear_from with override_color_channels == 0 detaches row completely.
     let mut tx = store.tx();
     let n = tx.create();
     style.apply_to_tx(&mut tx, n);
@@ -218,4 +226,134 @@ fn reactive_adaptive_modifier_updates_and_clears_channel() {
     style.clear_diff_from(None, &mut tx, n, None);
     tx.commit_into(&mut Default::default());
     assert!(!store.has::<AdaptivePaint>(n));
+}
+
+#[test]
+fn partial_override_clear_from_and_apply_to_tx_detach_empty_adaptive_row() {
+    let style_slot = std::rc::Rc::new(std::cell::RefCell::new(None::<LocalSignal<TypedStyle>>));
+    let slot_cap = std::rc::Rc::clone(&style_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        // Standalone fixed bg overrides STYLE_COLOR_BG, while reactive style supplies adaptive fg.
+        let style_sig = LocalSignal::new(
+            TypedStyle::new()
+                .bg_adaptive(SystemColor::SurfaceBase)
+                .color_adaptive(SystemColor::LabelPrimary),
+        );
+        *slot_cap.borrow_mut() = Some(style_sig);
+        Node::new()
+            .test_id("partial")
+            .style(style_sig)
+            .bg_adaptive(ColorRgba::rgb(20, 30, 40))
+    });
+
+    surface.reconcile(FrameId(1));
+    let node = surface.store().get_by_test_id("partial").unwrap();
+    assert!(surface.store().has::<AdaptivePaint>(node));
+    assert_eq!(
+        surface.store().try_row::<AdaptivePaint>(node).unwrap().fg_system(),
+        SystemColor::LabelPrimary
+    );
+
+    // 1. `apply_to_tx` last-channel removal: style drops adaptive fg while keeping overridden bg ->
+    // `AdaptivePaint` row has no remaining live channels and must detach!
+    let style_sig = style_slot.borrow().expect("signal");
+    surface.run_in_runtime(|| {
+        style_sig.set(
+            TypedStyle::new()
+                .bg_adaptive(SystemColor::SurfaceElevated)
+                .color(ColorRgba::BLACK),
+        );
+    });
+    surface.reconcile(FrameId(2));
+    assert!(
+        !surface.store().has::<AdaptivePaint>(node),
+        "apply_to_tx clearing the last non-overridden adaptive channel must detach AdaptivePaint"
+    );
+
+    // 2. Re-attach adaptive fg via style, then drop ALL adaptive extensions via `clear_from` with
+    // partial override (`STYLE_COLOR_BG` set) -> must also detach empty `AdaptivePaint` row!
+    surface.run_in_runtime(|| {
+        style_sig.set(TypedStyle::new().color_adaptive(SystemColor::Success));
+    });
+    surface.reconcile(FrameId(3));
+    assert!(surface.store().has::<AdaptivePaint>(node));
+
+    surface.run_in_runtime(|| {
+        style_sig.set(TypedStyle::new().color(ColorRgba::WHITE));
+    });
+    surface.reconcile(FrameId(4));
+    assert!(
+        !surface.store().has::<AdaptivePaint>(node),
+        "partial-override clear_from leaving all fields default must detach AdaptivePaint"
+    );
+}
+
+#[test]
+fn adaptive_paint_modifier_cleans_up_channel_inside_when_scope() {
+    let cond_slot = std::rc::Rc::new(std::cell::RefCell::new(None::<LocalSignal<bool>>));
+    let show_slot = std::rc::Rc::new(std::cell::RefCell::new(None::<LocalSignal<bool>>));
+    let c_cap = std::rc::Rc::clone(&cond_slot);
+    let s_cap = std::rc::Rc::clone(&show_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let active = LocalSignal::new(true);
+        let visible = LocalSignal::new(true);
+        *c_cap.borrow_mut() = Some(active);
+        *s_cap.borrow_mut() = Some(visible);
+        Node::new().child(Show::new(visible, move || {
+            Node::new()
+                .child(
+                    Node::new()
+                        .test_id("solo")
+                        .when(active, || adaptive_bg(SystemColor::Accent)),
+                )
+                .child(
+                    Node::new()
+                        .test_id("shared")
+                        .color_adaptive(SystemColor::Info)
+                        .when(active, || adaptive_bg(SystemColor::Danger)),
+                )
+        }))
+    });
+
+    surface.reconcile(FrameId(1));
+    let solo = surface.store().get_by_test_id("solo").unwrap();
+    let shared = surface.store().get_by_test_id("shared").unwrap();
+    assert_eq!(
+        surface.store().try_row::<AdaptivePaint>(solo).unwrap().bg_system(),
+        SystemColor::Accent
+    );
+    let shared_row = surface.store().try_row::<AdaptivePaint>(shared).unwrap();
+    assert_eq!(shared_row.bg_system(), SystemColor::Danger);
+    assert_eq!(shared_row.fg_system(), SystemColor::Info);
+
+    // Flip `.when(active, ...)` true -> false:
+    // - `solo` detaches `AdaptivePaint` completely
+    // - `shared` clears bg while keeping standalone `fg_system == Info`
+    let active = cond_slot.borrow().expect("active");
+    surface.run_in_runtime(|| active.set(false));
+    surface.reconcile(FrameId(2));
+    assert!(
+        !surface.store().has::<AdaptivePaint>(solo),
+        ".when(false) must detach now-empty AdaptivePaint row"
+    );
+    let shared_row = surface
+        .store()
+        .try_row::<AdaptivePaint>(shared)
+        .expect("shared node retains fg_system");
+    assert_eq!(shared_row.bg_system(), SystemColor::None);
+    assert_eq!(shared_row.dark_bg(), None);
+    assert_eq!(shared_row.fg_system(), SystemColor::Info);
+
+    // Re-enable `.when`, then unmount the entire Show branch -> destroys nodes cleanly.
+    surface.run_in_runtime(|| active.set(true));
+    surface.reconcile(FrameId(3));
+    assert!(surface.store().has::<AdaptivePaint>(solo));
+
+    let visible = show_slot.borrow().expect("visible");
+    surface.run_in_runtime(|| visible.set(false));
+    surface.reconcile(FrameId(4));
+    assert!(surface.store().get_by_test_id("solo").is_err());
+    assert!(surface.store().get_by_test_id("shared").is_err());
 }

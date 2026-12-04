@@ -147,9 +147,9 @@ pub trait WebAppSessionExt {
 
 impl WebAppSessionExt for WebAppSession {
     fn new_reactive_app(sid: SurfaceId, app: ReactiveRuntimeApp, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
-        let mut s = Self::new_reactive(sid, app, reg, backend, vp);
-        let _ = nativeview_shortcuts_web::install_shortcuts_web(s.backend_mut());
-        s
+        let wrapped = nativeview_backend_web_runtime::ReactiveWebApp::new(app, reg)
+            .with_backend_setup(|b| { let _ = nativeview_shortcuts_web::install_shortcuts_web(b); });
+        Self::with_app(sid, Box::new(wrapped), backend, vp)
     }
     fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
         Self::new_reactive_app(sid, ReactiveRuntimeApp::from_view(sid, root), reg, backend, vp)
@@ -198,5 +198,43 @@ impl WebAppSessionExt for WebAppSession {
     #[expect(clippy::disallowed_methods, reason = "test-only downcast to inspect KitchenSink FfiHostServices")]
     fn kitchen_sink_host_services(&self) -> Option<&nativeview_host_services::FfiHostServices> {
         self.app().as_any().downcast_ref::<KitchenSinkWebApp>().map(|ks| ks.0.host_services())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod reactive_shortcut_tests {
+    use nativeview_abi::SurfaceId;
+    use nativeview_backend_web::{WebBackend, WebKeyDown};
+    use nativeview_backend_web_runtime::WebAppSession;
+    use nativeview_engine::Viewport;
+    use nativeview_shortcuts::{ModFlags, ShortcutBindings, ShortcutSpec, Shortcuts};
+    use nativeview_view::{table_fn, Node};
+
+    use super::WebAppSessionExt;
+
+    #[test]
+    fn reactive_view_shortcuts_web_survives_replace_backend_with_viewport() {
+        let vp = Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 };
+        let mut session = WebAppSession::new_reactive_view(
+            SurfaceId::ROOT,
+            || {
+                let rule = ShortcutSpec::logical_char(ModFlags::EMPTY, '/').pack();
+                Node::new().with(table_fn(move |tx, n| {
+                    tx.edit::<Shortcuts>(n).bindings(Some(&ShortcutBindings::new(vec![rule])));
+                }))
+            },
+            |_| {},
+            WebBackend::new(),
+            vp,
+        );
+        // Simulate browser boot replacing the pre-frame backend before Frame 0.
+        session.replace_backend_with_viewport(WebBackend::new(), vp);
+        session.render_initial().expect("initial render after replace_backend");
+
+        let slash = WebKeyDown::new("/", "Slash", 191);
+        assert!(
+            session.backend_mut().run_key_down(&slash, || Some(false)).prevents_default(),
+            "shortcuts_web must re-install inside register_web_systems across replace_backend_with_viewport"
+        );
     }
 }

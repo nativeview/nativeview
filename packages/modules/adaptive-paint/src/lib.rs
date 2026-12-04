@@ -95,6 +95,27 @@ const _: () = {
     assert!(<AdaptivePaint as NvTable>::DESC.words() == 4);
 };
 
+#[cfg(any(feature = "style", feature = "view"))]
+#[inline]
+pub(crate) fn detach_if_empty(
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
+) {
+    let is_empty = tx.store().try_row::<AdaptivePaint>(node).is_some_and(|row| {
+        row.bg_system() == SystemColor::None
+            && row.fg_system() == SystemColor::None
+            && row.border_system() == SystemColor::None
+            && row.bg_tone() == SemanticTone::Default
+            && row.fg_tone() == SemanticTone::Default
+            && row.dark_bg().is_none()
+            && row.dark_fg().is_none()
+            && row.dark_border().is_none()
+    });
+    if is_empty {
+        tx.detach::<AdaptivePaint>(node);
+    }
+}
+
 /// Color value supporting fixed RGBA, custom Light/Dark pairs, and OS [`SystemColor`] roles.
 ///
 /// - [`AdaptiveColor::Fixed`] writes only the fixed Light RGBA into `Visual`/`Typography` with

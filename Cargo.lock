@@ -5148,6 +5148,7 @@ dependencies = [
  "nativeview-linking-web",
  "nativeview-motion-web",
  "nativeview-rpc",
+ "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-store",
  "nativeview-studio-workspace",

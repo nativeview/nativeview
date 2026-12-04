@@ -104,6 +104,10 @@ impl StyleExtension for AdaptivePaintSpec {
             return;
         }
 
+        let writes_any_adaptive = (write_bg && self.has_bg())
+            || (write_fg && self.has_fg())
+            || (write_border && self.has_border());
+
         let prev_ap = prev.and_then(|p| p.as_any().downcast_ref::<Self>());
         if let Some(p) = prev_ap {
             let bg_eq = !write_bg
@@ -119,37 +123,43 @@ impl StyleExtension for AdaptivePaintSpec {
             if bg_eq && fg_eq && border_eq {
                 return;
             }
-        } else if (!write_bg || !self.has_bg())
-            && (!write_fg || !self.has_fg())
-            && (!write_border || !self.has_border())
-        {
+            if !writes_any_adaptive && !tx.store().has::<AdaptivePaint>(node) {
+                return;
+            }
+        } else if !writes_any_adaptive {
             // Every adaptive channel in `self` is overridden by a standalone modifier; avoid
             // allocating an empty `AdaptivePaint` row on fresh mount.
             return;
         }
 
-        let mut row = tx.edit::<AdaptivePaint>(node);
-        if write_bg {
-            row = row
-                .bg_system(self.bg_system)
-                .bg_tone(self.bg_tone)
-                .dark_bg(self.dark_bg.map(Rgba::from));
+        {
+            let mut row = tx.edit::<AdaptivePaint>(node);
+            if write_bg {
+                row = row
+                    .bg_system(self.bg_system)
+                    .bg_tone(self.bg_tone)
+                    .dark_bg(self.dark_bg.map(Rgba::from));
+            }
+            if write_fg {
+                row = row
+                    .fg_system(self.fg_system)
+                    .fg_tone(self.fg_tone)
+                    .dark_fg(self.dark_fg.map(Rgba::from));
+            }
+            if write_border {
+                row = row
+                    .border_system(self.border_system)
+                    .dark_border(self.dark_border.map(Rgba::from));
+            }
+            let _ = row;
         }
-        if write_fg {
-            row = row
-                .fg_system(self.fg_system)
-                .fg_tone(self.fg_tone)
-                .dark_fg(self.dark_fg.map(Rgba::from));
-        }
-        if write_border {
-            row = row
-                .border_system(self.border_system)
-                .dark_border(self.dark_border.map(Rgba::from));
-        }
-        let _ = row;
+        crate::detach_if_empty(tx, node);
     }
 
     fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId, override_color_channels: u8) {
+        if !tx.store().has::<AdaptivePaint>(node) {
+            return;
+        }
         if override_color_channels == 0 {
             tx.detach::<AdaptivePaint>(node);
             return;
@@ -160,23 +170,26 @@ impl StyleExtension for AdaptivePaintSpec {
         if !clear_bg && !clear_fg && !clear_border {
             return;
         }
-        let mut row = tx.edit::<AdaptivePaint>(node);
-        if clear_bg {
-            row = row
-                .bg_system(SystemColor::None)
-                .bg_tone(SemanticTone::Default)
-                .dark_bg(None);
+        {
+            let mut row = tx.edit::<AdaptivePaint>(node);
+            if clear_bg {
+                row = row
+                    .bg_system(SystemColor::None)
+                    .bg_tone(SemanticTone::Default)
+                    .dark_bg(None);
+            }
+            if clear_fg {
+                row = row
+                    .fg_system(SystemColor::None)
+                    .fg_tone(SemanticTone::Default)
+                    .dark_fg(None);
+            }
+            if clear_border {
+                row = row.border_system(SystemColor::None).dark_border(None);
+            }
+            let _ = row;
         }
-        if clear_fg {
-            row = row
-                .fg_system(SystemColor::None)
-                .fg_tone(SemanticTone::Default)
-                .dark_fg(None);
-        }
-        if clear_border {
-            row = row.border_system(SystemColor::None).dark_border(None);
-        }
-        let _ = row;
+        crate::detach_if_empty(tx, node);
     }
 }
 

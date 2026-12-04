@@ -137,6 +137,175 @@ fn reactive_web_app_mount_events_host_props_direct_events_and_snapshot_roundtrip
 }
 
 #[test]
+fn reactive_web_app_snapshot_excludes_volatile_and_rejects_empty_restore() {
+    let persisted_slot = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let volatile_slot = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let p_cap = Rc::clone(&persisted_slot);
+    let v_cap = Rc::clone(&volatile_slot);
+
+    let make_session = |p_out: Option<Rc<RefCell<Option<Signal<u32>>>>>,
+                        v_out: Option<Rc<RefCell<Option<Signal<u32>>>>>| {
+        WebAppSession::new_reactive(
+            SurfaceId::ROOT,
+            ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+                let saved = Signal::new(10u32);
+                let ephemeral = Signal::new(99u32).volatile();
+                if let Some(slot) = p_out {
+                    *slot.borrow_mut() = Some(saved);
+                }
+                if let Some(slot) = v_out {
+                    *slot.borrow_mut() = Some(ephemeral);
+                }
+                Node::new()
+                    .child(Text(move || format!("saved={} vol={}", saved.get(), ephemeral.get())))
+            }),
+            |_| {},
+            WebBackend::new(),
+            default_vp(),
+        )
+    };
+
+    let mut s1 = make_session(Some(p_cap), Some(v_cap));
+    s1.render_initial().expect("initial frame");
+    assert!(s1.render_html().contains("saved=10 vol=99"));
+
+    // Empty restore bytes must always return `false`.
+    assert!(
+        !s1.try_restore_state(&[]),
+        "try_restore_state(&[]) must return false"
+    );
+
+    let saved = persisted_slot.borrow().expect("saved signal");
+    let ephemeral = volatile_slot.borrow().expect("volatile signal");
+    s1.app_mut()
+        .as_any_mut()
+        .downcast_mut::<ReactiveWebApp>()
+        .unwrap()
+        .surface_mut()
+        .run_in_runtime(|| {
+            saved.set(42);
+            ephemeral.set(777);
+        });
+    s1.render_and_submit().expect("updated frame");
+    assert!(s1.render_html().contains("saved=42 vol=777"));
+
+    let snap = s1.snapshot_state().expect("persisted snapshot");
+    assert!(!snap.is_empty());
+
+    let mut s2 = make_session(None, None);
+    assert!(s2.try_restore_state(&snap));
+    s2.render_initial().expect("restored frame");
+    let html = s2.render_html();
+    assert!(
+        html.contains("saved=42 vol=99"),
+        "persisted slot must restore (42) while volatile slot stays default (99): {html}"
+    );
+
+    // A volatile-only app produces `None` from `snapshot_state()`.
+    let mut volatile_only = WebAppSession::new_reactive(
+        SurfaceId::ROOT,
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+            let v = Signal::new(123u32).volatile();
+            Node::new().child(Text(move || format!("v={}", v.get())))
+        }),
+        |_| {},
+        WebBackend::new(),
+        default_vp(),
+    );
+    volatile_only.render_initial().expect("volatile-only frame");
+    assert!(
+        volatile_only.snapshot_state().is_none(),
+        "volatile-only app must not persist empty/volatile state"
+    );
+}
+
+#[test]
+fn reactive_web_app_apply_initial_viewport_and_canonical_snapshot() {
+    use nativeview_tables::tables::{Layout, LayoutEvent};
+    use nativeview_view::{ChildTarget, Modifier, MountCx, TypedEventModifier, View};
+
+    /// Attaches a `LayoutEvent::Layout` listener directly onto `target.parent()` (`ROOT_NODE_ID`).
+    struct RootLayoutSpy {
+        on_width: Rc<dyn Fn(f32)>,
+    }
+
+    impl View for RootLayoutSpy {
+        fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+            let root = target.parent();
+            let cb = self.on_width;
+            TypedEventModifier::<Layout> {
+                event: LayoutEvent::Layout,
+                listener: Rc::new(move |ev| {
+                    cb(ev.event().width());
+                }),
+            }
+            .apply(cx, root);
+        }
+    }
+
+    let build_app = |sid: SurfaceId| {
+        ReactiveRuntimeApp::from_view(sid, || {
+            let saved = Signal::new(7u32);
+            let vp_width = LocalSignal::new(0u32);
+            (
+                RootLayoutSpy {
+                    on_width: Rc::new(move |w| vp_width.set(w.round() as u32)),
+                },
+                Node::new().child(Text(move || format!("s={} w={}", saved.get(), vp_width.get()))),
+            )
+        })
+    };
+
+    let narrow = Viewport { width: 390.0, height: 844.0, scale_factor: 2.0 };
+    let app = ReactiveWebApp::new(build_app(SurfaceId::ROOT), |_| {})
+        .with_persistence("vp-canary", 1, build_app);
+    let mut session = WebAppSession::with_app(
+        SurfaceId::ROOT,
+        Box::new(app),
+        WebBackend::new(),
+        narrow,
+    );
+
+    // Invalid (non-positive / NaN) viewport is ignored.
+    session
+        .app_mut()
+        .apply_initial_viewport(SurfaceId::ROOT, Viewport { width: 0.0, height: 100.0, scale_factor: 1.0 });
+    session
+        .app_mut()
+        .apply_initial_viewport(SurfaceId::ROOT, Viewport { width: f32::NAN, height: 100.0, scale_factor: 1.0 });
+
+    // Valid pre-mount initial viewport is applied atomically on Frame 0!
+    session.apply_initial_viewport();
+    session.render_initial().expect("frame 0 with initial viewport");
+    assert!(
+        session.render_html().contains("s=7 w=390"),
+        "Frame 0 HTML must reflect initial viewport: {}",
+        session.render_html()
+    );
+
+    // Post-mount `apply_initial_viewport` dispatches immediately too.
+    let wide = Viewport { width: 1280.0, height: 720.0, scale_factor: 1.0 };
+    session.replace_backend_with_viewport(WebBackend::new(), wide);
+    session.apply_initial_viewport();
+    session.render_and_submit().expect("post-mount viewport frame");
+    assert!(
+        session.render_html().contains("s=7 w=1280"),
+        "post-mount apply_initial_viewport must update layout: {}",
+        session.render_html()
+    );
+
+    // Canonical Frame-0 snapshot must ALSO apply `wide` viewport inside `build_canonical_for_state`!
+    let (_bytes, payload) = session
+        .capture_canonical_snapshot(Vec::new())
+        .expect("canonical snapshot");
+    assert!(
+        payload.html.contains("s=7 w=1280"),
+        "canonical snapshot HTML must reflect viewport from build_canonical_for_state: {}",
+        payload.html
+    );
+}
+
+#[test]
 fn reactive_web_app_async_poll_work_and_max_pumps_yield_discipline() {
     #[derive(Clone, Default)]
     struct Gate {

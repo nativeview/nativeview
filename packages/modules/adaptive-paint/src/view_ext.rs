@@ -71,6 +71,33 @@ impl IntoAdaptiveColorProp<markers::FromColorRgbaMarker> for ColorRgba {
 }
 
 #[inline]
+fn clear_adaptive_channel(tx: &mut Transaction<'_>, node: NodeId, channel: AdaptiveChannel) {
+    if !tx.store().has::<AdaptivePaint>(node) {
+        return;
+    }
+    match channel {
+        AdaptiveChannel::Bg => {
+            tx.edit::<AdaptivePaint>(node)
+                .bg_system(SystemColor::None)
+                .bg_tone(SemanticTone::Default)
+                .dark_bg(None);
+        }
+        AdaptiveChannel::Fg => {
+            tx.edit::<AdaptivePaint>(node)
+                .fg_system(SystemColor::None)
+                .fg_tone(SemanticTone::Default)
+                .dark_fg(None);
+        }
+        AdaptiveChannel::Border => {
+            tx.edit::<AdaptivePaint>(node)
+                .border_system(SystemColor::None)
+                .dark_border(None);
+        }
+    }
+    crate::detach_if_empty(tx, node);
+}
+
+#[inline]
 fn write_adaptive_channel(
     tx: &mut Transaction<'_>,
     node: NodeId,
@@ -89,13 +116,7 @@ fn write_adaptive_channel(
                         .bg_tone(tone)
                         .dark_bg(dark.map(Rgba::from));
                 }
-                None if tx.store().has::<AdaptivePaint>(node) => {
-                    tx.edit::<AdaptivePaint>(node)
-                        .bg_system(SystemColor::None)
-                        .bg_tone(SemanticTone::Default)
-                        .dark_bg(None);
-                }
-                None => {}
+                None => clear_adaptive_channel(tx, node, channel),
             }
         }
         AdaptiveChannel::Fg => {
@@ -107,13 +128,7 @@ fn write_adaptive_channel(
                         .fg_tone(tone)
                         .dark_fg(dark.map(Rgba::from));
                 }
-                None if tx.store().has::<AdaptivePaint>(node) => {
-                    tx.edit::<AdaptivePaint>(node)
-                        .fg_system(SystemColor::None)
-                        .fg_tone(SemanticTone::Default)
-                        .dark_fg(None);
-                }
-                None => {}
+                None => clear_adaptive_channel(tx, node, channel),
             }
         }
         AdaptiveChannel::Border => {
@@ -124,12 +139,7 @@ fn write_adaptive_channel(
                         .border_system(sys)
                         .dark_border(dark.map(Rgba::from));
                 }
-                None if tx.store().has::<AdaptivePaint>(node) => {
-                    tx.edit::<AdaptivePaint>(node)
-                        .border_system(SystemColor::None)
-                        .dark_border(None);
-                }
-                None => {}
+                None => clear_adaptive_channel(tx, node, channel),
             }
         }
     }
@@ -156,6 +166,9 @@ impl Modifier for AdaptivePaintModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         cx.mark_style_override_color_channels(node, self.channel.style_color_bit());
         let channel = self.channel;
+        cx.on_node_cleanup(node, move |tx, n| {
+            clear_adaptive_channel(tx, n, channel);
+        });
         match self.color {
             Prop::Static(c) => write_adaptive_channel(&mut cx.tx, node, channel, c),
             reactive => {

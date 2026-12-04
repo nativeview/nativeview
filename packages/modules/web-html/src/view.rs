@@ -114,22 +114,41 @@ impl StreamSlotModifier {
 
 impl Modifier for StreamSlotModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        apply_text_prop(self.slot_id, cx, node, |tx, n, id| {
-            tx.edit::<StreamBoundaryTable>(n).stream_slot(id);
-        });
+        if let (TextProp::Static(id), Prop::Static(role)) = (&self.slot_id, &self.role) {
+            let id_str = id.as_ref();
+            cx.tx
+                .edit::<StreamBoundaryTable>(node)
+                .stream_slot(id_str)
+                .slot_role((!id_str.is_empty()).then_some(*role));
+            return;
+        }
+        let latest_role = std::rc::Rc::new(std::cell::Cell::new(StreamSlotRole::Output));
         match self.role {
             Prop::Static(role) => {
-                cx.tx
-                    .edit::<StreamBoundaryTable>(node)
-                    .slot_role(Some(role));
+                latest_role.set(role);
             }
             reactive => {
-                table_effect(reactive, |tx, n, role| {
-                    tx.edit::<StreamBoundaryTable>(n).slot_role(Some(*role));
+                let role_cell = std::rc::Rc::clone(&latest_role);
+                table_effect(reactive, move |tx, n, role| {
+                    role_cell.set(*role);
+                    let has_slot = tx
+                        .store()
+                        .try_row::<StreamBoundaryTable>(n)
+                        .is_some_and(|r| !r.stream_slot().is_empty());
+                    if has_slot {
+                        tx.edit::<StreamBoundaryTable>(n).slot_role(Some(*role));
+                    }
                 })
                 .apply(cx, node);
             }
         }
+        let role_cell = latest_role;
+        apply_text_prop(self.slot_id, cx, node, move |tx, n, id| {
+            let role = (!id.is_empty()).then(|| role_cell.get());
+            tx.edit::<StreamBoundaryTable>(n)
+                .stream_slot(id)
+                .slot_role(role);
+        });
     }
 }
 
@@ -239,27 +258,28 @@ impl View for RawHtml {
     }
 }
 
-/// Declarative Shadow DOM streaming slot leaf ([`LeafNode`] + [`StreamBoundary`]).
+/// Declarative Shadow DOM streaming slot container ([`Node`] + [`StreamBoundary`]).
 ///
 /// Emits `StreamBoundary { stream_slot, slot_role }` (`data-nv-stream-slot` + `data-nv-slot-role`)
-/// for Stage-1 streaming SSR shells and out-of-order Light DOM chunk replacement.
+/// around Stage-1 fallback children or `StreamSlotRole::Input` form controls, matching Dioxus
+/// `NvStreamSlot`.
 pub struct StreamSlot {
     slot_id: TextProp,
     role: Prop<StreamSlotRole>,
-    leaf: LeafNode,
+    node: Node,
 }
 
 /// Ergonomic alias matching the Dioxus `NvStreamSlot` name inside `nativeview_web_html::view`.
 pub use self::StreamSlot as NvStreamSlot;
 
 impl StreamSlot {
-    /// Creates a [`StreamSlot`] leaf defaulting to [`StreamSlotRole::Output`].
+    /// Creates a [`StreamSlot`] container defaulting to [`StreamSlotRole::Output`].
     #[inline]
     pub fn new<M>(slot_id: impl IntoTextProp<M>) -> Self {
         Self {
             slot_id: slot_id.into_text_prop(),
             role: Prop::Static(StreamSlotRole::Output),
-            leaf: LeafNode::new(),
+            node: Node::new(),
         }
     }
 
@@ -270,31 +290,45 @@ impl StreamSlot {
         self
     }
 
-    /// Applies a [`TypedStyle`] onto this slot leaf.
+    /// Appends one fallback/input child [`View`] inside this streaming slot.
+    #[inline]
+    pub fn child<V: View + 'static>(mut self, child: V) -> Self {
+        self.node = self.node.child(child);
+        self
+    }
+
+    /// Appends fallback/input child [`View`]s inside this streaming slot.
+    #[inline]
+    pub fn children<V: View + 'static>(mut self, children: V) -> Self {
+        self.node = self.node.children(children);
+        self
+    }
+
+    /// Applies a [`TypedStyle`] onto this slot container.
     #[inline]
     pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
-        self.leaf = self.leaf.style(style);
+        self.node = self.node.style(style);
         self
     }
 
-    /// Sets `DebugId::test_id` onto this slot leaf.
+    /// Sets `DebugId::test_id` onto this slot container.
     #[inline]
     pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
-        self.leaf = self.leaf.test_id(id);
+        self.node = self.node.test_id(id);
         self
     }
 
-    /// Attaches an additional [`Modifier`] onto this slot leaf.
+    /// Attaches an additional [`Modifier`] onto this slot container.
     #[inline]
     pub fn with<Mod: Modifier + 'static>(mut self, modifier: Mod) -> Self {
-        self.leaf = self.leaf.with(modifier);
+        self.node = self.node.with(modifier);
         self
     }
 }
 
 impl View for StreamSlot {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        self.leaf
+        self.node
             .with(StreamSlotModifier {
                 slot_id: self.slot_id,
                 role: self.role,

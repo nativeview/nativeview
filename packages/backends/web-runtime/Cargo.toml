@@ -28,7 +28,6 @@ nativeview-dioxus = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
-nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true }
@@ -38,6 +37,9 @@ nativeview-wire-core = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "Document", "Element", "ErrorEvent", "Event", "History", "Location", "MessageEvent", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
+
+[dev-dependencies]
+nativeview-reactive = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

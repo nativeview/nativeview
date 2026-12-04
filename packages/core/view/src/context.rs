@@ -9,8 +9,8 @@ use nativeview_engine::LayoutRect;
 use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
 use nativeview_reactive::{
     catch_boundary_panic, create_child_scope, current_scope_id, current_scope_is_faulted,
-    dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted, throw_error,
-    with_component_mount, ScopeId, WriteSignal,
+    dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted,
+    on_node_cleanup_in_scope, throw_error, with_component_mount, ScopeId, WriteSignal,
 };
 use nativeview_store::{NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
@@ -319,6 +319,33 @@ impl<'a> MountCx<'a> {
             owner_scope: current_scope_id(),
             node: Some(node),
             hook: Box::new(f),
+        });
+    }
+
+    /// Registers a cleanup callback for `node` bound to the currently active reactive scope.
+    ///
+    /// Runs with `(&mut Transaction<'_>, NodeId)` when a child scope (for example `.when(...)`)
+    /// disposes while `node` stays live; skipped when `node`'s own scope is disposing or `node`
+    /// is no longer live.
+    pub fn on_node_cleanup(
+        &mut self,
+        node: NodeId,
+        f: impl FnOnce(&mut Transaction<'_>, NodeId) + 'static,
+    ) {
+        let cur_scope = current_scope_id();
+        let node_scope = self.node_scope(node).unwrap_or(cur_scope);
+        if cur_scope == node_scope {
+            return;
+        }
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
+            if node_scope_disposing {
+                return;
+            }
+            let _ = with_mount_cx(payload, |cx| {
+                if cx.tx.store().is_live(node) {
+                    f(&mut cx.tx, node);
+                }
+            });
         });
     }
 

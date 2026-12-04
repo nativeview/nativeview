@@ -4,14 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nativeview_abi::{FrameId, SurfaceId, SurfaceToken, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, HotPatchMsg, RuntimeApp, WakeBridge};
 use nativeview_view::{ReactiveSurface, View};
 use nv_runtime::PairReplicaClient;
 use nativeview_store::wire::WireEncoder;
 
-use crate::host_bridge::{DesktopHostBridge, MinimalDesktopHostBridge};
+use crate::app::hot_slot::HostBindingState;
+use crate::core_services::CoreHostServices;
+use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent, MinimalDesktopHostBridge};
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
 
 impl DesktopApp for PairReplicaClient {
@@ -78,9 +80,12 @@ impl DesktopApp for PairReplicaClient {
 /// `nativeview_dioxus::DioxusRuntimeApp`) inside [`DesktopSession`] / [`DesktopWindowHost`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
-    // Declared first so `app` drops before `wake` clears.
-    app: A,
+    // Field order is load-bearing: `app` MUST drop before `bindings` and `wake` so the app never
+    // observes a dangling `env_ctx` or `host_ctx` pointer during `Drop`.
+    app: Option<A>,
+    surface_id: SurfaceId,
     wake: Arc<WakeBridge>,
+    bindings: HostBindingState,
     encoder: WireEncoder,
     changes_scratch: nativeview_store::ChangeSet,
     wire_buf: Vec<u8>,
@@ -95,8 +100,10 @@ impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
             wake.trigger();
         }
         Self {
-            app,
+            app: Some(app),
+            surface_id: SurfaceId::ROOT,
             wake,
+            bindings: HostBindingState::default(),
             encoder: WireEncoder::default(),
             changes_scratch: nativeview_store::ChangeSet::default(),
             wire_buf: Vec::new(),
@@ -104,96 +111,77 @@ impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
         }
     }
 
+    pub fn with_surface_id(mut self, surface_id: SurfaceId) -> Self {
+        self.surface_id = surface_id;
+        self
+    }
+
     pub fn app(&self) -> &A {
-        &self.app
+        self.app.as_ref().expect("RuntimeAppDesktopBridge app live until drop")
     }
 
     pub fn app_mut(&mut self) -> &mut A {
-        &mut self.app
+        self.app.as_mut().expect("RuntimeAppDesktopBridge app live until drop")
     }
 }
 
 impl<A: RuntimeApp> Drop for RuntimeAppDesktopBridge<A> {
     fn drop(&mut self) {
-        self.app.bind_host(None);
+        self.bindings.deactivate_direct();
+        if let Some(app) = self.app.as_mut() {
+            app.bind_direct_host(None);
+            app.bind_host(None);
+        }
+        self.app.take();
+        self.bindings.take_and_discard();
         self.wake.clear_sink();
     }
 }
 
 impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
-    fn generation(&self) -> u64 {
-        self.generation
-    }
-
+    fn generation(&self) -> u64 { self.generation }
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.wire_buf.clear();
-        let direct_ready = match self.app.render_frame(frame_id) {
+        let Some(app) = self.app.as_mut() else { return &[]; };
+        let direct_ready = match app.render_frame(frame_id) {
             AppFrame::Clean => return &[],
-            AppFrame::Wire(bytes) => {
-                self.wire_buf.extend_from_slice(bytes);
-                false
-            }
-            AppFrame::Direct { changes } => {
-                self.changes_scratch.copy_from(changes);
-                true
-            }
+            AppFrame::Wire(bytes) => { self.wire_buf.extend_from_slice(bytes); false }
+            AppFrame::Direct { changes } => { self.changes_scratch.copy_from(changes); true }
         };
-        if direct_ready && let Some(store) = self.app.direct_store() {
-            self.encoder
-                .encode(store, &self.changes_scratch, &mut self.wire_buf);
+        if direct_ready && let Some(store) = app.direct_store() {
+            self.encoder.encode(store, &self.changes_scratch, &mut self.wire_buf);
         }
         &self.wire_buf
     }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() {
-            return false;
-        }
-        self.app.dispatch_events(events)
-    }
-
-    fn take_close_request(&mut self) -> bool {
-        self.app.take_close_request()
-    }
-
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.app.take_unconsumed_key()
-    }
-
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { !events.is_empty() && self.app.as_mut().is_some_and(|a| a.dispatch_events(events)) }
+    fn take_close_request(&mut self) -> bool { self.app.as_mut().is_some_and(RuntimeApp::take_close_request) }
+    fn take_unconsumed_key(&mut self) -> bool { self.app.as_mut().is_some_and(RuntimeApp::take_unconsumed_key) }
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
-        let Ok(msg) = HotPatchMsg::from_bytes(patch) else {
-            return false;
-        };
-        if self.app.apply_hot_patch(&msg) == Ok(true) {
+        let Ok(msg) = HotPatchMsg::from_bytes(patch) else { return false; };
+        if self.app.as_mut().is_some_and(|a| a.apply_hot_patch(&msg) == Ok(true)) {
             self.generation = self.generation.saturating_add(1);
             true
-        } else {
-            false
-        }
+        } else { false }
     }
-
-    fn reload(
-        &mut self,
-        _new_dylib_path: &Path,
-        _surface_id: SurfaceId,
-    ) -> Result<u64, DesktopHostError> {
-        Err(DesktopHostError::Reload(
-            "in-process RuntimeApp does not support dylib reload".into(),
-        ))
+    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("in-process RuntimeApp does not support dylib reload".into())) }
+    fn has_host_interface(&self) -> bool { self.app.is_some() }
+    fn has_direct_host_interface(&self) -> bool { self.app.is_some() }
+    fn bind_host_services(&mut self, services: Option<Arc<CoreHostServices>>) -> bool {
+        let attaching = services.is_some();
+        let bound = self.bindings.bind(self.surface_id, services, self.app.as_mut(), |app, cb, env| match (cb, env) {
+            (Some(cb), Some(env)) => { app.bind_host(Some(cb)); app.bind_direct_host(Some(env)); true }
+            _ => { app.bind_direct_host(None); app.bind_host(None); true }
+        });
+        if attaching && bound { let _ = self.drain_direct_host_events(); }
+        bound
     }
-
-    fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
-        self.wake.set_sink(wake);
-    }
-
-    fn poll_async_work(&mut self) -> bool {
-        let _ = self.wake.take_pending();
-        self.app.poll_async_work()
-    }
-
-    fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool {
-        self.app.dispatch_host_events(batch)
-    }
+    fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool { HostBindingState::dispatch_event(self.app.as_mut(), event, RuntimeApp::dispatch_direct_event) }
+    fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) { self.wake.set_sink(wake); }
+    fn poll_async_work(&mut self) -> bool { let _ = self.wake.take_pending(); self.app.as_mut().is_some_and(RuntimeApp::poll_async_work) }
+    fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool { self.app.as_mut().is_some_and(|a| a.dispatch_host_events(batch)) }
+    fn drain_direct_host_events(&mut self) -> bool { self.bindings.drain_direct(self.app.as_mut(), RuntimeApp::dispatch_direct_completion, RuntimeApp::dispatch_direct_event) }
+    fn host_owner_tag(&self) -> u64 { self.bindings.owner_tag() }
+    fn direct_surface_token(&self) -> SurfaceToken { self.bindings.surface_token() }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
@@ -226,7 +214,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
             scale_factor: scale,
         };
         let mut session = session::DesktopSession::new_with_bridge(
-            RuntimeAppDesktopBridge::new(app),
+            RuntimeAppDesktopBridge::new(app).with_surface_id(options.surface_id),
             options.surface_id,
             initial_viewport,
             options.clear_color,
@@ -234,6 +222,9 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
             options.layout_engine,
             Some(Arc::clone(&host_services)),
         )?;
+        let _ = session
+            .app_mut()
+            .bind_host_services(Some(Arc::clone(host_services.core_services())));
         let _ = session.notify_viewport_resize();
         if options.initial_debug_overlay_flags != 0 {
             session.set_debug_overlay_flags_bits(options.initial_debug_overlay_flags);
@@ -253,11 +244,14 @@ pub type ReactiveSkiaApp = RuntimeAppDesktopBridge<ReactiveRuntimeApp>;
 
 impl ReactiveSkiaApp {
     /// Wraps an existing [`ReactiveSurface`] in a [`ReactiveSkiaApp`] adapter.
-    pub fn from_reactive_surface(surface: ReactiveSurface) -> Self { Self::new(ReactiveRuntimeApp::new(surface)) }
+    pub fn from_reactive_surface(surface: ReactiveSurface) -> Self {
+        let sid = surface.surface_id();
+        Self::new(ReactiveRuntimeApp::new(surface)).with_surface_id(sid)
+    }
 
     /// Builds a [`ReactiveSkiaApp`] adapter directly from a root [`View`] factory.
     pub fn from_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static) -> Self {
-        Self::new(ReactiveRuntimeApp::from_view(sid, root))
+        Self::new(ReactiveRuntimeApp::from_view(sid, root)).with_surface_id(sid)
     }
 }
 
@@ -284,11 +278,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::task::{Poll, Waker};
 
-    use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
+    use nativeview_abi::{ColorRgba, EventBatchBuf, HostServiceId, SurfaceId, TimestampUs};
+    use nativeview_app::use_direct_event;
     use nativeview_engine::Viewport;
     use nativeview_reactive::{spawn, LocalSignal};
+    use nativeview_tables::tables::TextContent;
     use nativeview_tables::TestIdExt;
-    use nativeview_view::{Node, Text};
+    use nativeview_view::{AnchoredView, Node, Text};
 
     use super::*;
     use crate::DesktopSession;
@@ -356,6 +352,16 @@ mod tests {
             session.render_and_rasterize().unwrap();
         }
         assert!(session.replica().store().live_nodes().count() > 1);
+        let read_replica_lbl = |s: &DesktopSession<ReactiveSkiaApp>| {
+            let id = s.replica().store().get_by_test_id("lbl").expect("replica lbl");
+            s.replica()
+                .store()
+                .try_row::<TextContent>(id)
+                .expect("replica TextContent")
+                .text()
+                .to_owned()
+        };
+        assert_eq!(read_replica_lbl(&session), "count=0 status=PENDING");
 
         // Press event increments reactive signal and emits updated NV02 frame.
         let btn = session.app().app().surface().store().get_by_test_id("btn").unwrap();
@@ -365,6 +371,7 @@ mod tests {
         let bytes_before_press = session.last_frame_bytes().to_vec();
         session.render_and_rasterize().unwrap();
         assert_ne!(session.last_frame_bytes(), bytes_before_press.as_slice());
+        assert_eq!(read_replica_lbl(&session), "count=1 status=PENDING");
 
         // Background thread async wake triggers wake callback and updates frame.
         let before_wake = wake_hits.load(Ordering::SeqCst);
@@ -383,14 +390,63 @@ mod tests {
         let bytes_before_wake = session.last_frame_bytes().to_vec();
         session.render_and_rasterize().unwrap();
         assert_ne!(session.last_frame_bytes(), bytes_before_wake.as_slice());
+        assert_eq!(read_replica_lbl(&session), "count=1 status=DONE");
         assert!(!session.app_mut().poll_async_work());
 
-        // Verify `DesktopWindowHost::new_runtime_app` constructs cleanly with `ReactiveRuntimeApp`.
-        let host = DesktopWindowHost::new_runtime_app(
-            ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().child(Text("host-ok"))),
+        // Verify `DesktopWindowHost::new_runtime_app` binds host services + Direct-FFI and
+        // supports Tier-1 hot-patching via `nativeview-app/hot-reload`.
+        const ANCHOR: u64 = 0x51A1_0000_0000_0001;
+        let direct_seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let direct_seen_view = Arc::clone(&direct_seen);
+        let mut host = DesktopWindowHost::new_runtime_app(
+            ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+                let seen = Arc::clone(&direct_seen_view);
+                use_direct_event(HostServiceId(0x0044), 9, move |payload| {
+                    seen.lock().unwrap().push(payload.to_vec());
+                });
+                AnchoredView::new(ANCHOR, Node::new().child(Text("host-ok").test_id("host-lbl")))
+            }),
             DesktopPreviewOptions::default(),
         )
         .expect("DesktopWindowHost::new_runtime_app for ReactiveRuntimeApp");
         assert_eq!(host.window_count(), 0);
+        assert!(host.session().app().has_host_interface());
+        assert!(host.session().app().has_direct_host_interface());
+        assert_ne!(host.session().host_owner_tag(), 0);
+        assert_ne!(host.session().direct_surface_token(), SurfaceToken::NULL);
+
+        let ev = DesktopHostEvent::DirectEvent {
+            service_id: HostServiceId(0x0044),
+            event_id: 9,
+            flags: 0,
+            payload: b"ping-skia".to_vec(),
+            reduce_animations: None,
+        };
+        let _ = host.session_mut().app_mut().dispatch_host_event(&ev);
+        assert_eq!(direct_seen.lock().unwrap().as_slice(), &[b"ping-skia".to_vec()]);
+
+        let patch_bytes = HotPatchMsg::TemplatePatch {
+            generation: 2,
+            template_key: ANCHOR,
+            node_path: Vec::new(),
+            target_test_id: None,
+            row_patch_words: Vec::new(),
+            text_updates: vec![(0, "host-patched".into())],
+            text_replacements: Vec::new(),
+        }
+        .to_bytes()
+        .expect("encode hot patch");
+        assert!(host.session_mut().app_mut().apply_hot_patch(&patch_bytes));
+        host.session_mut().render_and_rasterize().unwrap();
+        let lbl_id = host.session().replica().store().get_by_test_id("host-lbl").unwrap();
+        assert_eq!(
+            host.session()
+                .replica()
+                .store()
+                .try_row::<TextContent>(lbl_id)
+                .unwrap()
+                .text(),
+            "host-patched"
+        );
     }
 }

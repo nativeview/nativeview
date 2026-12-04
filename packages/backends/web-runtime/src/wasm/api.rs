@@ -100,7 +100,7 @@ pub(crate) fn pump_surface_async_work(
             }
             Err(err) => {
                 web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                PumpNext::Done
+                PumpNext::KeepPending
             }
         },
         Err(_) => PumpNext::Microtask,

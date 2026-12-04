@@ -26,65 +26,37 @@ struct WebFrameWaker {
     sched: Mutex<WakeScheduler>,
 }
 
-impl WebFrameWaker {
-    #[inline]
-    fn clear_mid_pump_wake(&self) {
-        self.sched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear_mid_pump_wake();
-    }
+struct PumpGuard<'a>(&'a Arc<WebFrameWaker>, bool);
+impl<'a> PumpGuard<'a> {
+    fn finish(mut self, next: PumpNext) { self.1 = false; self.0.exit_pump(next); }
+}
+impl Drop for PumpGuard<'_> {
+    fn drop(&mut self) { if self.1 { self.0.exit_pump(PumpNext::KeepPending); } }
+}
 
+impl WebFrameWaker {
+    #[inline] fn clear_mid_pump_wake(&self) { self.sched.lock().unwrap_or_else(|e| e.into_inner()).clear_mid_pump_wake(); }
+    fn exit_pump(self: &Arc<Self>, next: PumpNext) {
+        let follow = self.sched.lock().unwrap_or_else(|e| e.into_inner()).on_pump_exit(next);
+        self.dispatch(follow);
+    }
     fn dispatch(self: &Arc<Self>, item: Option<(ScheduleKind, u64)>) {
-        let Some((kind, token)) = item else {
-            return;
-        };
+        let Some((kind, token)) = item else { return; };
         let waker_arc = Arc::clone(self);
         let cb = Closure::once_into_js(move || {
-            let entered = waker_arc
-                .sched
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .on_scheduled_tick_enter(token);
-            if !entered {
-                return;
-            }
+            if !waker_arc.sched.lock().unwrap_or_else(|e| e.into_inner()).on_scheduled_tick_enter(token) { return; }
+            let guard = PumpGuard(&waker_arc, true);
             let waker = Waker::from(Arc::clone(&waker_arc));
-            let next = crate::wasm_api::pump_surface_async_work(
-                waker_arc.surface_id,
-                waker_arc.generation,
-                &waker,
-                || waker_arc.clear_mid_pump_wake(),
-            );
-            let follow = waker_arc
-                .sched
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .on_pump_exit(next);
-            waker_arc.dispatch(follow);
+            let next = crate::wasm_api::pump_surface_async_work(waker_arc.surface_id, waker_arc.generation, &waker, || waker_arc.clear_mid_pump_wake());
+            guard.finish(next);
         });
-        match kind {
-            ScheduleKind::Microtask => nv_queue_microtask(&cb),
-            ScheduleKind::Macrotask => nv_schedule_macrotask(&cb),
-        }
+        match kind { ScheduleKind::Microtask => nv_queue_microtask(&cb), ScheduleKind::Macrotask => nv_schedule_macrotask(&cb) }
     }
-
-    fn run_direct_pump<R>(
-        self: &Arc<Self>,
-        waker: &Waker,
-        f: impl FnOnce(&Waker) -> (PumpNext, R),
-    ) -> Result<R, DirectPumpBlocked> {
-        self.sched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .on_direct_pump_enter()?;
+    fn run_direct_pump<R>(self: &Arc<Self>, waker: &Waker, f: impl FnOnce(&Waker) -> (PumpNext, R)) -> Result<R, DirectPumpBlocked> {
+        self.sched.lock().unwrap_or_else(|e| e.into_inner()).on_direct_pump_enter()?;
+        let guard = PumpGuard(self, true);
         let (next, res) = f(waker);
-        let follow = self
-            .sched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .on_pump_exit(next);
-        self.dispatch(follow);
+        guard.finish(next);
         Ok(res)
     }
 }
@@ -124,7 +96,7 @@ impl WebAsyncWakeGuard {
         match self.inner.run_direct_pump(&self.waker, |waker| {
             let replayed = match crate::wasm_api::run_initial_frame_and_events(guard) {
                 Ok(v) => v,
-                Err(err) => return (PumpNext::Done, Err(err)),
+                Err(err) => return (PumpNext::KeepPending, Err(err)),
             };
             match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
                 Ok(out) => (
@@ -132,7 +104,7 @@ impl WebAsyncWakeGuard {
                     Ok(replayed || out.timing.is_some()),
                 ),
                 Err(e) => (
-                    PumpNext::Done,
+                    PumpNext::KeepPending,
                     Err(JsValue::from_str(&format!("initial async pump failed: {e}"))),
                 ),
             }
@@ -169,7 +141,7 @@ impl AsyncWakeHandle {
                 Ok(f) => f.is_some(),
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    return (PumpNext::Done, false);
+                    return (PumpNext::KeepPending, false);
                 }
             };
             match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
@@ -179,7 +151,7 @@ impl AsyncWakeHandle {
                 ),
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    (PumpNext::Done, ev)
+                    (PumpNext::KeepPending, ev)
                 }
             }
         }) {

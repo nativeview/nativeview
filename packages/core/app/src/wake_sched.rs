@@ -22,6 +22,9 @@ pub enum DirectPumpBlocked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PumpNext {
     Done,
+    /// Early error or unwind exit: clear `pumping` without cancelling an already-armed
+    /// pending token, promoting a mid-pump wake only when no token is already pending.
+    KeepPending,
     Microtask,
     Macrotask,
 }
@@ -146,6 +149,16 @@ impl WakeScheduler {
             PumpNext::Macrotask => Some(ScheduleKind::Macrotask),
             PumpNext::Microtask => Some(ScheduleKind::Microtask),
             PumpNext::Done => woken.then_some(ScheduleKind::Microtask),
+            PumpNext::KeepPending => {
+                if self.pending.is_some() {
+                    return None;
+                }
+                return woken.then(|| {
+                    let token = self.alloc_token();
+                    self.pending = Some((ScheduleKind::Microtask, token));
+                    (ScheduleKind::Microtask, token)
+                });
+            }
         };
         match desired {
             None => {
@@ -169,5 +182,54 @@ impl WakeScheduler {
                 Some((ScheduleKind::Microtask, token))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PumpNext, ScheduleKind, WakeScheduler};
+
+    #[test]
+    fn keep_pending_preserves_preempted_microtask_and_macrotask_tokens_on_error_abort() {
+        // 1. Preempted microtask token survives a direct-pump error abort.
+        let mut s = WakeScheduler::new();
+        let (kind, tok) = s.on_wake().expect("microtask scheduled");
+        assert_eq!(kind, ScheduleKind::Microtask);
+
+        s.on_direct_pump_enter().expect("direct pump enters");
+        assert!(s.is_pumping());
+        assert_eq!(s.on_pump_exit(PumpNext::KeepPending), None);
+        assert!(!s.is_pumping());
+        assert!(
+            s.on_scheduled_tick_enter(tok),
+            "preempted microtask token must survive KeepPending abort"
+        );
+        assert_eq!(s.on_pump_exit(PumpNext::Done), None);
+
+        // 2. Preempted macrotask token survives KeepPending even if a mid-pump wake fired.
+        s.on_direct_pump_enter().expect("direct pump enters");
+        let (mk, mtok) = s.on_pump_exit(PumpNext::Macrotask).expect("macrotask armed");
+        assert_eq!(mk, ScheduleKind::Macrotask);
+
+        s.on_direct_pump_enter().expect("preempting direct pump");
+        assert_eq!(s.on_wake(), None, "mid-pump wake absorbed");
+        assert_eq!(s.on_pump_exit(PumpNext::KeepPending), None);
+        assert!(!s.is_pumping());
+        assert!(
+            s.on_scheduled_tick_enter(mtok),
+            "preempted macrotask token must survive KeepPending abort"
+        );
+        assert_eq!(s.on_pump_exit(PumpNext::Done), None);
+
+        // 3. With no pending token, KeepPending promotes a mid-pump wake to a microtask.
+        s.on_direct_pump_enter().expect("direct pump enters");
+        assert_eq!(s.on_wake(), None);
+        let (wk, wtok) = s
+            .on_pump_exit(PumpNext::KeepPending)
+            .expect("mid-pump wake promoted when no token pending");
+        assert_eq!(wk, ScheduleKind::Microtask);
+        assert!(s.on_scheduled_tick_enter(wtok));
+        assert_eq!(s.on_pump_exit(PumpNext::KeepPending), None);
+        assert!(!s.is_pumping());
     }
 }

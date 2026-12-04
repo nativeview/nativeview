@@ -20,6 +20,14 @@ pub mod hot_reload;
 /// Surface ID of the first (primary) app mounted into the page.
 pub const DEFAULT_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 
+/// Builds a `LayoutEvent::Layout` batch for `ROOT_NODE_ID` when `viewport` has finite positive dimensions.
+pub(crate) fn viewport_layout_batch(sid: SurfaceId, vp: Viewport) -> Option<EventBatchBuf> {
+    if !(vp.width.is_finite() && vp.height.is_finite() && vp.width > 0.0 && vp.height > 0.0) { return None; }
+    let mut batch = EventBatchBuf::with_capacity(1, 0);
+    batch.push_layout(sid, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, vp.width, vp.height);
+    Some(batch)
+}
+
 /// Result of one bounded [`WebAppSession::pump_async_work_with`] tick.
 #[derive(Debug, Clone, Copy)]
 pub struct AsyncPumpOutcome {
@@ -239,23 +247,9 @@ impl WebAppSession {
     ) -> Result<Option<FrameTiming>, BackendError> {
         let surface_id = self.surface_id;
         self.backend.set_viewport(surface_id, viewport);
-        if !(viewport.width.is_finite()
-            && viewport.height.is_finite()
-            && viewport.width > 0.0
-            && viewport.height > 0.0)
-        {
+        let Some(batch) = viewport_layout_batch(surface_id, viewport) else {
             return Ok(None);
-        }
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_layout(
-            surface_id,
-            ROOT_NODE_ID,
-            TimestampUs::ZERO,
-            0.0,
-            0.0,
-            viewport.width,
-            viewport.height,
-        );
+        };
         let timing = if self.dispatch_app_events(batch.as_validated()) {
             Some(self.render_and_submit()?)
         } else {
