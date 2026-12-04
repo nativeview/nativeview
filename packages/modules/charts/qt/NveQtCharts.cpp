@@ -114,7 +114,7 @@ struct QPainterSaveGuard {
 
 bool paint_chart_impl(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
                       const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
-                      QFontCache* font_cache) {
+                      QFontCache* font_cache, std::optional<charts::ChartSelection> selected) {
   if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) || bounds.width() <= 0.0 || bounds.height() <= 0.0) {
     return false;
   }
@@ -125,7 +125,7 @@ bool paint_chart_impl(QPainter& p, const QRectF& bounds, const charts::ChartSpec
   p.translate(bounds.topLeft());
   QPainterChartBackend backend{p, font_cache};
   return charts::draw_chart(spec, palette, static_cast<float>(bounds.width()), static_cast<float>(bounds.height()),
-                            backend, cache, spec_generation);
+                            backend, cache, spec_generation, selected);
 }
 
 class QtChartsPaintComponent final : public nve::qt::QtPaintComponent {
@@ -146,7 +146,7 @@ class QtChartsPaintComponent final : public nve::qt::QtPaintComponent {
     if (e == nullptr || !e->decoded_spec) return false;
     return paint_chart_impl(*ctx.painter,
                             QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height),
-                            *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, &fonts_);
+                            *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, &fonts_, e->selected);
   }
 
   void clear() noexcept override { state_.clear(); }
@@ -160,15 +160,16 @@ class QtChartsPaintComponent final : public nve::qt::QtPaintComponent {
 }  // namespace
 
 bool paint_chart(QPainter& p, const QRectF& bounds, const charts::ChartSpecModelView& spec,
-                 const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation) {
-  return paint_chart_impl(p, bounds, spec, palette, cache, spec_generation, nullptr);
+                 const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
+                 std::optional<charts::ChartSelection> selected) {
+  return paint_chart_impl(p, bounds, spec, palette, cache, spec_generation, nullptr, selected);
 }
 
 bool paint_chart(QPainter& p, const QRectF& bounds, std::span<const uint8_t> spec_bytes,
-                 const charts::ChartPalette& palette) {
+                 const charts::ChartPalette& palette, std::optional<charts::ChartSelection> selected) {
   const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
   if (!spec) return false;
-  return paint_chart(p, bounds, *spec, palette);
+  return paint_chart(p, bounds, *spec, palette, nullptr, 0u, selected);
 }
 
 std::unique_ptr<nve::qt::QtPaintComponent> make_charts_paint_component() {

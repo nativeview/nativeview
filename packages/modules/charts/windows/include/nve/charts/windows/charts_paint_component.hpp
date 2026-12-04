@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #if defined(_WIN32)
@@ -20,11 +21,13 @@ namespace nve::charts_windows {
 bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                          const D2D1_RECT_F& bounds, const charts::ChartSpecModelView& spec,
                          const charts::ChartPalette& palette, charts::ChartLayoutCache* cache = nullptr,
-                         uint64_t spec_generation = 0u) noexcept;
+                         uint64_t spec_generation = 0u,
+                         std::optional<charts::ChartSelection> selected = std::nullopt) noexcept;
 
 bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                          const D2D1_RECT_F& bounds, std::span<const uint8_t> spec_bytes,
-                         const charts::ChartPalette& palette) noexcept;
+                         const charts::ChartPalette& palette,
+                         std::optional<charts::ChartSelection> selected = std::nullopt) noexcept;
 #endif
 
 }  // namespace nve::charts_windows

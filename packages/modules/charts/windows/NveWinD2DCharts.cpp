@@ -190,7 +190,8 @@ bool paint_chart_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID
                           IDWriteFactory* dwrite, ID2D1StrokeStyle* solid, ID2D1StrokeStyle* dashed,
                           DWriteFormatCache& format_cache, const D2D1_RECT_F& bounds,
                           const charts::ChartSpecModelView& spec, const charts::ChartPalette& palette,
-                          charts::ChartLayoutCache* cache, uint64_t spec_generation) noexcept {
+                          charts::ChartLayoutCache* cache, uint64_t spec_generation,
+                          std::optional<charts::ChartSelection> selected) noexcept {
   if (rt == nullptr || brush == nullptr || !std::isfinite(bounds.left) || !std::isfinite(bounds.top)) return false;
   const float w = bounds.right - bounds.left;
   const float h = bounds.bottom - bounds.top;
@@ -198,7 +199,7 @@ bool paint_chart_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID
   try {
     D2DClipTransformGuard clip_guard(rt, bounds);
     D2DChartBackend backend{rt, brush, factory, dwrite, solid, dashed, &format_cache};
-    return charts::draw_chart(spec, palette, w, h, backend, cache, spec_generation);
+    return charts::draw_chart(spec, palette, w, h, backend, cache, spec_generation, selected);
   } catch (...) {
     return false;
   }
@@ -209,7 +210,7 @@ bool paint_chart_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID
 bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                          const D2D1_RECT_F& bounds, const charts::ChartSpecModelView& spec,
                          const charts::ChartPalette& palette, charts::ChartLayoutCache* cache,
-                         uint64_t spec_generation) noexcept {
+                         uint64_t spec_generation, std::optional<charts::ChartSelection> selected) noexcept {
   ComGuard<IDWriteFactory> dwrite;
   (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                               reinterpret_cast<IUnknown**>(dwrite.put()));
@@ -218,16 +219,17 @@ bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2
   create_stroke_styles(factory, solid.put(), dashed.put());
   DWriteFormatCache local_formats;
   return paint_chart_d2d_impl(rt, brush, factory, dwrite.p, solid.p, dashed.p, local_formats, bounds, spec, palette,
-                              cache, spec_generation);
+                              cache, spec_generation, selected);
 }
 
 bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                          const D2D1_RECT_F& bounds, std::span<const uint8_t> spec_bytes,
-                         const charts::ChartPalette& palette) noexcept {
+                         const charts::ChartPalette& palette,
+                         std::optional<charts::ChartSelection> selected) noexcept {
   try {
     const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
     if (!spec) return false;
-    return render_chart_to_d2d(rt, brush, factory, bounds, *spec, palette);
+    return render_chart_to_d2d(rt, brush, factory, bounds, *spec, palette, nullptr, 0u, selected);
   } catch (...) {
     return false;
   }
@@ -266,7 +268,8 @@ class WinChartsPaintComponent final : public nve::win::WinPaintComponent {
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
     return paint_chart_d2d_impl(ctx.rt, ctx.brush, ctx.factory, dwrite_, solid_stroke_, dashed_stroke_, formats_,
-                                bounds, *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation);
+                                bounds, *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation,
+                                e->selected);
 #else
     (void)ctx;
     (void)node_id;

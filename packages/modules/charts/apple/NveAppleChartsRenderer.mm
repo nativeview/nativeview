@@ -435,7 +435,8 @@ void draw_lines(CGContextRef ctx, const ChartSpecModelView &spec, const ChartPal
 }
 
 void draw_treemap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartPalette &pal,
-                  CGRect plot, ChartRenderScratch &scratch) noexcept {
+                  CGRect plot, ChartRenderScratch &scratch,
+                  std::optional<ChartSelection> selected) noexcept {
   try {
     compute_treemap_layout(spec, plot.size.width, plot.size.height, scratch.treemap);
   } catch (...) {
@@ -458,15 +459,18 @@ void draw_treemap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
                                  plot.origin.y + tile.rect.y * plot.size.height,
                                  tile.rect.w * plot.size.width, tile.rect.h * plot.size.height);
     if (tr.size.width < 1.0 || tr.size.height < 1.0) continue;
+    const bool is_selected = tile.group_idx <= UINT16_MAX && tile.item_idx <= UINT16_MAX && selected.has_value() &&
+                             selected->group_idx == static_cast<uint16_t>(tile.group_idx) &&
+                             selected->item_idx == static_cast<uint16_t>(tile.item_idx);
     const uint32_t col = pal.color(tile.color_slot);
-    fill_rounded_rect(ctx, tr, 4.0, col, tile.hatched ? 0.35 : 0.72);
+    fill_rounded_rect(ctx, tr, 4.0, col, is_selected ? 0.38 : 0.22);
     if (tile.hatched) {
       const CGFloat cr = std::fmin(4.0, std::fmin(tr.size.width * 0.5, tr.size.height * 0.5));
       CGPathRef clip = cr > 0.0 ? CGPathCreateWithRoundedRect(tr, cr, cr, nullptr) : nullptr;
       CGContextSaveGState(ctx);
       if (clip != nullptr) { CGContextAddPath(ctx, clip); CGContextClip(ctx); CGPathRelease(clip); }
       else CGContextClipToRect(ctx, tr);
-      set_chart_rgba(ctx, col, true, 0.65);
+      set_chart_rgba(ctx, col, true, 0.38);
       CGContextSetLineWidth(ctx, 1.5);
       for (CGFloat off = -tr.size.height; off < tr.size.width + tr.size.height; off += 10.0) {
         CGContextMoveToPoint(ctx, tr.origin.x + off, CGRectGetMaxY(tr));
@@ -475,12 +479,16 @@ void draw_treemap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
       CGContextStrokePath(ctx);
       CGContextRestoreGState(ctx);
     }
-    stroke_rounded_rect(ctx, tr, 4.0, 1.0, col, 0.9);
+    if (is_selected) {
+      stroke_rounded_rect(ctx, tr, 4.0, 2.25, pal.focus, 1.0);
+    } else {
+      stroke_rounded_rect(ctx, tr, 4.0, 1.0, col, 0.75);
+    }
   }
 }
 
 void draw_heatmap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartPalette &pal,
-                  CGRect bounds, CGRect plot) noexcept {
+                  CGRect bounds, CGRect plot, std::optional<ChartSelection> selected) noexcept {
   size_t rows = spec.y_labels.size(), cols = spec.x_labels.size();
   for (const auto &c : spec.heatmap_cells) {
     rows = std::max(rows, static_cast<size_t>(c.row) + 1u);
@@ -493,9 +501,16 @@ void draw_heatmap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
   for (const auto &cell : spec.heatmap_cells) {
     const CGRect cr = CGRectMake(plot.origin.x + static_cast<CGFloat>(cell.col) * (cw + gap),
                                  plot.origin.y + static_cast<CGFloat>(cell.row) * (ch + gap), cw, ch);
+    const bool is_selected = cell.row <= UINT16_MAX && cell.col <= UINT16_MAX && selected.has_value() &&
+                             selected->group_idx == static_cast<uint16_t>(cell.row) &&
+                             selected->item_idx == static_cast<uint16_t>(cell.col);
     const uint32_t col = pal.color(cell.color_slot);
-    fill_rounded_rect(ctx, cr, 3.0, col, 0.75);
-    stroke_rounded_rect(ctx, cr, 3.0, 1.0, col, 1.0);
+    fill_rounded_rect(ctx, cr, 3.0, col, is_selected ? 0.42 : 0.28);
+    if (is_selected) {
+      stroke_rounded_rect(ctx, cr, 3.0, 2.25, pal.focus, 1.0);
+    } else {
+      stroke_rounded_rect(ctx, cr, 3.0, 1.0, col, 0.8);
+    }
   }
   const size_t x_step = std::max<size_t>(1u, static_cast<size_t>(std::ceil(static_cast<double>(cols) / std::max(1.0, plot.size.width / 44.0))));
   for (size_t c = 0u; c < spec.x_labels.size() && c < cols; c += x_step) {
@@ -515,7 +530,8 @@ void draw_heatmap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
 }  // namespace
 
 bool render_chart_model(CGContextRef ctx, CGRect bounds, const ChartSpecModelView &spec,
-                        const ChartPalette &palette, ChartRenderScratch &scratch, CGFloat corner_radius) noexcept {
+                        const ChartPalette &palette, ChartRenderScratch &scratch, CGFloat corner_radius,
+                        std::optional<ChartSelection> selected) noexcept {
   if (ctx == nullptr) return false;
   const CGFloat w = bounds.size.width, h = bounds.size.height;
   if (!std::isfinite(w) || !std::isfinite(h) || w <= 1.0 || h <= 1.0) return false;
@@ -544,10 +560,10 @@ bool render_chart_model(CGContextRef ctx, CGRect bounds, const ChartSpecModelVie
       draw_lines(ctx, spec, palette, bounds, frame.plot, scratch);
       break;
     case ChartKind::Treemap:
-      draw_treemap(ctx, spec, palette, frame.plot, scratch);
+      draw_treemap(ctx, spec, palette, frame.plot, scratch, selected);
       break;
     case ChartKind::Heatmap:
-      draw_heatmap(ctx, spec, palette, bounds, frame.plot);
+      draw_heatmap(ctx, spec, palette, bounds, frame.plot, selected);
       break;
   }
   CGContextRestoreGState(ctx);

@@ -168,7 +168,7 @@ struct CairoChartBackend {
 
 bool render_chart_impl(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
                        const charts::ChartPalette& palette, charts::ChartLayoutCache* cache, uint64_t spec_generation,
-                       PangoFontCache& font_cache) noexcept {
+                       PangoFontCache& font_cache, std::optional<charts::ChartSelection> selected) noexcept {
   if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) return false;
   try {
     CairoSaveGuard save(cr);
@@ -179,7 +179,7 @@ bool render_chart_impl(cairo_t* cr, double width, double height, const charts::C
     PangoLayoutGuard layout(pango_cairo_create_layout(cr));
     CairoChartBackend backend{cr, layout.p, &font_cache};
     return charts::draw_chart(spec, palette, static_cast<float>(width), static_cast<float>(height), backend, cache,
-                              spec_generation);
+                              spec_generation, selected);
   } catch (...) {
     return false;
   }
@@ -205,7 +205,8 @@ class GtkChartsPaintComponent final : public nve::gtk::GtkPaintComponent {
       cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
     }
     return render_chart_impl(ctx.cr, static_cast<double>(content_rect.width), static_cast<double>(content_rect.height),
-                             *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, font_cache_);
+                             *e->decoded_spec, e->palette, &e->layout_cache, e->spec_generation, font_cache_,
+                             e->selected);
   }
 
   void clear() noexcept override { state_.clear(); }
@@ -220,17 +221,18 @@ class GtkChartsPaintComponent final : public nve::gtk::GtkPaintComponent {
 
 bool render_chart_to_cairo(cairo_t* cr, double width, double height, const charts::ChartSpecModelView& spec,
                            const charts::ChartPalette& palette, charts::ChartLayoutCache* cache,
-                           uint64_t spec_generation) noexcept {
+                           uint64_t spec_generation, std::optional<charts::ChartSelection> selected) noexcept {
   PangoFontCache local_fonts;
-  return render_chart_impl(cr, width, height, spec, palette, cache, spec_generation, local_fonts);
+  return render_chart_impl(cr, width, height, spec, palette, cache, spec_generation, local_fonts, selected);
 }
 
 bool render_chart_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> spec_bytes,
-                           const charts::ChartPalette& palette) noexcept {
+                           const charts::ChartPalette& palette,
+                           std::optional<charts::ChartSelection> selected) noexcept {
   try {
     const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
     if (!spec) return false;
-    return render_chart_to_cairo(cr, width, height, *spec, palette);
+    return render_chart_to_cairo(cr, width, height, *spec, palette, nullptr, 0u, selected);
   } catch (...) {
     return false;
   }

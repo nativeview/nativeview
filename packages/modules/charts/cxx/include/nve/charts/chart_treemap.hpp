@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <string_view>
@@ -25,6 +26,9 @@ struct TreemapTileBox {
   std::string_view label{};
   ColorSlot color_slot = ColorSlot::Series0;
   bool show_label = false;
+  uint16_t group_idx = 0u;
+  uint16_t item_idx = 0u;
+  bool id_valid = true;
 };
 
 struct TreemapScratch {
@@ -140,7 +144,8 @@ inline void compute_treemap_boxes(const ChartSpecModelView& spec, const PlotRect
   detail::squarify_into(scratch.weights, plot, scratch.areas, scratch.group_rects);
 
   for (size_t idx = 0u; idx < scratch.groups.size(); ++idx) {
-    const ChartTreemapGroupView& gm = spec.treemap_groups[scratch.groups[idx].first];
+    const size_t gi = scratch.groups[idx].first;
+    const ChartTreemapGroupView& gm = spec.treemap_groups[gi];
     PlotRect gr = scratch.group_rects[idx];
     if (scratch.groups.size() > 1u) {
       const float dx = std::min(3.0f, gr.w * 0.25f), dy = std::min(3.0f, gr.h * 0.25f);
@@ -165,13 +170,23 @@ inline void compute_treemap_boxes(const ChartSpecModelView& spec, const PlotRect
     for (const auto& t : scratch.tiles) scratch.weights.push_back(t.second);
     detail::squarify_into(scratch.weights, body, scratch.areas, scratch.tile_rects);
     for (size_t ti = 0u; ti < scratch.tiles.size(); ++ti) {
-      const ChartTreemapTileView& item = gm.items[scratch.tiles[ti].first];
+      const size_t ii = scratch.tiles[ti].first;
+      const ChartTreemapTileView& item = gm.items[ii];
       PlotRect tr = scratch.tile_rects[ti];
       const float dx = std::min(1.5f, tr.w * 0.25f), dy = std::min(1.5f, tr.h * 0.25f);
       tr = {tr.x + dx, tr.y + dy, std::max(0.0f, tr.w - 2.0f * dx), std::max(0.0f, tr.h - 2.0f * dy)};
       if (tr.w < 1.0f || tr.h < 1.0f) continue;
       const bool show_label = !item.label.empty() && tr.w >= 34.0f && tr.h >= 20.0f;
-      out_tiles.push_back(TreemapTileBox{tr, item.label, item.color_slot, show_label});
+      const bool id_valid = gi <= UINT16_MAX && ii <= UINT16_MAX;
+      out_tiles.push_back(TreemapTileBox{
+          tr,
+          item.label,
+          item.color_slot,
+          show_label,
+          id_valid ? static_cast<uint16_t>(gi) : uint16_t{0u},
+          id_valid ? static_cast<uint16_t>(ii) : uint16_t{0u},
+          id_valid,
+      });
     }
   }
 }

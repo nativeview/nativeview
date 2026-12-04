@@ -30,6 +30,7 @@ struct RecordedRect {
   float x, y, w, h, r;
   uint32_t rgba;
   bool stroked;
+  float line_width = 0.0f;
 };
 
 struct RecordedLine {
@@ -53,10 +54,10 @@ struct MockCanvas {
   size_t circles = 0u;
 
   void fill_rrect(float x, float y, float w, float h, float r, uint32_t rgba) {
-    rects.push_back({x, y, w, h, r, rgba, false});
+    rects.push_back({x, y, w, h, r, rgba, false, 0.0f});
   }
-  void stroke_rrect(float x, float y, float w, float h, float r, uint32_t rgba, float) {
-    rects.push_back({x, y, w, h, r, rgba, true});
+  void stroke_rrect(float x, float y, float w, float h, float r, uint32_t rgba, float lw) {
+    rects.push_back({x, y, w, h, r, rgba, true, lw});
   }
   void draw_line(float x0, float y0, float x1, float y1, uint32_t rgba, float lw, bool dashed) {
     lines.push_back({x0, y0, x1, y1, lw, rgba, dashed});
@@ -303,7 +304,9 @@ void test_paint_state_decode_once_and_layout_cache() {
   rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
   std::array<NveLayoutRect, 2> rects{};
-  std::array<uint32_t, 6> words{10u, 20u, 0u, 0u, 0u, 0u};
+  std::array<uint32_t, NVE_TABLE_CHART_WORDS> words{};
+  words[NVE_TABLE_CHART_SPEC.word] = 10u;
+  words[NVE_TABLE_CHART_PALETTE.word] = 20u;
   const uint32_t nid = nve::host::make_node_id(1u, 0u);
   std::array<uint32_t, 1> owners{nid};
   std::array<uint32_t, 1> dir{0u};
@@ -390,11 +393,152 @@ void test_paint_state_decode_once_and_layout_cache() {
   state.prepare_batch(*scene, *reader, {}, {}, dirty, binder, lookup, inv, false);
   CHECK(state.decode_count() == 1u && inv_count == 2u && e->spec_generation == 1u);
 
-  // Title/aria-only table mutation (same spec/palette) must NOT re-decode or invalidate!
-  words[2] = 0u;
-  words[3] = 5u;
+  // Title/aria-only table mutation (same spec/palette/selection) must NOT re-decode or invalidate!
+  words[NVE_TABLE_CHART_TITLE.word] = 0u;
+  words[NVE_TABLE_CHART_TITLE.word + 1u] = 5u;
   state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
   CHECK(state.decode_count() == 1u && inv_count == 2u);
+
+  // Selection-only update must invalidate paint WITHOUT re-decoding spec_bytes.
+  const auto set_opt_u16 = [&](NveFieldSpec f, std::optional<uint16_t> val) {
+    uint32_t wb = 0u, vw = 0u;
+    CHECK(nve_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
+    words[f.word] = wb << f.shift;
+  };
+  CHECK(!e->selected.has_value());
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 0u);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 1u);
+  state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
+  CHECK(state.decode_count() == 1u && inv_count == 3u && e->spec_generation == 1u);
+  CHECK(e->selected == std::optional<ChartSelection>(ChartSelection{0u, 1u}));
+
+  // Repeating identical selection does not re-decode or spuriously invalidate.
+  state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
+  CHECK(state.decode_count() == 1u && inv_count == 3u);
+
+  // Partial selection clears `e->selected` and invalidates without re-decoding.
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
+  CHECK(state.decode_count() == 1u && inv_count == 4u && !e->selected.has_value());
+}
+
+void test_hit_test_and_selection_rendering() {
+  // 1. Treemap hit-testing and selected tile focus stroke / fill alpha.
+  {
+    ChartSpecEncoder enc(ChartKind::Treemap, 0u);
+    enc.weighting(TreemapWeighting::Sqrt)
+        .treemap_group(0u, ColorSlot::Series0, "Core")
+        .treemap_tile(0u, 80.0f, ColorSlot::Series0, "abi")
+        .treemap_tile(0u, 40.0f, ColorSlot::Series1, "store")
+        .treemap_group(1u, ColorSlot::Series2, "Modules")
+        .treemap_tile(1u, 50.0f, ColorSlot::Series2, "charts");
+    const auto bytes = enc.finish();
+    const auto spec = decode_spec_view(bytes);
+    CHECK(spec.has_value());
+    if (!spec) return;
+
+    ChartLayoutCache cache;
+    MockCanvas mc_unselected;
+    CHECK(draw_chart(*spec, kDefaultDarkPalette, 400.0f, 240.0f, mc_unselected, &cache, 1u));
+    CHECK(cache.treemap_tiles.size() == 3u);
+
+    // Every laid-out tile center hits its exact (group_idx, item_idx) with and without cache.
+    for (const TreemapTileBox& t : cache.treemap_tiles) {
+      const float cx = t.rect.x + t.rect.w * 0.5f;
+      const float cy = t.rect.y + t.rect.h * 0.5f;
+      const auto expected = std::optional<ChartSelection>(ChartSelection{t.group_idx, t.item_idx});
+      CHECK(hit_test_chart(*spec, 400.0f, 240.0f, cx, cy, &cache, 1u) == expected);
+      CHECK(hit_test_chart(*spec, 400.0f, 240.0f, cx, cy) == expected);
+    }
+
+    // NaN / Inf / out-of-bounds / degenerate size return nullopt.
+    const float nan_v = std::numeric_limits<float>::quiet_NaN();
+    const float inf_v = std::numeric_limits<float>::infinity();
+    CHECK(!hit_test_chart(*spec, 400.0f, 240.0f, nan_v, 10.0f).has_value());
+    CHECK(!hit_test_chart(*spec, 400.0f, 240.0f, 10.0f, inf_v).has_value());
+    CHECK(!hit_test_chart(*spec, 400.0f, 240.0f, -5.0f, 50.0f).has_value());
+    CHECK(!hit_test_chart(*spec, 400.0f, 240.0f, 500.0f, 50.0f).has_value());
+    CHECK(!hit_test_chart(*spec, 0.0f, 240.0f, 10.0f, 10.0f).has_value());
+    CHECK(!hit_test_chart(*spec, 400.0f, -1.0f, 10.0f, 10.0f).has_value());
+
+    // Unselected draw has zero focus strokes (2.25f).
+    const auto count_focus_strokes = [&](const MockCanvas& c) {
+      return static_cast<size_t>(std::count_if(c.rects.begin(), c.rects.end(), [&](const RecordedRect& r) {
+        return r.stroked && r.rgba == kDefaultDarkPalette.focus && std::abs(r.line_width - 2.25f) < 1e-4f;
+      }));
+    };
+    CHECK(count_focus_strokes(mc_unselected) == 0u);
+
+    // Selected tile (0, 1) paints 0.38f fill alpha + focus stroke width 2.25f.
+    MockCanvas mc_selected;
+    const ChartSelection sel{0u, 1u};
+    CHECK(draw_chart(*spec, kDefaultDarkPalette, 400.0f, 240.0f, mc_selected, &cache, 1u, sel));
+    CHECK(count_focus_strokes(mc_selected) == 1u);
+    const uint32_t expected_fill = with_alpha_scale(kDefaultDarkPalette.color(ColorSlot::Series1), 0.38f);
+    CHECK(std::any_of(mc_selected.rects.begin(), mc_selected.rects.end(), [&](const RecordedRect& r) {
+      return !r.stroked && r.rgba == expected_fill;
+    }));
+  }
+
+  // 2. Heatmap hit-testing and selected cell focus stroke / fill alpha.
+  {
+    ChartSpecEncoder enc(ChartKind::Heatmap, 0u);
+    enc.axis_label(kAxisX, 0u, "C0")
+        .axis_label(kAxisX, 1u, "C1")
+        .axis_label(kAxisY, 0u, "R0")
+        .axis_label(kAxisY, 1u, "R1")
+        .heatmap_cell(0u, 0u, 1.0f, ColorSlot::Series0, "A")
+        .heatmap_cell(0u, 1u, 2.0f, ColorSlot::Series1, "B")
+        .heatmap_cell(1u, 1u, 3.0f, ColorSlot::Series2, "D");  // (1, 0) intentionally absent
+    const auto bytes = enc.finish();
+    const auto spec = decode_spec_view(bytes);
+    CHECK(spec.has_value());
+    if (!spec) return;
+
+    const ChartFrame frame = compute_chart_frame(*spec, 320.0f, 200.0f);
+    const float gap = 2.0f;
+    const float cw = std::max(2.0f, (frame.plot.w - gap) / 2.0f);
+    const float ch = std::max(2.0f, (frame.plot.h - gap) / 2.0f);
+    const auto cell_center = [&](uint32_t row, uint32_t col) -> Point2f {
+      return {frame.plot.x + static_cast<float>(col) * (cw + gap) + cw * 0.5f,
+              frame.plot.y + static_cast<float>(row) * (ch + gap) + ch * 0.5f};
+    };
+
+    const Point2f c00 = cell_center(0u, 0u);
+    const Point2f c01 = cell_center(0u, 1u);
+    const Point2f c10 = cell_center(1u, 0u);
+    const Point2f c11 = cell_center(1u, 1u);
+    CHECK(hit_test_chart(*spec, 320.0f, 200.0f, c00.x, c00.y) ==
+          std::optional<ChartSelection>(ChartSelection{0u, 0u}));
+    CHECK(hit_test_chart(*spec, 320.0f, 200.0f, c01.x, c01.y) ==
+          std::optional<ChartSelection>(ChartSelection{0u, 1u}));
+    CHECK(!hit_test_chart(*spec, 320.0f, 200.0f, c10.x, c10.y).has_value());  // sparse empty cell
+    CHECK(hit_test_chart(*spec, 320.0f, 200.0f, c11.x, c11.y) ==
+          std::optional<ChartSelection>(ChartSelection{1u, 1u}));
+    CHECK(!hit_test_chart(*spec, 320.0f, 200.0f, std::numeric_limits<float>::quiet_NaN(), c00.y).has_value());
+    CHECK(!hit_test_chart(*spec, 320.0f, 200.0f, 1.0f, 1.0f).has_value());  // in margin, outside plot
+
+    MockCanvas mc;
+    CHECK(draw_chart(*spec, kDefaultDarkPalette, 320.0f, 200.0f, mc, nullptr, 0u, ChartSelection{1u, 1u}));
+    const size_t focus_strokes = static_cast<size_t>(std::count_if(mc.rects.begin(), mc.rects.end(), [&](const RecordedRect& r) {
+      return r.stroked && r.rgba == kDefaultDarkPalette.focus && std::abs(r.line_width - 2.25f) < 1e-4f;
+    }));
+    CHECK(focus_strokes == 1u);
+    const uint32_t expected_fill = with_alpha_scale(kDefaultDarkPalette.color(ColorSlot::Series2), 0.42f);
+    CHECK(std::any_of(mc.rects.begin(), mc.rects.end(), [&](const RecordedRect& r) {
+      return !r.stroked && r.rgba == expected_fill;
+    }));
+  }
+
+  // 3. Non-selectable chart kinds (Bar) return nullopt from hit_test_chart.
+  {
+    ChartSpecEncoder bar(ChartKind::Bar, kChartFlagShowAxes);
+    bar.series_meta(0u, ColorSlot::Series0, "S").data_point(0u, 0.0f, 42.0f);
+    const auto bytes = bar.finish();
+    const auto spec = decode_spec_view(bytes);
+    CHECK(spec.has_value());
+    CHECK(!hit_test_chart(*spec, 300.0f, 200.0f, 150.0f, 100.0f).has_value());
+  }
 }
 
 }  // namespace
@@ -404,6 +548,7 @@ int main() {
   test_log10_negative_and_clamped_bars();
   test_all_seven_kinds_and_titles();
   test_paint_state_decode_once_and_layout_cache();
+  test_hit_test_and_selection_rendering();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

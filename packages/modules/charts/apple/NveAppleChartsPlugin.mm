@@ -18,6 +18,7 @@ struct ChartNodeState {
   std::vector<uint8_t> palette_bytes;
   std::optional<ChartSpecModelView> decoded;  // Borrows `std::string_view`s from `spec_bytes`; reset BEFORE mutating!
   ChartPalette palette = kDefaultDarkPalette;
+  std::optional<ChartSelection> selected;
 
   ChartNodeState() = default;
   ChartNodeState(const ChartNodeState &) = delete;
@@ -110,6 +111,11 @@ class ChartsPaintComponent final : public nve::apple::PaintComponent {
         st.palette_id = data.palette;
       }
 
+      if (st.selected != data.selected) {
+        st.selected = data.selected;
+        changed = true;
+      }
+
       if (changed && invalidate_node) invalidate_node(nid);
     };
 
@@ -121,7 +127,7 @@ class ChartsPaintComponent final : public nve::apple::PaintComponent {
     const auto it = nodes_.find(paint.node_id);
     if (it == nodes_.end() || !it->second.decoded.has_value()) return;
     (void)render_chart_model(paint.ctx, paint.bounds, *it->second.decoded, it->second.palette,
-                             scratch_, paint.corner_radius);
+                             scratch_, paint.corner_radius, it->second.selected);
   }
 
   void clear() noexcept override { nodes_.clear(); }
@@ -146,14 +152,15 @@ class ChartsPaintComponent final : public nve::apple::PaintComponent {
 }  // namespace
 
 bool render_chart_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const uint8_t> spec_bytes,
-                               const ChartPalette &palette, CGFloat corner_radius) noexcept {
+                               const ChartPalette &palette, CGFloat corner_radius,
+                               std::optional<ChartSelection> selected) noexcept {
   if (ctx == nullptr) return false;
   try {
     const auto decoded = decode_spec_view(spec_bytes);
     if (!decoded.has_value()) return false;
     ChartRenderScratch scratch;
     scratch.reserve_for(*decoded);
-    return render_chart_model(ctx, bounds, *decoded, palette, scratch, corner_radius);
+    return render_chart_model(ctx, bounds, *decoded, palette, scratch, corner_radius, selected);
   } catch (...) {
     return false;
   }

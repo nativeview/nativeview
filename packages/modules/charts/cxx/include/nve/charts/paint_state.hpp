@@ -29,6 +29,7 @@ class ChartPaintState {
     uint64_t spec_generation = 0u;
     std::vector<uint8_t> palette_bytes;
     ChartPalette palette = kDefaultDarkPalette;
+    std::optional<ChartSelection> selected;
     mutable ChartLayoutCache layout_cache;
 
     Entry() = default;
@@ -57,6 +58,8 @@ class ChartPaintState {
       }
       const uint32_t spec_id = table.resource(*row, NVE_TABLE_CHART_SPEC).value_or(0u);
       const uint32_t palette_id = table.resource(*row, NVE_TABLE_CHART_PALETTE).value_or(0u);
+      const std::optional<ChartSelection> selected = decode_chart_selection_opt(
+          table.u32(*row, NVE_TABLE_CHART_SELECTED_GROUP), table.u32(*row, NVE_TABLE_CHART_SELECTED_ITEM));
 
       std::array<uint32_t, 2u> res_ids{};
       size_t res_count = 0u;
@@ -98,6 +101,11 @@ class ChartPaintState {
           e.palette = decode_palette(e.palette_bytes).value_or(kDefaultDarkPalette);
           changed = true;
         }
+      }
+
+      if (e.selected != selected) {
+        e.selected = selected;
+        changed = true;
       }
 
       if (changed) invalidator.invalidate(nid);

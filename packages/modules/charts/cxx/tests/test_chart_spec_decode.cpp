@@ -398,7 +398,13 @@ void test_palette_and_chart_table_binding() {
   std::array<NveLayoutRect, 2> rects{};
 
   const std::string_view slab = "Frame BudgetLatency chart";
-  std::array<uint32_t, 6> words{10u, 20u, 0u, 12u, 12u, 13u};
+  std::array<uint32_t, NVE_TABLE_CHART_WORDS> words{};
+  words[NVE_TABLE_CHART_SPEC.word] = 10u;
+  words[NVE_TABLE_CHART_PALETTE.word] = 20u;
+  words[NVE_TABLE_CHART_TITLE.word] = 0u;
+  words[NVE_TABLE_CHART_TITLE.word + 1u] = 12u;
+  words[NVE_TABLE_CHART_ARIA_LABEL.word] = 12u;
+  words[NVE_TABLE_CHART_ARIA_LABEL.word + 1u] = 13u;
   std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
   std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
@@ -449,9 +455,40 @@ void test_palette_and_chart_table_binding() {
   ChartTable table;
   table.bind(*scene);
   CHECK(table.has(1u) && !table.has(0u));
+  const auto set_opt_u16 = [&](NveFieldSpec f, std::optional<uint16_t> val) {
+    uint32_t wb = 0u, vw = 0u;
+    CHECK(nve_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
+    words[f.word] = wb << f.shift;
+  };
+
+  // Absent selection (default zeros).
   const ChartRowData d1 = table.at(1u);
   CHECK(d1.spec == 10u && d1.palette == 20u);
   CHECK(d1.title == "Frame Budget" && d1.aria_label == "Latency chart");
+  CHECK(!d1.selected.has_value());
+
+  // Present selection including boundary values (0, 0) and (3, UINT16_MAX).
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 0u);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 0u);
+  CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{0u, 0u}));
+
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 3u);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, UINT16_MAX);
+  CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{3u, UINT16_MAX}));
+
+  // Partial selection (only group set, or only item set) must decode to nullopt.
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 2u);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  CHECK(!table.at(1u).selected.has_value());
+
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, std::nullopt);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 4u);
+  CHECK(!table.at(1u).selected.has_value());
+
+  // Cleared back to absent.
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, std::nullopt);
+  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  CHECK(!table.at(1u).selected.has_value());
 }
 
 }  // namespace

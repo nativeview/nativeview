@@ -199,12 +199,31 @@ inline constexpr ChartPalette kDefaultLightPalette{
   return pal;
 }
 
+/// Identifies one selectable chart element: `(group_idx, item_idx)` for treemaps or `(row, col)`
+/// for heatmaps.
+struct ChartSelection {
+  uint16_t group_idx = 0u;
+  uint16_t item_idx = 0u;
+  friend constexpr bool operator==(const ChartSelection&, const ChartSelection&) noexcept = default;
+};
+
+/// Combines optional `selected_group` and `selected_item` row fields into a `ChartSelection` when
+/// both are present and within `uint16_t` range.
+[[nodiscard]] constexpr std::optional<ChartSelection> decode_chart_selection_opt(
+    std::optional<uint32_t> group_idx, std::optional<uint32_t> item_idx) noexcept {
+  if (!group_idx || !item_idx || *group_idx > UINT16_MAX || *item_idx > UINT16_MAX) {
+    return std::nullopt;
+  }
+  return ChartSelection{static_cast<uint16_t>(*group_idx), static_cast<uint16_t>(*item_idx)};
+}
+
 /// Decoded `nve.chart` sparse row (`title` and `aria_label` borrow from the scene text slab).
 struct ChartRowData {
   uint32_t spec = 0u;
   uint32_t palette = 0u;
   std::string_view title{};
   std::string_view aria_label{};
+  std::optional<ChartSelection> selected;
   friend bool operator==(const ChartRowData&, const ChartRowData&) = default;
 };
 
@@ -224,6 +243,8 @@ class ChartTable {
         r.bits(NVE_TABLE_CHART_PALETTE),
         r.str(NVE_TABLE_CHART_TITLE, *scene_),
         r.str(NVE_TABLE_CHART_ARIA_LABEL, *scene_),
+        decode_chart_selection_opt(r.opt_u32(NVE_TABLE_CHART_SELECTED_GROUP),
+                                   r.opt_u32(NVE_TABLE_CHART_SELECTED_ITEM)),
     };
   }
 

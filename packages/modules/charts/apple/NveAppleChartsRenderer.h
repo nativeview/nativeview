@@ -3,6 +3,7 @@
 #include <nve/charts/chart_render_layout.hpp>
 
 #import <CoreGraphics/CoreGraphics.h>
+#include <optional>
 #include <vector>
 
 namespace nve::charts::apple {
@@ -24,6 +25,7 @@ struct ChartRenderScratch {
 /// Paints an already-decoded `ChartSpecModelView` into `bounds` of `ctx` using `scratch`.
 bool render_chart_model(CGContextRef _Nullable ctx, CGRect bounds, const ChartSpecModelView &spec,
                         const ChartPalette &palette, ChartRenderScratch &scratch,
-                        CGFloat corner_radius = 0.0) noexcept;
+                        CGFloat corner_radius = 0.0,
+                        std::optional<ChartSelection> selected = std::nullopt) noexcept;
 
 }  // namespace nve::charts::apple
