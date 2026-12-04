@@ -356,22 +356,30 @@ pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
 }
 
 /// Looks up a `Clone` context of type `T` walking up from the current scope.
+///
+/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
 #[inline]
 pub fn try_use_context<T: Clone + 'static>() -> Option<T> {
-    with_runtime(|rt| {
+    crate::runtime::try_with_runtime(|rt| {
         let sid = rt.current_scope.get();
         let rc = rt.core.borrow().scopes.find_context::<T>(sid)?;
         Some((*rc).clone())
     })
+    .ok()
+    .flatten()
 }
 
 /// Borrows a context of type `T` from the nearest ancestor scope without requiring `T: Clone`.
+///
+/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
 #[inline]
 pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
-    let rc = with_runtime(|rt| {
+    let rc = crate::runtime::try_with_runtime(|rt| {
         let sid = rt.current_scope.get();
         rt.core.borrow().scopes.find_context::<T>(sid)
-    })?;
+    })
+    .ok()
+    .flatten()?;
     Some(f(&rc))
 }
 

@@ -5,18 +5,15 @@
 mod common;
 
 use common::UiHarness;
-use dioxus_core::Element;
-use dioxus_core_macro::component;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_abi::{InteractionEvent, NodeId};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::rsx;
-use nativeview_text_input::TextInput;
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_tables::LayoutDirection;
+use nativeview_text_input::TextInput;
 use nativeview_ui::{
     encode_form_draft, Button, Checkbox, CheckboxState, Form, FormController, FormDraftStorage,
     ListOption, MemoryFormDraftStorage, RadioGroup, RangeSlider, Slider, Theme, ThemeProvider,
 };
+use nativeview_view::{component, view, Text, View};
 
 fn text_input_rows_under(h: &UiHarness, root: NodeId) -> usize {
     let store = h.surface.store();
@@ -30,36 +27,45 @@ fn text_input_rows_under(h: &UiHarness, root: NodeId) -> usize {
 }
 
 #[component]
-fn CheckboxFormApp() -> Element {
-    let mut state = use_signal(|| CheckboxState::Indeterminate);
+fn CheckboxFormApp() -> impl View {
+    let state = LocalSignal::new(CheckboxState::Indeterminate);
     // A restored `<Form persist_key>` draft where "agree" was checked.
-    let ctrl: Signal<FormController> = use_signal(|| {
+    let ctrl: LocalSignal<FormController> = LocalSignal::new({
         let mut storage = MemoryFormDraftStorage::new();
-        let fields = [("agree".to_owned(), "yes".to_owned())].into_iter().collect();
+        let fields = [("agree".to_owned(), "yes".to_owned())]
+            .into_iter()
+            .collect();
         let bytes = encode_form_draft(&fields).expect("encode draft");
         storage.save_draft("cb-form", &bytes).expect("save draft");
         let mut c = FormController::with_persistence("cb-form", storage);
         assert!(c.restore_draft());
         c
     });
-    let draft = ctrl.read().text_value("agree");
-    let submitted = ctrl.read().field_values().get("agree").cloned().unwrap_or_else(|| "<omitted>".into());
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Form {
-                test_id: "form",
-                controller: Some(ctrl),
-                Checkbox {
+
+    let draft_txt = Text(move || ctrl.with(|c| c.text_value("agree"))).test_id("draft");
+    let submitted_txt = Text(move || {
+        ctrl.with(|c| {
+            c.field_values()
+                .get("agree")
+                .cloned()
+                .unwrap_or_else(|| "<omitted>".into())
+        })
+    })
+    .test_id("submitted");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Form(test_id: "form", controller: ctrl) {
+                {draft_txt}
+                {submitted_txt}
+                Checkbox(
                     test_id: "cb",
                     name: "agree",
                     value: "yes",
-                    checked: state(),
+                    checked: state,
                     label: "Agree",
                     on_change: move |v: bool| state.set(v.into()),
-                }
-                text { test_id: "draft", "{draft}" }
-                text { test_id: "submitted", "{submitted}" }
+                )
             }
         }
     }
@@ -70,18 +76,26 @@ fn CheckboxFormApp() -> Element {
 /// the submission while a checked one submits its `value`.
 #[test]
 fn checkbox_restores_draft_through_on_change_and_submits_natively() {
-    let mut h = UiHarness::new(CheckboxFormApp);
+    let mut h = UiHarness::new(|| CheckboxFormApp::builder().build());
     h.render();
     let cb = h.find("cb");
     assert_eq!(h.raw_str(cb, "accessibilityRole"), Some("checkbox"));
-    assert_eq!(h.raw_str(cb, "ariaChecked"), Some("true"), "restored draft applied via on_change");
+    assert_eq!(
+        h.raw_str(cb, "ariaChecked"),
+        Some("true"),
+        "restored draft applied via on_change"
+    );
     assert_eq!(h.text_of("draft"), "yes");
     assert_eq!(h.text_of("submitted"), "yes");
 
     h.press("cb");
     assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("false"));
     assert_eq!(h.text_of("draft"), "", "prop change writes through");
-    assert_eq!(h.text_of("submitted"), "<omitted>", "unchecked is omitted like HTML");
+    assert_eq!(
+        h.text_of("submitted"),
+        "<omitted>",
+        "unchecked is omitted like HTML"
+    );
 
     h.keydown("cb", " ", false);
     assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("true"));
@@ -99,42 +113,52 @@ fn checkbox_restores_draft_through_on_change_and_submits_natively() {
 
 #[test]
 fn indeterminate_checkbox_activates_to_checked() {
-    assert_eq!(CheckboxState::Indeterminate.toggled(), CheckboxState::Checked);
+    assert_eq!(
+        CheckboxState::Indeterminate.toggled(),
+        CheckboxState::Checked
+    );
 }
 
 #[test]
 fn checkbox_state_transitions_are_total() {
     assert_eq!(CheckboxState::Unchecked.toggled(), CheckboxState::Checked);
-    assert_eq!(CheckboxState::Indeterminate.toggled(), CheckboxState::Checked);
+    assert_eq!(
+        CheckboxState::Indeterminate.toggled(),
+        CheckboxState::Checked
+    );
     assert_eq!(CheckboxState::Checked.toggled(), CheckboxState::Unchecked);
     assert_eq!(CheckboxState::from(true), CheckboxState::Checked);
     assert_eq!(CheckboxState::Indeterminate.as_aria_str(), "mixed");
 }
 
 #[component]
-fn RadioApp() -> Element {
-    let mut sel = use_signal(|| Option::<String>::None);
-    let mut reversed = use_signal(|| false);
-    let mut options = vec![
-        ListOption::new("skia", "Skia"),
-        ListOption::new("web", "Web").disabled(true),
-        ListOption::new("headless", "Headless"),
-    ];
-    if reversed() {
-        options.reverse();
-    }
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            RadioGroup {
+fn RadioApp() -> impl View {
+    let sel = LocalSignal::new(Option::<String>::None);
+    let reversed = Signal::new(false);
+
+    let val_txt = Text(move || sel.get().unwrap_or_default()).test_id("rg-value");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            {val_txt}
+            RadioGroup(
                 test_id: "r",
                 label: "Backend",
-                options,
-                value: sel(),
+                options: move || {
+                    let mut opts = vec![
+                        ListOption::new("skia", "Skia"),
+                        ListOption::new("web", "Web").disabled(true),
+                        ListOption::new("headless", "Headless"),
+                    ];
+                    if reversed.get() {
+                        opts.reverse();
+                    }
+                    opts
+                },
+                value: move || sel.get(),
                 on_change: move |v: String| sel.set(Some(v)),
-            }
-            text { test_id: "rg-value", "{sel().unwrap_or_default()}" }
-            Button { test_id: "flip", on_press: move |_| reversed.toggle(), "flip" }
+            )
+            Button(test_id: "flip", on_press: move |()| reversed.update(|v| *v = !*v)) { "flip" }
         }
     }
 }
@@ -145,10 +169,16 @@ fn tab_indexes(h: &UiHarness) -> [Option<String>; 3] {
 
 #[test]
 fn radio_group_roving_tabindex_wraps_skips_disabled_and_follows_reorder() {
-    let mut h = UiHarness::new(RadioApp);
-    assert_eq!(h.raw_str(h.find("r"), "accessibilityRole"), Some("radiogroup"));
+    let mut h = UiHarness::new(|| RadioApp::builder().build());
+    assert_eq!(
+        h.raw_str(h.find("r"), "accessibilityRole"),
+        Some("radiogroup")
+    );
     assert_eq!(h.raw_str(h.find("r-web"), "ariaDisabled"), Some("true"));
-    assert_eq!(h.raw_str(h.find("r-skia"), "accessibilityRole"), Some("radio"));
+    assert_eq!(
+        h.raw_str(h.find("r-skia"), "accessibilityRole"),
+        Some("radio")
+    );
     // Nothing checked: first enabled item is the single tab stop.
     let s = |v: &str| Some(v.to_owned());
     assert_eq!(tab_indexes(&h), [s("0"), s("-1"), s("-1")]);
@@ -181,34 +211,40 @@ fn radio_group_roving_tabindex_wraps_skips_disabled_and_follows_reorder() {
     h.keydown("r-skia", "Home", false);
     assert_eq!(h.text_of("rg-value"), "headless");
     h.keydown("r-headless", "ArrowDown", false);
-    assert_eq!(h.text_of("rg-value"), "skia", "reversed order skips disabled web");
+    assert_eq!(
+        h.text_of("rg-value"),
+        "skia",
+        "reversed order skips disabled web"
+    );
 }
 
 #[component]
-fn SliderApp() -> Element {
-    let mut v = use_signal(|| 0.0_f64);
-    let mut rtl = use_signal(|| 50.0_f64);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Slider {
+fn SliderApp() -> impl View {
+    let v = Signal::new(0.0_f64);
+    let rtl = Signal::new(50.0_f64);
+    let vol_out = Text(move || v.get().to_string()).test_id("vol-out");
+    let rtl_out = Text(move || rtl.get().to_string()).test_id("rtl-out");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            {vol_out}
+            {rtl_out}
+            Slider(
                 test_id: "vol",
                 label: "Volume",
-                value: v(),
+                value: v,
                 min: 0.0,
                 max: 10.0,
                 step: 3.0,
-                page_steps: 2,
+                page_steps: 2i32,
                 on_change: move |x: f64| v.set(x),
-            }
-            text { test_id: "vol-out", "{v()}" }
-            Slider {
+            )
+            Slider(
                 test_id: "rtl",
-                value: rtl(),
-                direction: Some(LayoutDirection::Rtl),
+                value: rtl,
+                direction: LayoutDirection::Rtl,
                 on_change: move |x: f64| rtl.set(x),
-            }
-            text { test_id: "rtl-out", "{rtl()}" }
+            )
         }
     }
 }
@@ -218,10 +254,14 @@ fn SliderApp() -> Element {
 /// arrive as a target-only `setnumericvalue` custom event.
 #[test]
 fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
-    let mut h = UiHarness::new(SliderApp);
+    let mut h = UiHarness::new(|| SliderApp::builder().build());
     let thumb = h.find("vol-track");
     assert_eq!(h.raw_str(thumb, "accessibilityRole"), Some("slider"));
-    assert_eq!(h.raw_str(h.find("vol-thumb"), "accessibilityRole"), None, "thumb is visual only");
+    assert_eq!(
+        h.raw_str(h.find("vol-thumb"), "accessibilityRole"),
+        None,
+        "thumb is visual only"
+    );
     assert_eq!(h.raw_str(thumb, "ariaValueMin"), Some("0"));
     assert_eq!(h.raw_str(thumb, "ariaValueMax"), Some("10"));
     assert_eq!(h.raw_str(thumb, "ariaValueNow"), Some("0"));
@@ -276,29 +316,39 @@ fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
 }
 
 #[component]
-fn RangeApp() -> Element {
-    let mut range = use_signal(|| (50.0_f64, 50.0_f64));
-    let (lo, hi) = range();
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            RangeSlider {
+fn RangeApp() -> impl View {
+    let range = LocalSignal::new((50.0_f64, 50.0_f64));
+    let out = Text(move || {
+        let (lo, hi) = range.get();
+        format!("{lo}-{hi}")
+    })
+    .test_id("price-out");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            {out}
+            RangeSlider(
                 test_id: "price",
-                low: lo,
-                high: hi,
+                low: move || range.get().0,
+                high: move || range.get().1,
                 step: 10.0,
                 on_change: move |r: (f64, f64)| range.set(r),
-            }
-            text { test_id: "price-out", "{lo}-{hi}" }
+            )
         }
     }
 }
 
 #[test]
 fn range_slider_resolves_stacked_thumbs_and_keeps_order() {
-    let mut h = UiHarness::new(RangeApp);
-    assert_eq!(h.raw_str(h.find("price-low"), "accessibilityRole"), Some("slider"));
-    assert_eq!(h.raw_str(h.find("price-high"), "accessibilityRole"), Some("slider"));
+    let mut h = UiHarness::new(|| RangeApp::builder().build());
+    assert_eq!(
+        h.raw_str(h.find("price-low"), "accessibilityRole"),
+        Some("slider")
+    );
+    assert_eq!(
+        h.raw_str(h.find("price-high"), "accessibilityRole"),
+        Some("slider")
+    );
     assert_eq!(text_input_rows_under(&h, h.find("price")), 0);
 
     let down = InteractionEvent::PointerDown;
@@ -310,12 +360,19 @@ fn range_slider_resolves_stacked_thumbs_and_keeps_order() {
     // The grabbed thumb stays locked while dragging across the other thumb.
     h.pointer_event_norm("price-track", mv, 0.0, 0.0, 0.2, 0.5, 1, true);
     let out = h.text_of("price-out");
-    assert!(out == "20-50" || out == "50-50", "high thumb must not cross low: {out}");
+    assert!(
+        out == "20-50" || out == "50-50",
+        "high thumb must not cross low: {out}"
+    );
     h.pointer_event_norm("price-track", up, 0.0, 0.0, 0.2, 0.5, 0, true);
 
     // Keyboard: thumbs clamp against each other.
     h.keydown("price-low", "End", false);
-    let (lo, hi) = h.text_of("price-out").split_once('-').map(|(a, b)| (a.to_owned(), b.to_owned())).unwrap();
+    let (lo, hi) = h
+        .text_of("price-out")
+        .split_once('-')
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .unwrap();
     assert!(lo.parse::<f64>().unwrap() <= hi.parse::<f64>().unwrap());
     h.keydown("price-high", "Home", false);
     let out = h.text_of("price-out");

@@ -174,12 +174,15 @@ pub(crate) fn extract_param_attrs(attrs: &[Attribute]) -> syn::Result<Vec<Attrib
                 "`#[cfg]` / `#[cfg_attr]` on `#[component]` parameters is not supported",
             ));
         }
+        if attr.path().is_ident("doc") {
+            continue;
+        }
         if is_lint_attr(attr) {
             forwarded.push(attr.clone());
         } else {
             return Err(syn::Error::new_spanned(
                 attr,
-                "unsupported attribute on `#[component]` parameter; expected `#[prop(...)]` or a lint attribute (`#[allow(...)]`)",
+                "unsupported attribute on `#[component]` parameter; expected `#[prop(...)]`, doc comment, or a lint attribute (`#[allow(...)]`)",
             ));
         }
     }

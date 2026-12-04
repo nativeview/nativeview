@@ -1,23 +1,22 @@
-use nativeview_tables::TestIdExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
+use nativeview_reactive::Signal;
 use nativeview_shortcuts::{ActiveShortcuts, ShortcutBindings, Shortcuts};
 use nativeview_store::NvTable;
-use nativeview_tables::{FocusModality, LayoutDirection};
+use nativeview_tables::{FocusModality, LayoutDirection, TestIdExt};
 use nativeview_ui::{
-    use_shortcut, Dialog, FocusScope, FocusableEntry, ModFlags, Orientation, PhysicalKeyCode,
-    PlatformKeyStyle, RovingFocus, ShortcutHint, ShortcutInput, ShortcutProvider, ShortcutSpec,
-    Theme, ThemeProvider,
+    use_shortcut, Button, Dialog, FocusScope, FocusableEntry, ModFlags, NamedShortcutKey,
+    Orientation, PhysicalKeyCode, PlatformKeyStyle, RovingFocus, ShortcutHint, ShortcutInput,
+    ShortcutProvider, ShortcutSpec, Theme, ThemeProvider,
 };
+use nativeview_view::{component, view, ReactiveSurface, View};
 
 static CMD_K_HITS: AtomicUsize = AtomicUsize::new(0);
 static SLASH_HITS: AtomicUsize = AtomicUsize::new(0);
 
 #[component]
-fn ShortcutTestInner(mut dialog_open: Signal<bool>, open: bool) -> Element {
+fn ShortcutTestInner(dialog_open: Signal<bool>) -> impl View {
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
         move || {
@@ -30,20 +29,19 @@ fn ShortcutTestInner(mut dialog_open: Signal<bool>, open: bool) -> Element {
             SLASH_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
-    rsx! {
-        view {
-            ShortcutHint {
-                spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
-                test_id: "hint-cmd-k".to_owned(),
-            }
-            Dialog {
-                open,
-                keep_mounted: true,
-                test_id: "sc-modal",
-                title: "Test Modal".to_owned(),
-                on_open_change: move |next| dialog_open.set(next),
-                text { "Modal body" }
-            }
+    view! {
+        ShortcutHint(
+            spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
+            test_id: "hint-cmd-k",
+        )
+        Dialog(
+            open: dialog_open,
+            keep_mounted: true,
+            test_id: "sc-modal",
+            title: "Test Modal",
+            on_open_change: move |next: bool| dialog_open.set(next),
+        ) {
+            "Modal body"
         }
     }
 }
@@ -67,17 +65,19 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     CMD_K_HITS.store(0, Ordering::Relaxed);
     SLASH_HITS.store(0, Ordering::Relaxed);
 
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, || {
-        let dialog_open = use_signal(|| false);
-        rsx! {
-            ShortcutTestAppWithToggle { dialog_open }
-        }
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let dialog_open = Signal::new(false);
+        ShortcutTestAppWithToggle::builder()
+            .dialog_open(dialog_open)
+            .build()
     });
     let _ = surface.reconcile(FrameId(1));
 
     // 1. Verify Shortcuts table is populated on NodeStore and WebEventState syncs it synchronously!
     let store = surface.store();
-    let storage = store.table_storage(Shortcuts::slot()).expect("Shortcuts storage");
+    let storage = store
+        .table_storage(Shortcuts::slot())
+        .expect("Shortcuts storage");
     let mut total_rules = 0usize;
     for &nid in storage.owners.iter().take(storage.row_count) {
         if !nid.is_null() && store.is_live(nid) {
@@ -86,7 +86,10 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
             total_rules += view.len();
         }
     }
-    assert_eq!(total_rules, 3, "root scope should publish Cmd+K, /, and Cmd+O (closed keep_mounted dialog omitted)");
+    assert_eq!(
+        total_rules, 3,
+        "root scope should publish Cmd+K, /, and Cmd+O (closed keep_mounted dialog omitted)"
+    );
 
     let mut active_shortcuts = ActiveShortcuts::new();
     active_shortcuts.sync(store, surface.last_changes());
@@ -169,7 +172,11 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
         75,
     );
     let _ = surface.dispatch_events(batch.as_validated());
-    assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 1, "open modal must block background Cmd+K");
+    assert_eq!(
+        CMD_K_HITS.load(Ordering::Relaxed),
+        1,
+        "open modal must block background Cmd+K"
+    );
 
     // 5. The modal scope binds no Escape: an unbound Escape is a close request, which the runtime
     // delivers as the dialog's target-only `close` -> background Cmd+K works again!
@@ -184,8 +191,14 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
         27,
     );
     assert!(surface.dispatch_events(batch.as_validated()));
-    assert!(surface.take_close_request(), "unbound Escape is a close request");
-    assert!(surface.take_unconsumed_key(), "an unbound key down is unconsumed (Web default actions)");
+    assert!(
+        surface.take_close_request(),
+        "unbound Escape is a close request"
+    );
+    assert!(
+        surface.take_unconsumed_key(),
+        "an unbound key down is unconsumed (Web default actions)"
+    );
     assert!(!surface.take_unconsumed_key(), "taking resets it");
     let modal = find_by_test_id(surface.store(), "sc-modal").expect("modal dialog");
     batch.clear();
@@ -198,7 +211,10 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
         EventFlags::NO_BUBBLE,
     );
     assert!(surface.dispatch_events(batch.as_validated()));
-    assert!(!surface.take_unconsumed_key(), "a batch without key downs reports nothing unconsumed");
+    assert!(
+        !surface.take_unconsumed_key(),
+        "a batch without key downs reports nothing unconsumed"
+    );
     let _ = surface.reconcile(FrameId(3));
 
     batch.clear();
@@ -216,30 +232,26 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
 }
 
 #[component]
-fn ShortcutTestAppWithToggle(mut dialog_open: Signal<bool>) -> Element {
-    let open = *dialog_open.read();
-    rsx! {
-        ThemeProvider {
-            theme: Theme::default(),
-            ShortcutProvider {
-                platform: PlatformKeyStyle::Apple,
-                ToggleBinding { dialog_open }
-                ShortcutTestInner { dialog_open, open }
+fn ShortcutTestAppWithToggle(dialog_open: Signal<bool>) -> impl View {
+    view! {
+        ThemeProvider(theme: Theme::default()) {
+            ShortcutProvider(platform: PlatformKeyStyle::Apple) {
+                ToggleBinding(dialog_open: dialog_open)
+                ShortcutTestInner(dialog_open: dialog_open)
             }
         }
     }
 }
 
 #[component]
-fn ToggleBinding(mut dialog_open: Signal<bool>) -> Element {
+fn ToggleBinding(dialog_open: Signal<bool>) -> impl View {
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyO),
         move || {
-            let cur = *dialog_open.peek();
+            let cur = dialog_open.peek();
             dialog_open.set(!cur);
         },
     );
-    rsx! {}
 }
 
 #[test]
@@ -292,38 +304,37 @@ static BTN_PRESS_HITS: AtomicUsize = AtomicUsize::new(0);
 static ENTER_SHORTCUT_HITS: AtomicUsize = AtomicUsize::new(0);
 
 #[component]
-fn ButtonStopPropApp() -> Element {
-    rsx! {
-        ThemeProvider {
-            theme: Theme::default(),
-            ShortcutProvider {
-                platform: PlatformKeyStyle::Apple,
-                ButtonStopPropInner {}
+fn ButtonStopPropApp() -> impl View {
+    view! {
+        ThemeProvider(theme: Theme::default()) {
+            ShortcutProvider(platform: PlatformKeyStyle::Apple) {
+                ButtonStopPropInner()
             }
         }
     }
 }
 
 #[component]
-fn ButtonStopPropInner() -> Element {
+fn ButtonStopPropInner() -> impl View {
     use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, nativeview_ui::NamedShortcutKey::Enter),
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Enter),
         move || {
             ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
     use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, nativeview_ui::NamedShortcutKey::Space),
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Space),
         move || {
             ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
-    rsx! {
-        nativeview_ui::Button {
-            test_id: Some("stop-prop-btn".to_owned()),
-            on_press: move |_| {
+    view! {
+        Button(
+            test_id: "stop-prop-btn",
+            on_press: move |()| {
                 BTN_PRESS_HITS.fetch_add(1, Ordering::Relaxed);
             },
+        ) {
             "Activate"
         }
     }
@@ -335,11 +346,13 @@ fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
     BTN_PRESS_HITS.store(0, Ordering::Relaxed);
     ENTER_SHORTCUT_HITS.store(0, Ordering::Relaxed);
 
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, ButtonStopPropApp);
+    let mut surface =
+        ReactiveSurface::new(SurfaceId::ROOT, || ButtonStopPropApp::builder().build());
     let _ = surface.reconcile(FrameId(1));
 
     let btn_id = surface
-        .store().find_by_test_id("stop-prop-btn")
+        .store()
+        .find_by_test_id("stop-prop-btn")
         .expect("stop-prop-btn mounted");
 
     for (i, (key, code, kc)) in [("Enter", "Enter", 13u32), (" ", "Space", 32u32)]

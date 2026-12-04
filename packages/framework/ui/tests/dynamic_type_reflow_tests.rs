@@ -1,33 +1,25 @@
 //! End-to-end headless Dynamic Type 150%–300% & adaptive reflow verification across all `nativeview-ui`
 //! controls at Desktop (`1280×840`) and Mobile (`390×844`) viewports.
-//!
-//! Verifies:
-//! - Monotonic font-size scaling (`body(3.0) == 3.0 * body(1.0)`) via both `DioxusSurface::set_text_scale`
-//!   and `<TraitScope>` overrides.
-//! - Zero vertical text clipping (`control_rect.height >= text_rect.height`) across every control.
-//! - Zero horizontal overflow (`child.right <= viewport.width + 1.0`).
-//! - `ScaledRow` horizontal at `1.0×` and stacked vertically (`child_1.y >= child_0.y + child_0.height - 0.5`)
-//!   at `1.5×`, `2.0×`, `3.0×` (and when narrow container width triggers `stack_below_width`).
-//! - Zero pairwise sibling bounding-box overlaps inside stacked/wrapped containers.
-//! - `DioxusSurface::inherit_host_state_from` preserves `TextScale` across surface rebuilds.
 
 mod common;
 
-use nativeview_tables::TestIdExt;
 use common::UiHarness;
 use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_dioxus::elements::backend::{LayoutRect, StoreBackend, Viewport};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
-use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_i18n::{CalendarDate, LocaleId};
-use nativeview_tables::tables::{Layout, Typography as TypographyTable};
+use nativeview_interop::traits::reactive::ReactiveTraitStore;
+use nativeview_interop::traits::{TextScale, TraitOverrides, TraitStore};
+use nativeview_tables::tables::{FlexWrap, Layout, Typography as TypographyTable};
+use nativeview_tables::TestIdExt;
 use nativeview_ui::prelude::*;
+use nativeview_view::{
+    component, view, AnyView, ChildrenFn, Node, ReactiveSurface, Text, TraitProvider, TraitScope,
+    View,
+};
 
 #[component]
-fn AllControlsReflowApp() -> Element {
-    let theme = use_theme();
+fn AllControlsReflowApp() -> impl View {
     let options = vec![
         ComboboxOption::new("rust", "Rust Engine"),
         ComboboxOption::new("skia", "Skia Renderer"),
@@ -36,153 +28,147 @@ fn AllControlsReflowApp() -> Element {
         MenuItem::new("copy", "Copy Link"),
         MenuItem::new("share", "Share View"),
     ];
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            ToastProvider {
-                render_viewport: false,
-                view {
+    let scaled_label = Text("Notification Digest")
+        .test_id("dt-scaled-label")
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.body.size)
+                .line_height_ratio(theme.typography.body.line_height)
+                .color(theme.text.primary)
+        });
+    let actions_row = Node::new()
+        .test_id("dt-actions-row")
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .gap(8.0),
+        )
+        .child((
+            Button::builder()
+                .test_id("dt-btn-sm")
+                .size(ButtonSize::Sm)
+                .children(Text("Save"))
+                .build(),
+            Button::builder()
+                .test_id("dt-btn-md")
+                .size(ButtonSize::Md)
+                .children(Text("Publish Release"))
+                .build(),
+            IconButton::builder()
+                .test_id("dt-icon-btn")
+                .accessibility_label("Add")
+                .icon("+")
+                .size(ButtonSize::Md)
+                .build(),
+            Badge::builder()
+                .test_id("dt-badge")
+                .label("Active")
+                .variant(BadgeVariant::Success)
+                .build(),
+        ));
+    let disclosure_body = Text("Zero double scaling across Web and Native.").style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .font_size(theme.typography.ui.size)
+            .line_height_ratio(theme.typography.ui.line_height)
+            .color(theme.text.secondary)
+    });
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            ToastProvider(render_viewport: false) {
+                Col(
                     test_id: "dt-root",
-                    nv_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_col()
-                        .padding(12.0)
-                        .gap(12.0),
-
-                    // ScaledRow label + value showcase
-                    Card {
-                        test_id: Some("dt-scaled-card".to_owned()),
-                        ScaledRow {
-                            test_id: Some("dt-scaled-row".to_owned()),
-                            text {
-                                test_id: "dt-scaled-label",
-                                nv_style: TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .line_height_ratio(theme.typography.body.line_height)
-                                    .color(theme.text.primary),
-                                "Notification Digest"
-                            }
-                            Badge {
-                                test_id: Some("dt-scaled-badge".to_owned()),
-                                label: "Daily Summary".to_owned(),
+                    padding: 12.0,
+                    gap: 12.0,
+                    nv_style: TypedStyle::new().width_pct(100.0),
+                ) {
+                    Card(test_id: "dt-scaled-card") {
+                        ScaledRow(test_id: "dt-scaled-row") {
+                            {scaled_label}
+                            Badge(
+                                test_id: "dt-scaled-badge",
+                                label: "Daily Summary",
                                 variant: BadgeVariant::Accent,
-                            }
+                            )
                         }
                     }
-
-                    // Actions row (wrapping)
-                    view {
-                        test_id: "dt-actions-row",
-                        nv_style: TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(8.0),
-                        Button {
-                            test_id: Some("dt-btn-sm".to_owned()),
-                            size: ButtonSize::Sm,
-                            "Save"
-                        }
-                        Button {
-                            test_id: Some("dt-btn-md".to_owned()),
-                            size: ButtonSize::Md,
-                            "Publish Release"
-                        }
-                        IconButton {
-                            test_id: Some("dt-icon-btn".to_owned()),
-                            accessibility_label: "Add".to_owned(),
-                            icon: "+".to_owned(),
-                            size: ButtonSize::Md,
-                        }
-                        Badge {
-                            test_id: Some("dt-badge".to_owned()),
-                            label: "Active".to_owned(),
-                            variant: BadgeVariant::Success,
-                        }
-                    }
-
-                    // Form controls
-                    Form {
-                        test_id: Some("dt-form".to_owned()),
-                        Input {
-                            test_id: Some("dt-input".to_owned()),
-                            label: Some("Workspace Name".to_owned()),
-                            value: "Native View Engine".to_owned(),
-                            helper_text: Some("Visible to all collaborators".to_owned()),
-                        }
-                        Checkbox {
-                            test_id: Some("dt-checkbox".to_owned()),
+                    {actions_row}
+                    Form(test_id: "dt-form") {
+                        Input(
+                            test_id: "dt-input",
+                            label: "Workspace Name",
+                            value: "Native View Engine",
+                            helper_text: "Visible to all collaborators",
+                        )
+                        Checkbox(
+                            test_id: "dt-checkbox",
+                            checked: CheckboxState::Checked,
+                            label: "Accept accessibility guidelines",
+                        )
+                        Switch(
+                            test_id: "dt-switch",
                             checked: true,
-                            label: Some("Accept accessibility guidelines".to_owned()),
-                        }
-                        Switch {
-                            test_id: Some("dt-switch".to_owned()),
-                            checked: true,
-                            label: Some("Enable high-readability reflow".to_owned()),
-                        }
+                            label: "Enable high-readability reflow",
+                        )
                     }
-
-                    // Tabs
-                    TabsRoot {
-                        default_value: "one".to_owned(),
-                        test_id: Some("dt-tabs".to_owned()),
-                        TabList {
-                            test_id: Some("dt-tablist".to_owned()),
-                            TabTrigger { value: "one".to_owned(), test_id: Some("dt-tab-1".to_owned()), "Overview" }
-                            TabTrigger { value: "two".to_owned(), test_id: Some("dt-tab-2".to_owned()), "Metrics" }
-                            TabTrigger { value: "three".to_owned(), test_id: Some("dt-tab-3".to_owned()), "Settings" }
+                    TabsRoot(default_value: "one", test_id: "dt-tabs") {
+                        TabList(test_id: "dt-tablist") {
+                            TabTrigger(value: "one", test_id: "dt-tab-1") { "Overview" }
+                            TabTrigger(value: "two", test_id: "dt-tab-2") { "Metrics" }
+                            TabTrigger(value: "three", test_id: "dt-tab-3") { "Settings" }
                         }
-                        TabPanel {
-                            value: "one".to_owned(),
-                            test_id: Some("dt-tabpanel".to_owned()),
-                            text {
-                                test_id: "dt-body-sample",
-                                nv_style: TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .line_height_ratio(theme.typography.body.line_height)
-                                    .color(theme.text.primary),
-                                "Readable body prose scales linearly from 100% to 300%."
-                            }
-                        }
+                        TabPanel(
+                            value: "one",
+                            test_id: "dt-tabpanel",
+                            children: ChildrenFn::new(move || {
+                                Text("Readable body prose scales linearly from 100% to 300%.")
+                                    .test_id("dt-body-sample")
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.body.size)
+                                            .line_height_ratio(theme.typography.body.line_height)
+                                            .color(theme.text.primary)
+                                    })
+                            }),
+                        )
                     }
-
-                    // Combobox, DatePicker, Disclosure, Popover, DropdownMenu
-                    Combobox {
-                        test_id: Some("dt-combobox".to_owned()),
-                        label: Some("Renderer".to_owned()),
+                    Combobox(
+                        test_id: "dt-combobox",
+                        label: "Renderer",
                         options: options,
                         selected: vec!["rust".to_owned()],
-                    }
-                    DatePicker {
-                        test_id: Some("dt-datepicker".to_owned()),
-                        label: Some("Release Date".to_owned()),
+                    )
+                    DatePicker(
+                        test_id: "dt-datepicker",
+                        label: "Release Date",
                         value: CalendarDate::new(2026, 11, 25).ok(),
                         locale: LocaleId::en_us(),
-                    }
-                    Disclosure {
-                        test_id: Some("dt-disclosure".to_owned()),
-                        summary: "Advanced typography diagnostics".to_owned(),
+                    )
+                    Disclosure(
+                        test_id: "dt-disclosure",
+                        summary: "Advanced typography diagnostics",
                         default_open: true,
-                        text {
-                            nv_style: TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .line_height_ratio(theme.typography.ui.line_height)
-                                .color(theme.text.secondary),
-                            "Zero double scaling across Web and Native."
-                        }
+                    ) {
+                        {disclosure_body}
                     }
-                    Popover {
-                        test_id: Some("dt-popover".to_owned()),
+                    Popover(
+                        test_id: "dt-popover",
                         open: false,
-                        trigger_label: "Quick Actions".to_owned(),
-                        text { "Popover body" }
+                        trigger_label: "Quick Actions",
+                    ) {
+                        "Popover body"
                     }
-                    DropdownMenu {
-                        test_id: Some("dt-dropdown".to_owned()),
+                    DropdownMenu(
+                        test_id: "dt-dropdown",
                         open: false,
-                        trigger_label: "More Options".to_owned(),
+                        trigger_label: "More Options",
                         items: menu_items,
-                    }
+                    )
                 }
             }
         }
@@ -236,15 +222,36 @@ fn assert_no_sibling_overlaps(h: &UiHarness, container_tid: &str, context: &str)
 #[test]
 fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
     let viewports = [
-        ("desktop-1280x840", Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 }),
-        ("mobile-390x844", Viewport { width: 390.0, height: 844.0, scale_factor: 1.0 }),
-        ("wcag-320x640", Viewport { width: 320.0, height: 640.0, scale_factor: 1.0 }),
+        (
+            "desktop-1280x840",
+            Viewport {
+                width: 1280.0,
+                height: 840.0,
+                scale_factor: 1.0,
+            },
+        ),
+        (
+            "mobile-390x844",
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                scale_factor: 1.0,
+            },
+        ),
+        (
+            "wcag-320x640",
+            Viewport {
+                width: 320.0,
+                height: 640.0,
+                scale_factor: 1.0,
+            },
+        ),
     ];
     let scales = [1.0_f32, 1.5, 2.0, 3.0];
 
     for (vp_name, vp) in viewports {
-        let mut h = UiHarness::new(AllControlsReflowApp);
-        let traits = h.surface.traits().clone();
+        let mut h = UiHarness::new(|| AllControlsReflowApp::builder().build());
+        let traits = h.traits.clone();
         h.surface.in_root_scope(|| {
             let _ = traits.update_viewport(vp.width, vp.height);
         });
@@ -256,7 +263,7 @@ fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
 
         for scale in scales {
             let ctx = format!("{vp_name}@{scale}x");
-            h.surface.set_text_scale(scale);
+            h.set_text_scale(scale);
             h.render();
 
             // 1. Body font scales strictly linearly with `scale`.
@@ -320,8 +327,14 @@ fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
 
             // 3. ScaledRow is horizontal at 1.0x when children fit (desktop/mobile >= 390px) and
             // vertically stacked at >= 1.5x; at ultra-narrow 320px flex-wrap may wrap to avoid overflow.
-            let lbl = h.backend.layout_of(h.find("dt-scaled-label")).expect("label rect");
-            let bdg = h.backend.layout_of(h.find("dt-scaled-badge")).expect("badge rect");
+            let lbl = h
+                .backend
+                .layout_of(h.find("dt-scaled-label"))
+                .expect("label rect");
+            let bdg = h
+                .backend
+                .layout_of(h.find("dt-scaled-badge"))
+                .expect("badge rect");
             if scale < 1.5 && vp.width >= 390.0 {
                 assert!(
                     (lbl.y - bdg.y).abs() < lbl.height.max(bdg.height),
@@ -351,40 +364,34 @@ fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
 #[test]
 fn trait_scope_text_scale_override_and_surface_inheritance() {
     #[component]
-    fn ScopedScaleApp() -> Element {
-        let root_theme = use_theme();
-        rsx! {
-            ThemeProvider {
-                theme: Theme::DARK,
-                view {
-                    test_id: "root-box",
-                    text {
-                        test_id: "root-text",
-                        nv_style: TypedStyle::new().font_size(root_theme.typography.body.size),
-                        "Root"
-                    }
-                    TraitScope {
-                        overrides: TraitOverrides::single::<TextScale>(2.0),
-                        ScopedChild {}
-                    }
+    fn ScopedChild() -> impl View {
+        Text("Scoped").test_id("scoped-text").style(move || {
+            let theme = use_theme();
+            TypedStyle::new().font_size(theme.typography.body.size)
+        })
+    }
+
+    #[component]
+    fn ScopedScaleApp() -> impl View {
+        let root_text = Text("Root").test_id("root-text").style(move || {
+            let theme = use_theme();
+            TypedStyle::new().font_size(theme.typography.body.size)
+        });
+        let scoped = TraitScope::new(
+            TraitOverrides::single::<TextScale>(2.0),
+            ScopedChild::builder().build(),
+        );
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                Col(test_id: "root-box") {
+                    {root_text}
+                    {scoped}
                 }
             }
         }
     }
 
-    #[component]
-    fn ScopedChild() -> Element {
-        let theme = use_theme();
-        rsx! {
-            text {
-                test_id: "scoped-text",
-                nv_style: TypedStyle::new().font_size(theme.typography.body.size),
-                "Scoped"
-            }
-        }
-    }
-
-    let h = UiHarness::new(ScopedScaleApp);
+    let h = UiHarness::new(|| ScopedScaleApp::builder().build());
     let root_fs = h
         .surface
         .store()
@@ -400,22 +407,29 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
     assert!((root_fs - 15.0).abs() < 1e-3);
     assert!((scoped_fs - 30.0).abs() < 1e-3);
 
-    // DioxusSurface::inherit_host_state_from preserves live TextScale across rebuilds.
-    let mut prev = DioxusSurface::new(SurfaceId::ROOT, ScopedScaleApp);
-    assert!(prev.set_text_scale(2.5));
-    let mut next = DioxusSurface::new(SurfaceId::ROOT, ScopedScaleApp);
-    next.inherit_host_state_from(&prev);
+    // Preserving `TraitStore` across surface rebuilds inherits live `TextScale`.
+    let mut prev_store = TraitStore::new();
+    prev_store.set::<TextScale>(2.5);
+    let next_traits = ReactiveTraitStore::new_root(prev_store);
+    let mut next = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(next_traits, ScopedScaleApp::builder().build())
+    });
     let mut backend = HeadlessBackend::new();
     next.commit_to(FrameId(1), &mut backend).expect("commit next");
     let store = next.store();
-    let root_text_id = next.store().find_by_test_id("root-text");
+    let root_text_id = store.find_by_test_id("root-text");
     let inherited_fs = store
         .try_row::<TypographyTable>(root_text_id.expect("root-text node"))
         .expect("inherited style")
         .font_size();
-    assert!((inherited_fs - 37.5).abs() < 1e-3, "expected 15 * 2.5 = 37.5, got {inherited_fs}");
-    // Ensure root node layout exists.
-    assert!(store.try_row::<Layout>(NodeId::ROOT).is_none() || backend.layout_of(root_text_id.unwrap()).is_some());
+    assert!(
+        (inherited_fs - 37.5).abs() < 1e-3,
+        "expected 15 * 2.5 = 37.5, got {inherited_fs}"
+    );
+    assert!(
+        store.try_row::<Layout>(NodeId::ROOT).is_none()
+            || backend.layout_of(root_text_id.unwrap()).is_some()
+    );
 }
 
 #[test]
@@ -423,65 +437,66 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
     use std::cell::Cell;
 
     thread_local! {
-        static SCALED_ROW_RENDERS: Cell<usize> = const { Cell::new(0) };
+        static SCALED_ROW_STYLE_EVALS: Cell<usize> = const { Cell::new(0) };
     }
 
     #[component]
-    fn ScopedOverrideChild(tid: String) -> Element {
-        let theme = use_theme();
-        rsx! {
-            text {
-                test_id: "{tid}",
-                nv_style: TypedStyle::new().font_size(theme.typography.body.size),
-                "Scaled"
-            }
-        }
+    fn ScopedOverrideChild(tid: String) -> impl View {
+        Text("Scaled").test_id(tid).style(move || {
+            let theme = use_theme();
+            TypedStyle::new().font_size(theme.typography.body.size)
+        })
     }
 
     #[component]
-    fn TrackedScaledRow() -> Element {
-        SCALED_ROW_RENDERS.with(|c| c.set(c.get() + 1));
-        rsx! {
-            ScaledRow {
-                test_id: Some("bp-scaled-row".to_owned()),
-                stack_below_width: Some(600),
-                text { test_id: "bp-lbl", "Label" }
-                text { test_id: "bp-val", "Value" }
-            }
-        }
-    }
-
-    #[component]
-    fn PrecedenceAndResizeApp() -> Element {
-        rsx! {
-            ThemeProvider {
-                theme: Theme::DARK.with_text_scale(2.0),
-                view {
-                    nv_style: TypedStyle::new().width_pct(100.0).flex_col(),
-                    ScopedOverrideChild { tid: "explicit-base".to_owned() }
-                    TraitScope {
-                        overrides: TraitOverrides::single::<TextScale>(1.5),
-                        ScopedOverrideChild { tid: "scoped-150".to_owned() }
+    fn PrecedenceAndResizeApp() -> impl View {
+        let s150 = TraitScope::new(
+            TraitOverrides::single::<TextScale>(1.5),
+            ScopedOverrideChild::builder()
+                .tid("scoped-150".to_owned())
+                .build(),
+        );
+        let s100 = TraitScope::new(
+            TraitOverrides::single::<TextScale>(1.0),
+            ScopedOverrideChild::builder()
+                .tid("scoped-100".to_owned())
+                .build(),
+        );
+        view! {
+            ThemeProvider(theme: Theme::DARK.with_text_scale(2.0)) {
+                Col(nv_style: TypedStyle::new().width_pct(100.0)) {
+                    {s150}
+                    {s100}
+                    ScopedOverrideChild(tid: "explicit-base".to_owned())
+                    ScaledRow(
+                        test_id: "bp-scaled-row",
+                        stack_below_width: 600u16,
+                        nv_style: move || {
+                            SCALED_ROW_STYLE_EVALS.with(|c| c.set(c.get() + 1));
+                            TypedStyle::new()
+                        },
+                    ) {
+                        {Text("Label").test_id("bp-lbl")}
+                        {Text("Value").test_id("bp-val")}
                     }
-                    TraitScope {
-                        overrides: TraitOverrides::single::<TextScale>(1.0),
-                        ScopedOverrideChild { tid: "scoped-100".to_owned() }
-                    }
-                    TrackedScaledRow {}
                 }
             }
         }
     }
 
-    SCALED_ROW_RENDERS.with(|c| c.set(0));
-    let mut h = UiHarness::new(PrecedenceAndResizeApp);
-    let traits = h.surface.traits().clone();
+    SCALED_ROW_STYLE_EVALS.with(|c| c.set(0));
+    let mut h = UiHarness::new(|| PrecedenceAndResizeApp::builder().build());
+    let traits = h.traits.clone();
     h.surface.in_root_scope(|| {
         let _ = traits.update_viewport(1280.0, 840.0);
     });
     h.backend.set_viewport(
         SurfaceId::ROOT,
-        Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 },
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
     );
     h.render();
 
@@ -492,12 +507,21 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
             .expect("text style")
             .font_size()
     };
-    assert!((fs_of(&h, "explicit-base") - 30.0).abs() < 1e-3, "explicit 2.0x preserved at default 1.0 trait");
-    assert!((fs_of(&h, "scoped-150") - 22.5).abs() < 1e-3, "TraitScope(1.5) overrides explicit 2.0x cleanly");
-    assert!((fs_of(&h, "scoped-100") - 15.0).abs() < 1e-3, "TraitScope(1.0) overrides explicit 2.0x back to 1.0x");
+    assert!(
+        (fs_of(&h, "explicit-base") - 30.0).abs() < 1e-3,
+        "explicit 2.0x preserved at default 1.0 trait"
+    );
+    assert!(
+        (fs_of(&h, "scoped-150") - 22.5).abs() < 1e-3,
+        "TraitScope(1.5) overrides explicit 2.0x cleanly"
+    );
+    assert!(
+        (fs_of(&h, "scoped-100") - 15.0).abs() < 1e-3,
+        "TraitScope(1.0) overrides explicit 2.0x back to 1.0x"
+    );
 
-    let renders_at_1280 = SCALED_ROW_RENDERS.with(Cell::get);
-    // 1px viewport resizes inside Expanded (>= 1024px) must NOT re-render ScaledRow.
+    let evals_at_1280 = SCALED_ROW_STYLE_EVALS.with(Cell::get);
+    // 1px viewport resizes inside Expanded (>= 1024px) must NOT re-evaluate ScaledRow.
     h.surface.in_root_scope(|| {
         let _ = traits.update_viewport(1279.0, 840.0);
     });
@@ -507,8 +531,8 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
     });
     h.render();
     assert_eq!(
-        SCALED_ROW_RENDERS.with(Cell::get),
-        renders_at_1280,
+        SCALED_ROW_STYLE_EVALS.with(Cell::get),
+        evals_at_1280,
         "ScaledRow must not subscribe to continuous 1px ContainerSize resizes"
     );
 }
@@ -516,8 +540,131 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
 #[test]
 fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
     #[component]
-    fn OpenOverlaysApp() -> Element {
-        let theme = use_theme();
+    fn ThrowingReflowProbe() -> impl View {
+        throw_ui_error("synthetic error boundary reflow probe");
+        AnyView::empty()
+    }
+
+    #[component]
+    fn OpenOverlaysInner(options: Vec<ComboboxOption>, menu_items: Vec<MenuItem>) -> impl View {
+        let toast = use_toast();
+        toast.push(
+            ToastOptions::new("Dynamic Type Reflow Active")
+                .with_description(
+                    "Toast viewport clamps cleanly inside 320px and 390px viewports.",
+                )
+                .with_variant(ToastVariant::Info),
+        );
+
+        view! {
+            Col(
+                test_id: "ov-root",
+                padding: 12.0,
+                gap: 12.0,
+                nv_style: TypedStyle::new().width_pct(100.0),
+            ) {
+                Dialog(
+                    open: true,
+                    test_id: "ov-dialog",
+                    title: "Confirm Production Deployment",
+                    description: "All accessibility and reflow invariants are verified across 150%-300% Dynamic Type.",
+                    close_label: "Dismiss Dialog",
+                    children: ChildrenFn::new(|| {
+                        Text("Dialog body prose wraps inside the modal panel and scrolls cleanly when tall.")
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.body.size)
+                                    .line_height_ratio(theme.typography.body.line_height)
+                                    .color(theme.text.primary)
+                            })
+                    }),
+                )
+                Modal(
+                    open: true,
+                    test_id: "ov-modal",
+                    title: "Modal Confirmation",
+                    close_label: "Close Modal",
+                ) {
+                    "Modal content"
+                }
+                Sheet(
+                    open: true,
+                    side: SheetSide::Left,
+                    width_px: 300.0,
+                    test_id: "ov-sheet",
+                    title: "Workspace Navigation",
+                    close_label: "Close",
+                ) {
+                    "Sheet navigation body"
+                }
+                BottomSheet(
+                    open: true,
+                    initial_detent: 1usize,
+                    viewport_height: 640.0,
+                    test_id: "ov-bottom-sheet",
+                    title: "Inspector Detent Sheet",
+                    children: ChildrenFn::new(|| {
+                        Text("Scrollable bottom-sheet body text.").style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.body.size)
+                                .line_height_ratio(theme.typography.body.line_height)
+                                .color(theme.text.primary)
+                        })
+                    }),
+                )
+                Popover(
+                    open: true,
+                    test_id: "ov-popover",
+                    trigger_label: "Popover Trigger",
+                ) {
+                    "Popover panel content wraps without horizontal overflow."
+                }
+                DropdownMenu(
+                    open: true,
+                    test_id: "ov-dropdown",
+                    trigger_label: "Menu Trigger",
+                    items: menu_items,
+                )
+                Tooltip(
+                    open: true,
+                    test_id: "ov-tooltip",
+                    content: "Helpful tooltip copy explaining keyboard navigation and Dynamic Type scaling.",
+                ) {
+                    Button(test_id: "ov-tooltip-btn") { "Hover target" }
+                }
+                Combobox(
+                    test_id: "ov-combobox",
+                    label: "Renderers",
+                    options: options,
+                    multi: true,
+                    selected: vec!["rust".to_owned(), "skia".to_owned()],
+                )
+                DatePicker(
+                    test_id: "ov-datepicker",
+                    label: "Ship Date",
+                    value: CalendarDate::new(2026, 11, 25).ok(),
+                    open: true,
+                    locale: LocaleId::en_us(),
+                )
+                DateRangePicker(
+                    test_id: "ov-daterange",
+                    label: "Sprint Window",
+                    open: true,
+                    locale: LocaleId::en_us(),
+                )
+                UiErrorBoundary(
+                    test_id: "ov-error-boundary",
+                    title: "Preview Error Recovery",
+                    children: ChildrenFn::new(|| ThrowingReflowProbe::builder().build()),
+                )
+            }
+        }
+    }
+
+    #[component]
+    fn OpenOverlaysApp() -> impl View {
         let options = vec![
             ComboboxOption::new("rust", "Rust Rendering Engine"),
             ComboboxOption::new("skia", "Skia GPU Pipeline"),
@@ -528,164 +675,46 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
             MenuItem::new("share", "Share Snapshot"),
             MenuItem::new("delete", "Delete Workspace").destructive(true),
         ];
-        rsx! {
-            ThemeProvider {
-                theme: Theme::LIGHT,
-                ToastProvider {
-                    render_viewport: true,
-                    test_id: Some("ov-toast-viewport".to_owned()),
-                    OpenOverlaysInner {
-                        theme,
-                        options,
-                        menu_items,
-                    }
-                }
-            }
-        }
-    }
-
-    #[component]
-    fn ThrowingReflowProbe() -> Element {
-        Err(nativeview_ui::ui_error("synthetic error boundary reflow probe").into())
-    }
-
-    #[component]
-    fn OpenOverlaysInner(
-        theme: Theme,
-        options: Vec<ComboboxOption>,
-        menu_items: Vec<MenuItem>,
-    ) -> Element {
-        let mut toast = use_toast();
-        let mut seeded = use_signal(|| false);
-        if !*seeded.peek() {
-            seeded.set(true);
-            toast.push(
-                ToastOptions::new("Dynamic Type Reflow Active")
-                    .with_description("Toast viewport clamps cleanly inside 320px and 390px viewports.")
-                    .with_variant(ToastVariant::Info),
-            );
-        }
-
-        rsx! {
-            view {
-                test_id: "ov-root",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_col()
-                    .padding(12.0)
-                    .gap(12.0),
-
-                // Open Dialog & Modal
-                Dialog {
-                    open: true,
-                    test_id: Some("ov-dialog".to_owned()),
-                    title: Some("Confirm Production Deployment".to_owned()),
-                    description: Some("All accessibility and reflow invariants are verified across 150%-300% Dynamic Type.".to_owned()),
-                    close_label: Some("Dismiss Dialog".to_owned()),
-                    text {
-                        nv_style: TypedStyle::new()
-                            .font_size(theme.typography.body.size)
-                            .line_height_ratio(theme.typography.body.line_height)
-                            .color(theme.text.primary),
-                        "Dialog body prose wraps inside the modal panel and scrolls cleanly when tall."
-                    }
-                }
-                Modal {
-                    open: true,
-                    test_id: Some("ov-modal".to_owned()),
-                    title: Some("Modal Confirmation".to_owned()),
-                    close_label: Some("Close Modal".to_owned()),
-                    text { "Modal content" }
-                }
-
-                // Open Left Sheet & Half BottomSheet
-                Sheet {
-                    open: true,
-                    side: SheetSide::Left,
-                    width_px: 300.0,
-                    test_id: Some("ov-sheet".to_owned()),
-                    title: Some("Workspace Navigation".to_owned()),
-                    close_label: Some("Close".to_owned()),
-                    text { "Sheet navigation body" }
-                }
-                BottomSheet {
-                    open: true,
-                    initial_detent: 1,
-                    viewport_height: 640.0,
-                    test_id: Some("ov-bottom-sheet".to_owned()),
-                    title: Some("Inspector Detent Sheet".to_owned()),
-                    text {
-                        nv_style: TypedStyle::new()
-                            .font_size(theme.typography.body.size)
-                            .line_height_ratio(theme.typography.body.line_height)
-                            .color(theme.text.primary),
-                        "Scrollable bottom-sheet body text."
-                    }
-                }
-
-                // Open Popover, DropdownMenu, Tooltip, Multi-select Combobox, DatePicker, DateRangePicker
-                Popover {
-                    open: true,
-                    test_id: Some("ov-popover".to_owned()),
-                    trigger_label: "Popover Trigger".to_owned(),
-                    text { "Popover panel content wraps without horizontal overflow." }
-                }
-                DropdownMenu {
-                    open: true,
-                    test_id: Some("ov-dropdown".to_owned()),
-                    trigger_label: "Menu Trigger".to_owned(),
-                    items: menu_items,
-                }
-                Tooltip {
-                    open: Some(true),
-                    test_id: Some("ov-tooltip".to_owned()),
-                    content: "Helpful tooltip copy explaining keyboard navigation and Dynamic Type scaling.".to_owned(),
-                    Button {
-                        test_id: Some("ov-tooltip-btn".to_owned()),
-                        "Hover target"
-                    }
-                }
-                Combobox {
-                    test_id: Some("ov-combobox".to_owned()),
-                    label: Some("Renderers".to_owned()),
-                    options: options,
-                    multi: true,
-                    selected: vec!["rust".to_owned(), "skia".to_owned()],
-                }
-                DatePicker {
-                    test_id: Some("ov-datepicker".to_owned()),
-                    label: Some("Ship Date".to_owned()),
-                    value: CalendarDate::new(2026, 11, 25).ok(),
-                    open: Some(true),
-                    locale: LocaleId::en_us(),
-                }
-                DateRangePicker {
-                    test_id: Some("ov-daterange".to_owned()),
-                    label: Some("Sprint Window".to_owned()),
-                    open: Some(true),
-                    locale: LocaleId::en_us(),
-                }
-
-                // Active ErrorBoundary fallback
-                nativeview_ui::ErrorBoundary {
-                    test_id: Some("ov-error-boundary".to_owned()),
-                    title: Some("Preview Error Recovery".to_owned()),
-                    ThrowingReflowProbe {}
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                ToastProvider(render_viewport: true, test_id: "ov-toast-viewport") {
+                    OpenOverlaysInner(options: options, menu_items: menu_items)
                 }
             }
         }
     }
 
     let viewports = [
-        ("desktop-1280x840", Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 }),
-        ("mobile-390x844", Viewport { width: 390.0, height: 844.0, scale_factor: 1.0 }),
-        ("wcag-320x640", Viewport { width: 320.0, height: 640.0, scale_factor: 1.0 }),
+        (
+            "desktop-1280x840",
+            Viewport {
+                width: 1280.0,
+                height: 840.0,
+                scale_factor: 1.0,
+            },
+        ),
+        (
+            "mobile-390x844",
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                scale_factor: 1.0,
+            },
+        ),
+        (
+            "wcag-320x640",
+            Viewport {
+                width: 320.0,
+                height: 640.0,
+                scale_factor: 1.0,
+            },
+        ),
     ];
     let scales = [1.0_f32, 1.5, 2.0, 3.0];
 
     for (vp_name, vp) in viewports {
-        let mut h = UiHarness::new(OpenOverlaysApp);
-        let traits = h.surface.traits().clone();
+        let mut h = UiHarness::new(|| OpenOverlaysApp::builder().build());
+        let traits = h.traits.clone();
         h.surface.in_root_scope(|| {
             let _ = traits.update_viewport(vp.width, vp.height);
         });
@@ -696,7 +725,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
 
         for scale in scales {
             let ctx = format!("{vp_name}@{scale}x");
-            h.surface.set_text_scale(scale);
+            h.set_text_scale(scale);
             h.render();
 
             // 1. Every open Overlay node reconciles inside viewport bounds.
@@ -717,7 +746,9 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
                     .backend
                     .scene()
                     .resolved_overlay(id)
-                    .unwrap_or_else(|| panic!("{ctx}: expected open ResolvedOverlay for `{ov_tid}`"));
+                    .unwrap_or_else(|| {
+                        panic!("{ctx}: expected open ResolvedOverlay for `{ov_tid}`")
+                    });
                 assert!(
                     ro.width > 0.0 && ro.height > 0.0,
                     "{ctx}: overlay `{ov_tid}` collapsed: {ro:?}"
@@ -742,7 +773,9 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
             let tv_id = h.find("ov-toast-viewport");
             let tv_rect = h.backend.layout_of(tv_id).expect("toast viewport rect");
             assert!(
-                tv_rect.width > 0.0 && tv_rect.x >= -1.0 && tv_rect.x + tv_rect.width <= vp.width + 1.5,
+                tv_rect.width > 0.0
+                    && tv_rect.x >= -1.0
+                    && tv_rect.x + tv_rect.width <= vp.width + 1.5,
                 "{ctx}: ToastViewport overflowed viewport ({tv_rect:?} vs {})",
                 vp.width
             );

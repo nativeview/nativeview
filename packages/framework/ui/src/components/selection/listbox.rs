@@ -2,9 +2,12 @@
 //! [`super::select::Select`] and [`super::combobox::Combobox`].
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
+use nativeview_style::TypedStyle;
 #[cfg(feature = "overlays")]
 use nativeview_tables::tables::OverlayLayer;
+use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
+#[cfg(feature = "overlays")]
+use nativeview_view::ModifierList;
 
 #[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
@@ -127,7 +130,6 @@ pub fn listbox_option_style(theme: &Theme, highlighted: bool, disabled: bool) ->
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .surface(TypedSurfaceStyle {
                 background: opt_bg,
-                // Reserved in every state: no layout jump on highlight, Forced Colors edge.
                 border_width: 1.0,
                 border_color: if highlighted {
                     theme.border.focus
@@ -168,21 +170,22 @@ pub fn listbox_option_text_style(
         })
 }
 
-/// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` listbox table attribute. Its
-/// options carry `keep_focus_on_press`, so focus never leaves the combobox and closing needs no
-/// return-focus target (a light-dismiss press elsewhere keeps the natively moved focus).
+/// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` listbox modifier.
 #[cfg(feature = "overlays")]
-pub fn listbox_popover_table(anchor_id: String, open: bool) -> nativeview_dioxus::TableAttr {
-    crate::components::html_tables::html_popover_table(
-        open,
-        OverlaySpec::anchored(
-            OverlayLayer::Popover,
-            anchor_id,
-            open,
-            PositionOptions::new(Placement::BottomStart)
-                .with_offset(4.0)
-                .with_auto_size(true),
-        ),
-        Vec::new(),
-    )
+pub fn listbox_popover_mod(anchor_id: String, open: impl Fn() -> bool + 'static) -> ModifierList {
+    crate::components::html_tables::html_popover_mod(move || {
+        let is_open = open();
+        (
+            is_open,
+            OverlaySpec::anchored(
+                OverlayLayer::Popover,
+                anchor_id.clone(),
+                is_open,
+                PositionOptions::new(Placement::BottomStart)
+                    .with_offset(4.0)
+                    .with_auto_size(true),
+            ),
+            Vec::new(),
+        )
+    })
 }

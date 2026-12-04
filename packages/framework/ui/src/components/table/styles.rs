@@ -1,13 +1,18 @@
-//! Shared types, table-attribute writers, and style builders for [`super::Table`].
+//! Shared types, table-modifier writers, and style builders for [`super::Table`].
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{table_attr, TableAttr};
-use nativeview_store::{NodeId, Transaction};
+use nativeview_tables::{CursorKind, StylePatchExt};
 use nativeview_accessibility::{TableSemantics, TableSortDirection};
+use nativeview_store::{NodeId, Transaction};
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
+use nativeview_view::{table_effect, ModifierList, Prop};
 #[cfg(feature = "web-html")]
-use nativeview_web_html::{DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement};
+use nativeview_view::table_fn;
+#[cfg(feature = "web-html")]
+use nativeview_web_html::{
+    DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement,
+};
 
 use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::Theme;
@@ -51,14 +56,6 @@ pub enum TableHeaderScope {
 }
 
 impl TableHeaderScope {
-    #[inline]
-    pub(super) const fn aria_role(self) -> &'static str {
-        match self {
-            Self::Col | Self::ColGroup => "columnheader",
-            Self::Row | Self::RowGroup => "rowheader",
-        }
-    }
-
     #[cfg(feature = "web-html")]
     #[inline]
     const fn into_html_scope(self) -> HtmlCellScope {
@@ -84,13 +81,8 @@ pub(super) enum TableTag {
     Button,
 }
 
-#[cfg(feature = "web-html")]
-fn write_html_element(tx: &mut Transaction<'_>, node: NodeId, el: &SemanticElement) {
-    tx.edit::<HtmlSemantics>(node).element(Some(*el));
-}
-
 #[inline]
-pub(super) fn tag_attr(tag: TableTag) -> Option<TableAttr> {
+pub(super) fn push_tag_mod(mods: &mut ModifierList, tag: TableTag) {
     #[cfg(feature = "web-html")]
     {
         let el = match tag {
@@ -104,16 +96,17 @@ pub(super) fn tag_attr(tag: TableTag) -> Option<TableAttr> {
             TableTag::Td => SemanticElement::Td,
             TableTag::Button => SemanticElement::Button,
         };
-        Some(table_attr::<HtmlSemantics, _>(el, write_html_element))
+        mods.push(table_fn(move |tx, node| {
+            tx.edit::<HtmlSemantics>(node).element(Some(el));
+        }));
     }
     #[cfg(not(feature = "web-html"))]
     {
-        let _ = tag;
-        None
+        let _ = (mods, tag);
     }
 }
 
-#[derive(PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct TableSemanticsSpec {
     pub row_count: u32,
     pub col_count: u32,
@@ -124,7 +117,26 @@ pub(super) struct TableSemanticsSpec {
     pub sort: Option<TableSortDirection>,
 }
 
+impl TableSemanticsSpec {
+    #[inline]
+    pub(super) fn is_active(&self) -> bool {
+        self.row_count > 0
+            || self.col_count > 0
+            || self.row_index > 0
+            || self.col_index > 0
+            || self.row_span > 1
+            || self.col_span > 1
+            || self.sort.is_some()
+    }
+}
+
 fn write_table_semantics(tx: &mut Transaction<'_>, node: NodeId, v: &TableSemanticsSpec) {
+    if !v.is_active() {
+        if tx.store().has::<TableSemantics>(node) {
+            tx.detach::<TableSemantics>(node);
+        }
+        return;
+    }
     tx.edit::<TableSemantics>(node)
         .row_count(v.row_count)
         .col_count(v.col_count)
@@ -136,29 +148,62 @@ fn write_table_semantics(tx: &mut Transaction<'_>, node: NodeId, v: &TableSemant
 }
 
 #[inline]
-pub(super) fn table_semantics_attr(spec: TableSemanticsSpec) -> Option<TableAttr> {
-    let any = spec.row_count > 0
-        || spec.col_count > 0
-        || spec.row_index > 0
-        || spec.col_index > 0
-        || spec.row_span > 1
-        || spec.col_span > 1
-        || spec.sort.is_some();
-    any.then(|| table_attr::<TableSemantics, _>(spec, write_table_semantics))
+pub(super) fn push_table_semantics_mod(mods: &mut ModifierList, spec: Prop<TableSemanticsSpec>) {
+    if let Prop::Static(ref v) = spec
+        && !v.is_active()
+    {
+        return;
+    }
+    mods.push(table_effect(spec, write_table_semantics));
 }
 
 #[cfg(feature = "web-html")]
-#[derive(PartialEq, Eq)]
-struct HtmlTableCellSpec {
-    scope: Option<HtmlCellScope>,
-    colspan: u16,
-    rowspan: u16,
-    headers: String,
-    abbr: String,
+#[derive(Clone, PartialEq, Eq, Default)]
+pub(super) struct HtmlTableCellSpec {
+    pub scope: Option<HtmlCellScope>,
+    pub colspan: u16,
+    pub rowspan: u16,
+    pub headers: String,
+    pub abbr: String,
+}
+
+#[cfg(feature = "web-html")]
+impl HtmlTableCellSpec {
+    #[inline]
+    pub(super) fn new(
+        scope: Option<TableHeaderScope>,
+        col_span: Option<u16>,
+        row_span: Option<u16>,
+        headers: Option<String>,
+        abbr: Option<String>,
+    ) -> Self {
+        Self {
+            scope: scope.map(TableHeaderScope::into_html_scope),
+            colspan: col_span.unwrap_or(0),
+            rowspan: row_span.unwrap_or(0),
+            headers: headers.unwrap_or_default(),
+            abbr: abbr.unwrap_or_default(),
+        }
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.scope.is_some()
+            || self.colspan > 1
+            || self.rowspan > 1
+            || !self.headers.is_empty()
+            || !self.abbr.is_empty()
+    }
 }
 
 #[cfg(feature = "web-html")]
 fn write_html_table_cell(tx: &mut Transaction<'_>, node: NodeId, v: &HtmlTableCellSpec) {
+    if !v.is_active() {
+        if tx.store().has::<HtmlTableCell>(node) {
+            tx.detach::<HtmlTableCell>(node);
+        }
+        return;
+    }
     tx.edit::<HtmlTableCell>(node)
         .scope(v.scope)
         .colspan(v.colspan)
@@ -167,59 +212,39 @@ fn write_html_table_cell(tx: &mut Transaction<'_>, node: NodeId, v: &HtmlTableCe
         .abbr(&v.abbr);
 }
 
-pub(super) fn html_table_cell_attr(
-    scope: Option<TableHeaderScope>,
-    col_span: Option<u16>,
-    row_span: Option<u16>,
-    headers: Option<String>,
-    abbr: Option<String>,
-) -> Option<TableAttr> {
-    #[cfg(feature = "web-html")]
-    {
-        let cs = col_span.unwrap_or(0);
-        let rs = row_span.unwrap_or(0);
-        let hdr = headers.unwrap_or_default();
-        let ab = abbr.unwrap_or_default();
-        if scope.is_none() && cs <= 1 && rs <= 1 && hdr.is_empty() && ab.is_empty() {
-            return None;
-        }
-        Some(table_attr::<HtmlTableCell, _>(
-            HtmlTableCellSpec {
-                scope: scope.map(TableHeaderScope::into_html_scope),
-                colspan: cs,
-                rowspan: rs,
-                headers: hdr,
-                abbr: ab,
-            },
-            write_html_table_cell,
-        ))
-    }
-    #[cfg(not(feature = "web-html"))]
-    {
-        let _ = (scope, col_span, row_span, headers, abbr);
-        None
-    }
-}
-
 #[cfg(feature = "web-html")]
-fn write_numeric_data_attr(tx: &mut Transaction<'_>, node: NodeId, _: &()) {
-    static NUMERIC_ATTRS: std::sync::LazyLock<DataAttrList> = std::sync::LazyLock::new(|| {
-        DataAttrList::from_pairs(vec![("nv-numeric".to_owned(), "true".to_owned())])
-    });
-    tx.edit::<HtmlDataAttrs>(node)
-        .entries(Some(&NUMERIC_ATTRS));
+pub(super) fn push_html_table_cell_mod(mods: &mut ModifierList, spec: Prop<HtmlTableCellSpec>) {
+    if let Prop::Static(ref v) = spec
+        && !v.is_active()
+    {
+        return;
+    }
+    mods.push(table_effect(spec, write_html_table_cell));
 }
 
-/// Zero-per-render-allocation `data-nv-numeric="true"` table attribute for numeric cells.
+/// Zero-per-render-allocation `data-nv-numeric="true"` table modifier for numeric cells.
 #[inline]
-pub(super) fn numeric_data_attr() -> Option<TableAttr> {
+pub(super) fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>) {
     #[cfg(feature = "web-html")]
     {
-        Some(table_attr::<HtmlDataAttrs, _>((), write_numeric_data_attr))
+        if matches!(numeric, Prop::Static(false)) {
+            return;
+        }
+        mods.push(table_effect(numeric, |tx, node, &is_num| {
+            static NUMERIC_ATTRS: std::sync::LazyLock<DataAttrList> =
+                std::sync::LazyLock::new(|| {
+                    DataAttrList::from_pairs(vec![("nv-numeric".to_owned(), "true".to_owned())])
+                });
+            if is_num {
+                tx.edit::<HtmlDataAttrs>(node).entries(Some(&NUMERIC_ATTRS));
+            } else if tx.store().has::<HtmlDataAttrs>(node) {
+                tx.detach::<HtmlDataAttrs>(node);
+            }
+        }));
     }
     #[cfg(not(feature = "web-html"))]
     {
-        None
+        let _ = (mods, numeric);
     }
 }
 
@@ -298,4 +323,3 @@ pub(super) const fn sort_glyph(sort: Option<TableSortDirection>) -> &'static str
         Some(TableSortDirection::None) | None => "⇅",
     }
 }
-

@@ -27,6 +27,7 @@ const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 const TOOLTIP_CONSUMERS: &[&str] = &[
     "inputs/actions.rs",
     "inputs/forms.rs",
+    "inputs/input.rs",
     "inputs/radio.rs",
     "selection/select.rs",
     "inputs/slider.rs",
@@ -196,11 +197,23 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
             "merge the tooltip id into its own aria-describedby",
         ),
         (
-            &["notify_focus(", "tip.on_focus.call(", "(tip.on_focus)(", "tip.on_focus.run("],
+            &[
+                "notify_focus(",
+                "tip.on_focus.call(",
+                "tip.on_focus.try_call(",
+                "(tip.on_focus)(",
+                "tip.on_focus.run(",
+            ],
             "report focus via `TooltipTriggerContext::notify_focus`",
         ),
         (
-            &["notify_blur(", "tip.on_blur.call(", "(tip.on_blur)(", "tip.on_blur.run("],
+            &[
+                "notify_blur(",
+                "tip.on_blur.call(",
+                "tip.on_blur.try_call(",
+                "(tip.on_blur)(",
+                "tip.on_blur.run(",
+            ],
             "report blur via `TooltipTriggerContext::notify_blur`",
         ),
     ];

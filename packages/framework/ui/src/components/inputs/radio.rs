@@ -2,21 +2,24 @@
 //! `tabIndex`, wrapping arrow navigation that skips disabled options (RTL-aware), a native radio
 //! form field (omitted while nothing is selected, draft restored through `on_change`), and
 //! [`TooltipTriggerContext`] integration.
-//!
-//! Options are passed as data (`Vec<ListOption>`, shared with `Select` / `Combobox`) rather than
-//! compound `RadioItem` children: a component cannot observe its children's tree order (Dioxus
-//! keyed moves re-run children in pre-move order), so any render-order roster goes stale on
-//! reorder. With data the navigation order is exactly the rendered order by construction.
 
-use dioxus_core::EventHandler;
-use dioxus_core_macro::Props;
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
+use std::borrow::Cow;
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_reactive::{untrack, Callback, Memo, ReadSignal};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{
+    AriaLive, AriaOrientation, AriaRole, AriaTriState, FlexWrap, TextAlign,
+};
 use nativeview_tables::LayoutDirection;
+use nativeview_view::{
+    component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View,
+};
 
 use crate::components::control_chrome::{control_desc_style, control_label_style, use_is_rtl};
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
-use crate::components::interactive::{use_instance_id, with_pressable_states};
+use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
@@ -61,251 +64,416 @@ pub fn radio_tab_stop(options: &[ListOption], selected: Option<&str>) -> Option<
 /// Accessible WAI-ARIA `radiogroup`. Each option renders as `{base_id}-{value}` (test id and
 /// DOM id) so labels, tests and `aria-activedescendant`-style references stay stable.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn RadioGroup(
-    options: Vec<ListOption>,
-    #[props(default)] value: Option<String>,
-    #[props(default)] on_change: Option<EventHandler<String>>,
-    #[props(default)] label: Option<String>,
-    #[props(default)] helper_text: Option<String>,
-    #[props(default)] error: Option<String>,
-    #[props(default)] name: Option<String>,
-    #[props(default = Orientation::Vertical)] orientation: Orientation,
-    #[props(default)] direction: Option<LayoutDirection>,
-    #[props(default)] disabled: bool,
-    #[props(default)] id: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] aria_describedby: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
-    let is_rtl = use_is_rtl(direction);
-    use_choice_form_value(name.as_deref(), value.as_deref(), &options, on_change);
+    options: Prop<Vec<ListOption>>,
+    #[prop(default)] value: OptTextProp,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default)] helper_text: OptTextProp,
+    #[prop(default)] error: OptTextProp,
+    #[prop(optional, strip_option, into)] name: Option<String>,
+    #[prop(default = Orientation::Vertical)] orientation: Prop<Orientation>,
+    #[prop(default)] direction: OptProp<LayoutDirection>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] id: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] aria_describedby: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let options_copy = options.into_copy();
+    let value_copy = value.into_copy();
+    let label_copy = label.into_copy();
+    let helper_copy = helper_text.into_copy();
+    let error_copy = error.into_copy();
+    let orientation_copy = orientation.into_copy();
+    let direction_copy = direction.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let id_copy = id.into_copy();
+    let tid_copy = test_id.into_copy();
+    let a11y_copy = accessibility_label.into_copy();
+    let aria_desc_copy = aria_describedby.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
+
+    let id_init = untrack(|| id_copy.get()).map(Cow::into_owned);
+    let tid_init = untrack(|| tid_copy.get()).map(Cow::into_owned);
     let base_id = use_instance_id(
         "nv-radiogroup",
-        id.as_deref().filter(|s| !s.is_empty()).or(test_id.as_deref()),
+        id_init
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(tid_init.as_deref()),
     );
-    let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
-    let desc_id = match (&error, &helper_text) {
-        (Some(_), _) => Some(format!("{base_id}-error")),
-        (None, Some(_)) => Some(format!("{base_id}-helper")),
-        (None, None) => None,
-    };
+    let label_id_str = format!("{base_id}-label");
+    let error_id_str = format!("{base_id}-error");
+    let helper_id_str = format!("{base_id}-helper");
 
-    let items_style = match orientation {
-        Orientation::Horizontal => TypedStyle::new()
-            .flex_row()
-            .flex_wrap(FlexWrap::Wrap)
-            .align_items(FlexAlign::Center)
-            .gap(theme.spacing.md),
-        Orientation::Vertical => TypedStyle::new().flex_col().gap(theme.spacing.xs),
-    }
-    .min_width_px(0.0);
-    let aria_orientation = match orientation {
-        Orientation::Horizontal => "horizontal",
-        Orientation::Vertical => "vertical",
-    };
-    let has_error = error.is_some();
-    let selected_idx = value
-        .as_deref()
-        .and_then(|sel| options.iter().position(|o| o.value == sel));
-    let tab_stop = radio_tab_stop(&options, value.as_deref());
-
-    // One handler for the whole group: navigation always resolves against `options` order.
-    let nav_options = options.clone();
-    let on_nav = move |(from, key): (usize, String)| {
-        if disabled {
+    let on_nav = Callback::new(move |(from, key): (usize, String)| {
+        if untrack(|| disabled_copy.get()) {
             return;
         }
-        if let Some(next) = radio_nav_index(&nav_options, Some(from), &key, is_rtl)
+        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
+        let next_val = untrack(|| {
+            options_copy.with(|opts| {
+                radio_nav_index(opts, Some(from), &key, is_rtl)
+                    .map(|idx| opts[idx].value.clone())
+            })
+        });
+        if let Some(v) = next_val
             && let Some(handler) = on_change
         {
-            handler.call(nav_options[next].value.clone());
+            let _ = handler.try_call(v);
         }
-    };
-    let on_select = move |v: String| {
-        if !disabled && let Some(handler) = on_change {
-            handler.call(v);
+    });
+    let on_select = Callback::new(move |v: String| {
+        if !untrack(|| disabled_copy.get())
+            && let Some(handler) = on_change
+        {
+            let _ = handler.try_call(v);
         }
-    };
+    });
 
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+    let label_id_for_view = label_id_str.clone();
+    let label_view = Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id_for_view.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .style(move || {
+                    let theme = use_theme();
+                    control_label_style(&theme, disabled_copy.get())
+                })
+        },
+    );
+
+    let hidden_field = name.map(|field_name| {
+        Show::new(
+            move || value_copy.get().is_some(),
+            move || {
+                HiddenInput::builder()
+                    .name(field_name.clone())
+                    .value(TextProp::Derived(Box::new(move || {
+                        value_copy.get().unwrap_or(Cow::Borrowed(""))
+                    })))
+                    .build()
+            },
+        )
+    });
+
+    let base_id_items = base_id.clone();
+    let items_list = For::new(
+        Prop::Derived(Box::new(move || {
+            options_copy.with(|opts| opts.iter().cloned().enumerate().collect::<Vec<_>>())
+        })),
+        |(_, opt)| opt.value.clone(),
+        move |row: ReadSignal<(usize, ListOption)>| {
+            let opt = row.peek().1;
+            let idx = Memo::new(move || row.with(|(i, _)| *i));
+            let item_id = format!("{base_id_items}-{}", opt.value);
+            let opt_val_checked = opt.value.clone();
+            let opt_disabled = opt.disabled;
+            RadioOption::builder()
+                .item_id(item_id)
+                .index(idx)
+                .option(opt)
+                .checked(move || value_copy.get().as_deref() == Some(opt_val_checked.as_str()))
+                .tab_stop(move || {
+                    let sel = value_copy.get();
+                    let stop = options_copy.with(|opts| radio_tab_stop(opts, sel.as_deref()));
+                    stop == Some(idx.get())
+                })
+                .disabled(move || disabled_copy.get() || opt_disabled)
+                .aria_describedby(OptTextProp::Derived(Box::new(move || aria_desc_copy.get())))
+                .on_select(on_select)
+                .on_nav(on_nav)
+                .build()
+        },
+    );
+
+    let group_id = id_init.unwrap_or_else(|| base_id.clone());
+    let group_tid = tid_init.unwrap_or_else(|| base_id.clone());
+    let label_id_aria = label_id_str;
+    let err_id_aria = error_id_str.clone();
+    let help_id_aria = helper_id_str.clone();
+
+    let desc_view = Show::new(
+        move || error_copy.get().is_some(),
+        move || {
+            let eid = error_id_str.clone();
+            Text(move || error_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(eid.clone())
+                .test_id(eid)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Alert)
+                        .live(AriaLive::Assertive),
+                )
+                .style(move || {
+                    let theme = use_theme();
+                    control_desc_style(&theme, true)
+                })
+        },
+    )
+    .fallback(move || {
+        let hid = helper_id_str.clone();
+        Show::new(
+            move || helper_copy.get().is_some(),
+            move || {
+                let hid = hid.clone();
+                Text(move || helper_copy.get().unwrap_or(Cow::Borrowed("")))
+                    .debug_id(hid.clone())
+                    .test_id(hid)
+                    .style(move || {
+                        let theme = use_theme();
+                        control_desc_style(&theme, false)
+                    })
+            },
+        )
+    });
+
+    Node::new()
+        .with(with)
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
                 .flex_col()
                 .gap(theme.spacing.xs)
                 .min_width_px(0.0)
-                .merge_opt(nv_style.as_ref()),
-            if let Some(ref lbl) = label {
-                text {
-                    id: label_id.clone(),
-                    test_id: label_id.clone(),
-                    nv_style: control_label_style(&theme, disabled),
-                    "{lbl}"
-                }
-            }
-            if let (Some(field_name), Some(selected)) = (name, value.clone()) {
-                HiddenInput { name: field_name, value: selected }
-            }
-            view {
-                id: id.unwrap_or_else(|| base_id.clone()),
-                test_id: test_id.unwrap_or_else(|| base_id.clone()),
-                accessibility_role: "radiogroup",
-                accessibility_label: accessibility_label.or(label),
-                aria_orientation: "{aria_orientation}",
-                aria_labelledby: label_id,
-                aria_describedby: desc_id.clone(),
-                aria_disabled: if disabled { Some("true") } else { None },
-                aria_invalid: if has_error { Some("true") } else { None },
-                nv_style: items_style,
-                for (i, opt) in options.iter().enumerate() {
-                    RadioOption {
-                        key: "{opt.value}",
-                        item_id: format!("{base_id}-{}", opt.value),
-                        index: i,
-                        option: opt.clone(),
-                        checked: selected_idx == Some(i),
-                        tab_stop: tab_stop == Some(i),
-                        disabled: disabled || opt.disabled,
-                        aria_describedby: aria_describedby.clone(),
-                        on_select: on_select,
-                        on_nav: on_nav.clone(),
+                .merge_opt(nv_style_copy.get().as_ref())
+        })
+        .child(label_view)
+        .child(hidden_field)
+        .child(
+            Node::new()
+                .debug_id(group_id)
+                .test_id(group_tid)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::RadioGroup)
+                        .label(OptTextProp::Derived(Box::new(move || {
+                            a11y_copy.get().or_else(|| label_copy.get())
+                        })))
+                        .orientation(move || {
+                            Some(match orientation_copy.get() {
+                                Orientation::Horizontal => AriaOrientation::Horizontal,
+                                Orientation::Vertical => AriaOrientation::Vertical,
+                            })
+                        })
+                        .labelled_by(OptTextProp::Derived(Box::new(move || {
+                            label_copy
+                                .get()
+                                .map(|_| Cow::Owned(label_id_aria.clone()))
+                        })))
+                        .described_by(OptTextProp::Derived(Box::new(move || {
+                            if error_copy.get().is_some() {
+                                Some(Cow::Owned(err_id_aria.clone()))
+                            } else if helper_copy.get().is_some() {
+                                Some(Cow::Owned(help_id_aria.clone()))
+                            } else {
+                                None
+                            }
+                        })))
+                        .invalid(move || error_copy.get().is_some()),
+                )
+                .with(
+                    InteractionProps::new()
+                        .disabled(disabled_copy)
+                        .roving_focus_group(true),
+                )
+                .style(move || {
+                    let theme = use_theme();
+                    match orientation_copy.get() {
+                        Orientation::Horizontal => TypedStyle::new()
+                            .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .align_items(FlexAlign::Center)
+                            .gap(theme.spacing.md),
+                        Orientation::Vertical => TypedStyle::new().flex_col().gap(theme.spacing.xs),
                     }
-                }
-            }
-            if let Some(msg) = error.as_ref().or(helper_text.as_ref()) {
-                text {
-                    id: desc_id.clone(),
-                    test_id: desc_id.clone(),
-                    accessibility_role: if has_error { Some("alert") } else { None },
-                    aria_live: if has_error { Some("assertive") } else { None },
-                    nv_style: control_desc_style(&theme, has_error),
-                    "{msg}"
-                }
-            }
-        }
-    }
+                    .min_width_px(0.0)
+                })
+                .child(items_list),
+        )
+        .child(desc_view)
 }
 
 #[component]
+#[allow(clippy::too_many_arguments)]
 fn RadioOption(
     item_id: String,
-    index: usize,
+    index: Prop<usize>,
     option: ListOption,
-    checked: bool,
-    tab_stop: bool,
-    disabled: bool,
-    aria_describedby: Option<String>,
-    on_select: EventHandler<String>,
-    on_nav: EventHandler<(usize, String)>,
-) -> Element {
-    let theme = use_theme();
+    checked: Prop<bool>,
+    tab_stop: Prop<bool>,
+    disabled: Prop<bool>,
+    #[prop(default)] aria_describedby: OptTextProp,
+    on_select: Callback<String>,
+    on_nav: Callback<(usize, String)>,
+) -> impl View {
     let tip_ctx = use_tooltip_trigger();
-    let row_style = apply_tooltip_disabled_pointer_events(
-        with_pressable_states(
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(28.0))
-                .gap(theme.spacing.sm)
-                .padding_xy(theme.spacing.xs, 2.0)
-                .surface(TypedSurfaceStyle {
-                    background: ColorRgba::TRANSPARENT,
-                    border_width: 0.0,
-                    border_color: ColorRgba::TRANSPARENT,
-                    border_radius: theme.radius.sm,
-                    opacity: if disabled { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            ColorRgba::TRANSPARENT,
-            disabled,
-        ),
-        disabled,
-        tip_ctx,
-    );
-
-    let (ring, dot) = radio_colors(&theme, checked);
-    let ring_dim = theme.scaled_control_px(20.0);
-    let dot_dim = (ring_dim * 0.45).round().max(8.0);
-    let circle = |bg, border_width, border_color, dim| {
-        TypedStyle::new()
-            .min_width_px(dim)
-            .min_height_px(dim)
-            .flex_shrink(0.0)
-            .justify_content(FlexJustify::Center)
-            .align_items(FlexAlign::Center)
-            .surface(TypedSurfaceStyle {
-                background: bg,
-                border_width,
-                border_color,
-                border_radius: theme.radius.full,
-                opacity: 1.0,
-                box_shadow: None,
-            })
-    };
-    let ring_style = circle(ring.bg, ring.border_width, ring.border, ring_dim);
-    let dot_style = circle(dot, 0.0, ColorRgba::TRANSPARENT, dot_dim);
-    let lbl_style = TypedStyle::new()
-        .flex_shrink(1.0)
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.body.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.body.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
+    let index = index.into_copy();
+    let checked = checked.into_copy();
+    let tab_stop = tab_stop.into_copy();
+    let disabled = disabled.into_copy();
+    let aria_desc = aria_describedby.into_copy();
 
     let press_val = option.value.clone();
-    let key_val = option.value.clone();
+    let key_val = option.value;
+    let option_label = option.label;
 
-    rsx! {
-        pressable {
-            id: "{item_id}",
-            test_id: "{item_id}",
-            accessibility_role: "radio",
-            accessibility_label: "{option.label}",
-            aria_checked: if checked { "true" } else { "false" },
-            aria_describedby: merge_aria_describedby(aria_describedby, tip_ctx),
-            disabled: disabled,
-            tab_index: if tab_stop && !disabled { 0 } else { -1 },
-            nv_style: row_style,
-            onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
-            onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
-            onpress: move |_| {
-                if !disabled {
-                    on_select.call(press_val.clone());
-                }
-            },
-            onkeydown: move |ev: KeyEvent| {
-                let data = ev.data();
-                if disabled || data.is_composing || data.meta || data.ctrl || data.alt {
-                    return;
-                }
-                match data.key.as_str() {
-                    " " | "Space" => {
-                        ev.stop_propagation();
-                        on_select.call(key_val.clone());
-                    }
-                    k @ ("ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End") => {
-                        ev.stop_propagation();
-                        on_nav.call((index, k.to_owned()));
-                    }
-                    _ => {}
-                }
-            },
-            view {
-                nv_style: ring_style,
-                if checked {
-                    view { nv_style: dot_style }
-                }
+    let merged_desc = OptTextProp::Derived(Box::new(move || {
+        merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
+    }));
+
+    let ring = Node::new()
+        .style(move || {
+            let theme = use_theme();
+            let (ring_c, _) = radio_colors(&theme, checked.get());
+            let ring_dim = theme.scaled_control_px(20.0);
+            TypedStyle::new()
+                .min_width_px(ring_dim)
+                .min_height_px(ring_dim)
+                .flex_shrink(0.0)
+                .justify_content(FlexJustify::Center)
+                .align_items(FlexAlign::Center)
+                .surface(TypedSurfaceStyle {
+                    background: ring_c.bg,
+                    border_width: ring_c.border_width,
+                    border_color: ring_c.border,
+                    border_radius: theme.radius.full,
+                    opacity: 1.0,
+                    box_shadow: None,
+                })
+        })
+        .child(Show::new(checked, move || {
+            Node::new().style(move || {
+                let theme = use_theme();
+                let (_, dot) = radio_colors(&theme, checked.get());
+                let ring_dim = theme.scaled_control_px(20.0);
+                let dot_dim = (ring_dim * 0.45).round().max(8.0);
+                TypedStyle::new()
+                    .min_width_px(dot_dim)
+                    .min_height_px(dot_dim)
+                    .flex_shrink(0.0)
+                    .justify_content(FlexJustify::Center)
+                    .align_items(FlexAlign::Center)
+                    .surface(TypedSurfaceStyle {
+                        background: dot,
+                        border_width: 0.0,
+                        border_color: ColorRgba::TRANSPARENT,
+                        border_radius: theme.radius.full,
+                        opacity: 1.0,
+                        box_shadow: None,
+                    })
+            })
+        }));
+
+    Node::new()
+        .debug_id(item_id.clone())
+        .test_id(item_id)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Radio)
+                .label(option_label.clone())
+                .checked(move || {
+                    Some(if checked.get() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                })
+                .described_by(merged_desc),
+        )
+        .with(
+            InteractionProps::new()
+                .disabled(disabled)
+                .focusable(true)
+                .tab_index(move || {
+                    Some(if tab_stop.get() && !disabled.get() {
+                        0i16
+                    } else {
+                        -1i16
+                    })
+                }),
+        )
+        .style(move || {
+            let theme = use_theme();
+            let dis = disabled.get();
+            apply_tooltip_disabled_pointer_events(
+                with_pressable_states(
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .min_width_px(0.0)
+                        .min_height_px(theme.scaled_control_px(28.0))
+                        .gap(theme.spacing.sm)
+                        .padding_xy(theme.spacing.xs, 2.0)
+                        .surface(TypedSurfaceStyle {
+                            background: ColorRgba::TRANSPARENT,
+                            border_width: 0.0,
+                            border_color: ColorRgba::TRANSPARENT,
+                            border_radius: theme.radius.sm,
+                            opacity: if dis { 0.5 } else { 1.0 },
+                            box_shadow: None,
+                        }),
+                    &theme,
+                    ColorRgba::TRANSPARENT,
+                    dis,
+                ),
+                dis,
+                tip_ctx,
+            )
+        })
+        .on_focus(move |_| TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled.get())))
+        .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
+        .on_press(move |_| {
+            if !untrack(|| disabled.get()) {
+                let _ = on_select.try_call(press_val.clone());
             }
-            text { nv_style: lbl_style, "{option.label}" }
-        }
-    }
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if untrack(|| disabled.get())
+                || ev.is_composing()
+                || ev.meta()
+                || ev.ctrl()
+                || ev.alt()
+            {
+                return;
+            }
+            match ev.key() {
+                " " | "Space" => {
+                    cx.stop_propagation();
+                    let _ = on_select.try_call(key_val.clone());
+                }
+                k @ ("ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End") => {
+                    cx.stop_propagation();
+                    let _ = on_nav.try_call((untrack(|| index.get()), k.to_owned()));
+                }
+                _ => {}
+            }
+        })
+        .child(ring)
+        .child(Text(option_label).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_shrink(1.0)
+                .min_width_px(0.0)
+                .line_height_ratio(theme.typography.body.line_height)
+                .text_style(TypedTextStyle {
+                    color: theme.text.primary,
+                    font_size: theme.typography.body.size,
+                    font_weight: 400,
+                    text_align: TextAlign::Left,
+                    opacity: 1.0,
+                })
+        }))
 }
 
 #[cfg(test)]
@@ -342,7 +510,11 @@ mod tests {
         let o = opts();
         assert_eq!(radio_tab_stop(&o, None), Some(1));
         assert_eq!(radio_tab_stop(&o, Some("c")), Some(2));
-        assert_eq!(radio_tab_stop(&o, Some("a")), Some(1), "disabled selection never owns it");
+        assert_eq!(
+            radio_tab_stop(&o, Some("a")),
+            Some(1),
+            "disabled selection never owns it"
+        );
         assert_eq!(radio_tab_stop(&o, Some("zzz")), Some(1));
     }
 }

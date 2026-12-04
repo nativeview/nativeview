@@ -40,7 +40,7 @@ fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
     assert_eq!(q.items()[0].id, id3);
 
     // TypedStyle + SurfaceStyleExt sanitizes non-finite numbers and emits full visual property sets.
-    let st = nativeview_dioxus::TypedStyle::new()
+    let st = TypedStyle::new()
         .width_px(f32::NAN)
         .height_px(f32::INFINITY)
         .surface(TypedSurfaceStyle {

@@ -1,21 +1,19 @@
 //! Zero-allocation guard for steady-state theme resolution and lookup ([INV:bench-and-alloc-guards]):
 //! preset lookup, OS-following resolution, runtime accent re-derivation, `use_theme()` context
-//! reads during re-renders, and the `Hex` `style:` bridge writing into a reused buffer.
+//! reads during reactive updates, and the `Hex` `style:` bridge writing into a reused buffer.
 
 use std::cell::Cell;
 use std::fmt::Write as _;
 use std::hint::black_box;
 
-use dioxus_core::{Element, VirtualDom};
-use dioxus_core_macro::component;
-use nativeview_dioxus::rsx;
-use dioxus_signals::{Signal, WritableExt};
-use nativeview_abi::{ColorScheme, ContrastLevel};
-use nativeview_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
+use nativeview_abi::{ColorScheme, ContrastLevel, FrameId, SurfaceId};
+use nativeview_interop::traits::{TextScale, TraitOverrides};
+use nativeview_reactive::{create_effect, Signal};
 use nativeview_ui::{
-    use_theme, Accent, AppBrand, Appearance, ColorHex, Polarity, Theme,
-    ThemeConfig, ThemeProvider, Typography,
+    use_theme, Accent, AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeConfig, ThemeProvider,
+    Typography,
 };
+use nativeview_view::{component, AnyView, ReactiveSurface, TraitScope, View};
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -32,8 +30,14 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
     let appearances = [
         Appearance::LIGHT,
         Appearance::DARK,
-        Appearance { scheme: ColorScheme::Light, contrast: ContrastLevel::High },
-        Appearance { scheme: ColorScheme::Dark, contrast: ContrastLevel::High },
+        Appearance {
+            scheme: ColorScheme::Light,
+            contrast: ContrastLevel::High,
+        },
+        Appearance {
+            scheme: ColorScheme::Dark,
+            contrast: ContrastLevel::High,
+        },
     ];
     let mut buf = String::with_capacity(64);
     let (checksum, allocs) = count_allocs(|| {
@@ -69,7 +73,10 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
         sum
     });
     assert!(checksum > 0);
-    assert_eq!(allocs, 0, "steady-state theme resolution and Dynamic Type scaling must not allocate");
+    assert_eq!(
+        allocs, 0,
+        "steady-state theme resolution and Dynamic Type scaling must not allocate"
+    );
 }
 
 thread_local! {
@@ -79,22 +86,23 @@ thread_local! {
 }
 
 #[component]
-fn Reader() -> Element {
-    // The first read registers this scope as a subscriber; measured separately so the initial
-    // subscription cost is visible and re-render subscriptions are proven free.
-    let (first, first_allocs) = count_allocs(use_theme);
-    FIRST_READ_ALLOCS.with(|c| c.set(first_allocs));
-    let (theme, allocs) = count_allocs(|| {
-        let mut last = first;
-        for _ in 0..1_000 {
-            last = black_box(use_theme());
-        }
-        last
+fn Reader() -> impl View {
+    create_effect(|| {
+        // The first read registers this effect as a subscriber; measured separately so the initial
+        // subscription cost is visible and subsequent reads are proven allocation-free.
+        let (first, first_allocs) = count_allocs(use_theme);
+        FIRST_READ_ALLOCS.with(|c| c.set(first_allocs));
+        let (theme, allocs) = count_allocs(|| {
+            let mut last = first;
+            for _ in 0..1_000 {
+                last = black_box(use_theme());
+            }
+            last
+        });
+        READ_ALLOCS.with(|c| c.set(allocs));
+        RENDERS.with(|c| c.set(c.get() + 1));
+        let _ = black_box(theme.surface.canvas);
     });
-    READ_ALLOCS.with(|c| c.set(allocs));
-    RENDERS.with(|c| c.set(c.get() + 1));
-    let _ = black_box(theme.surface.canvas);
-    rsx! {}
 }
 
 thread_local! {
@@ -102,42 +110,44 @@ thread_local! {
 }
 
 #[component]
-fn ThemedApp() -> Element {
-    let dark = nativeview_dioxus::prelude::use_signal(|| false);
+fn ThemedApp() -> impl View {
+    let dark = Signal::new(false);
     DARK.with(|d| d.set(Some(dark)));
-    let theme = if dark() { Theme::DARK } else { Theme::LIGHT };
-    rsx! {
-        ThemeProvider {
-            theme,
-            TraitScope {
-                overrides: TraitOverrides::single::<TextScale>(1.5),
-                Reader {}
-            }
-        }
-    }
+    ThemeProvider::builder()
+        .theme(move || if dark.get() { Theme::DARK } else { Theme::LIGHT })
+        .children(AnyView::new(TraitScope::new(
+            TraitOverrides::single::<TextScale>(1.5),
+            Reader::builder().build(),
+        )))
+        .build()
 }
 
 #[test]
 fn use_theme_context_reads_allocate_nothing_across_rerenders() {
-    let mut dom = VirtualDom::new(ThemedApp);
-    dom.rebuild_in_place();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || ThemedApp::builder().build());
+    let _ = surface.reconcile(FrameId(1));
     assert_eq!(RENDERS.with(Cell::get), 1);
-    assert_eq!(READ_ALLOCS.with(Cell::get), 0, "1,000 use_theme() reads must not allocate");
+    assert_eq!(
+        READ_ALLOCS.with(Cell::get),
+        0,
+        "1,000 use_theme() reads must not allocate"
+    );
 
-    // A theme switch re-renders the subscribed reader; its reads stay allocation-free.
+    // A theme switch re-runs the subscribed effect; its reads stay allocation-free.
     let dark = DARK.with(Cell::get).expect("signal registered");
-    dom.in_runtime(|| {
-        let mut dark = dark;
+    surface.run_in_runtime(|| {
         dark.set(true);
     });
-    dom.render_immediate_to_vec();
-    // The provider's context write during its render is delivered on the next event pass.
-    dom.process_events();
-    dom.render_immediate_to_vec();
-    assert_eq!(RENDERS.with(Cell::get), 2, "theme switch re-renders the reader once");
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(
+        RENDERS.with(Cell::get),
+        2,
+        "theme switch re-runs the reader effect once"
+    );
     assert_eq!(READ_ALLOCS.with(Cell::get), 0);
-    // Dioxus clears a scope's subscriptions on every render, so the first read re-registers it:
-    // a fixed per-render cost of at most one allocation, independent of the read count.
     let first = FIRST_READ_ALLOCS.with(Cell::get);
-    assert!(first <= 1, "per-render use_theme() subscription allocated {first} times (max 1)");
+    assert!(
+        first <= 1,
+        "per-update use_theme() subscription allocated {first} times (max 1)"
+    );
 }

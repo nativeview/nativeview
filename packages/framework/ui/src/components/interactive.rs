@@ -1,8 +1,14 @@
 //! Shared interactive pseudo-state rule builders (`:hover`, `:active`, `:focus-visible`,
-//! `:disabled`, typed [`CursorKind`]) and cross-platform monotonic millisecond clock.
+//! `:disabled`, typed [`CursorKind`]), reusable `Interaction` table modifiers, and cross-platform
+//! monotonic millisecond clock.
 
 use nativeview_abi::ColorRgba;
-use nativeview_dioxus::prelude::{CursorKind, StylePatchExt, TypedStyle};
+use nativeview_reactive::current_scope_id;
+use nativeview_store::{NodeId, Transaction, ValidatedEvent};
+use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode, PointerEvents};
+use nativeview_view::{table_effect, IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop};
 
 use crate::components::roles::error_indicator;
 use crate::theme::{composite, Theme};
@@ -100,12 +106,169 @@ pub fn with_input_states(
         .on_disabled_with(|p| p.opacity(0.55).cursor(CursorKind::NotAllowed))
 }
 
+/// Reusable typed modifier writing `Interaction` word-table fields (`disabled`, `focusable`,
+/// `tab_index`, `autofocus`, `keep_focus_on_press`, `captures_text_keys`, `roving_focus_group`,
+/// `pointer_events`, `capture_mode`) statically or reactively with zero per-component boilerplate.
+#[derive(Default)]
+pub(crate) struct InteractionProps {
+    disabled: Option<Prop<bool>>,
+    focusable: Option<Prop<bool>>,
+    tab_index: Option<OptProp<i16>>,
+    autofocus: Option<Prop<bool>>,
+    keep_focus_on_press: Option<Prop<bool>>,
+    captures_text_keys: Option<Prop<bool>>,
+    roving_focus_group: Option<Prop<bool>>,
+    pointer_events: Option<OptProp<PointerEvents>>,
+    capture_mode: Option<Prop<PointerCaptureMode>>,
+}
+
+#[allow(dead_code)]
+impl InteractionProps {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    pub(crate) fn disabled<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.disabled = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn focusable<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.focusable = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn tab_index<M>(mut self, v: impl IntoOptProp<i16, M>) -> Self {
+        self.tab_index = Some(v.into_opt_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn autofocus<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.autofocus = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn keep_focus_on_press<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.keep_focus_on_press = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn captures_text_keys<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.captures_text_keys = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn roving_focus_group<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.roving_focus_group = Some(v.into_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn pointer_events<M>(mut self, v: impl IntoOptProp<PointerEvents, M>) -> Self {
+        self.pointer_events = Some(v.into_opt_prop());
+        self
+    }
+
+    #[inline]
+    pub(crate) fn capture_mode<M>(mut self, v: impl IntoProp<PointerCaptureMode, M>) -> Self {
+        self.capture_mode = Some(v.into_prop());
+        self
+    }
+}
+
+fn apply_opt_prop<T: Copy + 'static>(
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    prop: Option<OptProp<T>>,
+    mut f: impl FnMut(&mut Transaction<'_>, NodeId, Option<T>) + 'static,
+) {
+    let Some(prop) = prop else {
+        return;
+    };
+    match prop {
+        OptProp::Static(v) => f(&mut cx.tx, node, v),
+        reactive => {
+            let derived = Prop::Derived(Box::new(move || reactive.get()));
+            table_effect(derived, move |tx, n, v| f(tx, n, *v)).apply(cx, node);
+        }
+    }
+}
+
+impl Modifier for InteractionProps {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        if let Some(p) = self.disabled {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).disabled(v);
+            })
+            .apply(cx, node);
+        }
+        if let Some(p) = self.focusable {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).focusable(v);
+            })
+            .apply(cx, node);
+        }
+        apply_opt_prop(cx, node, self.tab_index, |tx, n, v| {
+            tx.edit::<Interaction>(n).tab_index(v);
+        });
+        if let Some(p) = self.autofocus {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).autofocus(v);
+            })
+            .apply(cx, node);
+        }
+        if let Some(p) = self.keep_focus_on_press {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).keep_focus_on_press(v);
+            })
+            .apply(cx, node);
+        }
+        if let Some(p) = self.captures_text_keys {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).captures_text_keys(v);
+            })
+            .apply(cx, node);
+        }
+        if let Some(p) = self.roving_focus_group {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).roving_focus_group(v);
+            })
+            .apply(cx, node);
+        }
+        apply_opt_prop(cx, node, self.pointer_events, |tx, n, v| {
+            tx.edit::<Interaction>(n).pointer_events(v);
+        });
+        if let Some(p) = self.capture_mode {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).capture_mode(v);
+            })
+            .apply(cx, node);
+        }
+    }
+}
+
+/// Decodes an 8-byte little-endian finite `f64` from a custom event payload (e.g. `setnumericvalue`).
+#[inline]
+pub(crate) fn custom_event_f64(ev: &ValidatedEvent<'_>) -> Option<f64> {
+    let bytes: [u8; 8] = ev.custom_data().try_into().ok()?;
+    let value = f64::from_le_bytes(bytes);
+    value.is_finite().then_some(value)
+}
+
 /// Returns `explicit` when provided and non-empty, or a deterministic per-component-instance ID
-/// scoped by Dioxus's `ScopeId` (`"{prefix}-s{id}"`) so multiple unnamed instances never collide
-/// on DOM `id`, `anchor-name`, or ARIA IDREFs across SSR and client hydration.
+/// scoped by the active reactive `ScopeId` (`"{prefix}-s{id}"`) so multiple unnamed instances
+/// never collide on DOM `id`, `anchor-name`, or ARIA IDREFs across SSR and client hydration.
 #[inline]
 pub(crate) fn use_instance_id(prefix: &str, explicit: Option<&str>) -> String {
-    let scope_idx = dioxus_core::use_hook(|| dioxus_core::current_scope_id().0);
+    let scope_idx = current_scope_id().index();
     match explicit {
         Some(id) if !id.is_empty() => id.to_owned(),
         _ => format!("{prefix}-s{scope_idx}"),

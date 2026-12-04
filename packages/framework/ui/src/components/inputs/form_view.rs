@@ -8,18 +8,25 @@
 //!   automatically saves/restores dirty drafts when `persist_key` is set, and clears saved drafts
 //!   automatically upon verified submission.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use dioxus_core::{provide_context, try_consume_context, use_hook, EventHandler};
-use dioxus_core_macro::Props;
-use dioxus_signals::CopyValue;
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::{
+    create_effect, provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
+    StoredValue,
+};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
+use nativeview_view::{
+    component, AnyView, AriaProps, IntoTextProp, ModifierList, Node, OptProp, OptTextProp, Prop,
+    Show, Text, TextProp, View,
+};
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
 use crate::components::inputs::text_input::{AutofillHint, InputKind, InputMode, TextInput};
-use crate::form_draft::FormController;
 use crate::components::roles::error_text;
+use crate::form_draft::FormController;
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -50,385 +57,473 @@ pub struct FormSubmitPayload {
 
 #[derive(Clone, Copy)]
 struct FormSubmitContext {
-    controller: Signal<Signal<FormController>>,
-    on_submit: CopyValue<Option<EventHandler<FormSubmitPayload>>>,
-    clear_draft_on_submit: CopyValue<bool>,
+    controller: LocalSignal<LocalSignal<FormController>>,
+    on_submit: StoredValue<Option<Callback<FormSubmitPayload>>>,
+    clear_draft_on_submit: CopyProp<bool>,
 }
 
 /// Reads the enclosing [`Form`]'s active [`FormController`] signal when called inside `<Form>`,
 /// staying synchronized if the parent swaps the `controller` prop.
-pub fn use_form_context() -> Option<Signal<FormController>> {
-    try_consume_context::<FormSubmitContext>().map(|ctx| *ctx.controller.read())
+pub fn use_form_context() -> Option<LocalSignal<FormController>> {
+    try_use_context::<FormSubmitContext>().map(|ctx| ctx.controller.get())
 }
 
 fn dispatch_form_submit(ctx: FormSubmitContext) {
-    let mut ctrl = *ctx.controller.peek();
-    let clear_draft = *ctx.clear_draft_on_submit.read();
-    let handler = *ctx.on_submit.read();
-    let persist_key = ctrl.read().persist_key().map(str::to_owned);
+    let ctrl = ctx.controller.peek();
+    let clear_draft = untrack(|| ctx.clear_draft_on_submit.get());
+    let handler = ctx.on_submit.get();
+    let persist_key = ctrl.with_untracked(|c| c.persist_key().map(str::to_owned));
     let values = if clear_draft {
-        ctrl.write().submit_with(|_| Ok(())).ok()
+        ctrl.with_mut(|c| c.submit_with(|_| Ok(())).ok())
     } else {
-        ctrl.write().validate_for_submit()
+        ctrl.with_mut(|c| c.validate_for_submit())
     };
     if let Some(values) = values
         && let Some(handler) = handler
     {
-        handler.call(FormSubmitPayload { values, persist_key });
+        let _ = handler.try_call(FormSubmitPayload {
+            values,
+            persist_key,
+        });
     }
 }
 
 /// Progressive, accessible `<Form>` component emitting a real HTML5 `<form>` on Web and wrapping
 /// [`FormController`] validation + automatic draft persistence across Web and Native.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Form(
-    #[props(default)] method: FormSubmitMethod,
-    #[props(default)] action: Option<String>,
-    #[props(default)] target: Option<String>,
-    #[props(default)] novalidate: bool,
-    #[props(default)] persist_key: Option<String>,
-    #[props(default)] controller: Option<Signal<FormController>>,
-    #[props(default)] on_submit: Option<EventHandler<FormSubmitPayload>>,
-    #[props(default = true)] clear_draft_on_submit: bool,
-    #[props(default)] id: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-
-    let has_external_ctrl = controller.is_some();
-    let persist_key_init = persist_key.clone();
-    let fallback_ctrl = use_signal(move || {
-        if has_external_ctrl {
-            FormController::new()
-        } else if let Some(key) = persist_key_init {
-            let mut c = FormController::with_default_persistence(key);
-            let _ = c.restore_draft();
-            c
-        } else {
-            FormController::new()
-        }
+    #[prop(default)] method: Prop<FormSubmitMethod>,
+    #[prop(default)] action: OptTextProp,
+    #[prop(default)] target: OptTextProp,
+    #[prop(default = false)] novalidate: Prop<bool>,
+    #[prop(optional, strip_option, into)] persist_key: Option<String>,
+    #[prop(default)] controller: OptProp<LocalSignal<FormController>>,
+    #[prop(optional, strip_option, into)] on_submit: Option<Callback<FormSubmitPayload>>,
+    #[prop(default = true)] clear_draft_on_submit: Prop<bool>,
+    #[prop(default)] id: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    let controller_prop = controller.into_copy();
+    let init_ext = untrack(|| controller_prop.get());
+    let fallback_ctrl = LocalSignal::new(if init_ext.is_some() {
+        FormController::new()
+    } else if let Some(key) = persist_key {
+        let mut c = FormController::with_default_persistence(key);
+        let _ = c.restore_draft();
+        c
+    } else {
+        FormController::new()
     });
-    let active_ctrl = controller.unwrap_or(fallback_ctrl);
-
-    let mut last_restored_ctrl = use_hook(|| CopyValue::new(Option::<Signal<FormController>>::None));
-    if has_external_ctrl && *last_restored_ctrl.read() != Some(active_ctrl) {
-        last_restored_ctrl.set(Some(active_ctrl));
-        if !active_ctrl.peek().has_restored_draft() && !active_ctrl.peek().is_dirty() {
-            let _ = active_ctrl.write_unchecked().restore_draft();
-        }
+    let init_active = init_ext.unwrap_or(fallback_ctrl);
+    if init_ext.is_some() {
+        init_active.with_mut(|c| {
+            if !c.has_restored_draft() && !c.is_dirty() {
+                let _ = c.restore_draft();
+            }
+        });
     }
 
-    let ctrl_sig = use_signal(|| active_ctrl);
-    if *ctrl_sig.peek() != active_ctrl {
-        *ctrl_sig.write_unchecked() = active_ctrl;
+    let ctrl_sig = LocalSignal::new(init_active);
+    let last_restored = StoredValue::new(init_ext);
+    if controller_prop.is_reactive() {
+        create_effect(move || {
+            let ext = controller_prop.get();
+            let active = ext.unwrap_or(fallback_ctrl);
+            if ext.is_some() && last_restored.get() != ext {
+                last_restored.set(ext);
+                active.with_mut(|c| {
+                    if !c.has_restored_draft() && !c.is_dirty() {
+                        let _ = c.restore_draft();
+                    }
+                });
+            }
+            ctrl_sig.set_if_changed(active);
+        });
     }
-    let mut on_submit_slot = use_hook(|| CopyValue::new(on_submit));
-    on_submit_slot.set(on_submit);
-    let mut clear_draft_slot = use_hook(|| CopyValue::new(clear_draft_on_submit));
-    clear_draft_slot.set(clear_draft_on_submit);
 
     let ctx = FormSubmitContext {
         controller: ctrl_sig,
-        on_submit: on_submit_slot,
-        clear_draft_on_submit: clear_draft_slot,
+        on_submit: StoredValue::new(on_submit),
+        clear_draft_on_submit: clear_draft_on_submit.into_copy(),
     };
-    use_hook(|| {
-        provide_context(ctx);
+    provide_context(ctx);
+
+    let method_copy = method.into_copy();
+    let action_copy = action.into_copy();
+    let target_copy = target.into_copy();
+    let novalidate_copy = novalidate.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    let form_mod = crate::components::html_tables::html_form_mod(move || {
+        let active = ctrl_sig.get();
+        let (dirty, restored) = active.with(|c| (c.is_dirty(), c.has_restored_draft()));
+        (
+            method_copy.get().as_html_method().to_owned(),
+            action_copy.get().map(Cow::into_owned),
+            target_copy.get().map(Cow::into_owned),
+            novalidate_copy.get(),
+            dirty,
+            restored,
+        )
     });
 
-    let form_style = TypedStyle::new()
-        .flex_col()
-        .gap(theme.spacing.md)
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .merge_opt(nv_style.as_ref());
-    let form_err_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: error_text(&theme),
-            font_size: theme.typography.ui.size,
-            font_weight: 500,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
+    let form_error_view = Show::new(
+        move || ctrl_sig.get().with(|c| c.form_error().is_some()),
+        move || {
+            Text(move || {
+                ctrl_sig
+                    .get()
+                    .with(|c| c.form_error().unwrap_or("").to_owned())
+            })
+            .test_id("form-error")
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::Alert)
+                    .live(AriaLive::Assertive),
+            )
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .min_width_px(0.0)
+                    .line_height_ratio(theme.typography.ui.line_height)
+                    .text_style(TypedTextStyle {
+                        color: error_text(&theme),
+                        font_size: theme.typography.ui.size,
+                        font_weight: 500,
+                        text_align: TextAlign::Left,
+                        opacity: 1.0,
+                    })
+            })
+        },
+    );
+
+    let node = Node::new()
+        .debug_id(id)
+        .test_id(test_id)
+        .with(form_mod)
+        .with(with)
+        .aria(AriaProps::new().role(AriaRole::Form))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_col()
+                .gap(theme.spacing.md)
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .merge_opt(nv_style_copy.get().as_ref())
         });
 
-    let ctrl_read = active_ctrl.read();
-    let form_table = crate::components::html_tables::html_form_table(
-        method.as_html_method().to_owned(),
-        action,
-        target,
-        novalidate,
-        ctrl_read.is_dirty(),
-        ctrl_read.has_restored_draft(),
-    );
     #[cfg(feature = "web-html")]
-    let form_table = TableAttr::chain_opt(
-        form_table,
-        Some(table_listener_attr::<nativeview_web_html::HtmlForm>(
-            nativeview_abi::EventSet::one(nativeview_web_html::HtmlFormEvent::Submit),
-        )),
+    let node = node.on_event::<nativeview_web_html::HtmlForm>(
+        nativeview_web_html::HtmlFormEvent::Submit,
+        move |_| {
+            dispatch_form_submit(ctx);
+        },
     );
-    let form_error = ctrl_read.form_error().map(str::to_owned);
-    drop(ctrl_read);
 
-    rsx! {
-        view {
-            id: id,
-            test_id: test_id,
-            nv_table: form_table,
-            accessibility_role: "form",
-            nv_style: form_style,
-            ontableevent: move |ev: TableEvent| {
-                #[cfg(feature = "web-html")]
-                {
-                    let data = ev.data();
-                    if data.table_key == nativeview_web_html::HtmlForm::KEY
-                        && nativeview_web_html::HtmlFormEvent::from_event_id(data.event_id)
-                            == Some(nativeview_web_html::HtmlFormEvent::Submit)
-                    {
-                        dispatch_form_submit(ctx);
-                    }
-                }
-                #[cfg(not(feature = "web-html"))]
-                let _ = ev;
-            },
-            if let Some(ref err_msg) = form_error {
-                text {
-                    test_id: "form-error",
-                    accessibility_role: "alert",
-                    aria_live: "assertive",
-                    nv_style: form_err_style,
-                    "{err_msg}"
-                }
-            }
-            {children}
-        }
-    }
+    node.child(form_error_view).child(children)
 }
 
 /// Bound text input inside [`Form`]: emits `<input name="...">`, syncs with [`FormController`],
 /// saves dirty drafts automatically, marks touched on blur, and displays visible validation errors.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn FormField(
-    name: String,
-    #[props(default)] initial_value: Option<String>,
-    #[props(default)] label: Option<String>,
-    #[props(default)] placeholder: Option<String>,
-    #[props(default)] helper_text: Option<String>,
-    #[props(default)] input_type: Option<String>,
-    #[props(default)] secure: bool,
-    #[props(default)] multiline: bool,
-    #[props(default)] required: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] read_only: bool,
-    #[props(default)] autocomplete: Option<AutofillHint>,
-    #[props(default)] input_mode: Option<InputMode>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let ctx = try_consume_context::<FormSubmitContext>();
-    let active_ctrl = ctx.map(|c| *c.controller.read());
-    if let Some(ctrl) = active_ctrl
-        && ctrl.peek().state().value::<String>(&name).is_none()
-    {
-        let init = initial_value.as_deref().unwrap_or("");
-        ctrl.write_unchecked().ensure_text_field(&name, init);
+    #[prop(into)] name: String,
+    #[prop(optional, strip_option, into)] initial_value: Option<String>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default)] placeholder: OptTextProp,
+    #[prop(default)] helper_text: OptTextProp,
+    #[prop(default)] input_type: OptTextProp,
+    #[prop(default = false)] secure: Prop<bool>,
+    #[prop(default = false)] multiline: Prop<bool>,
+    #[prop(default = false)] required: Prop<bool>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default = false)] read_only: Prop<bool>,
+    #[prop(default)] autocomplete: OptProp<AutofillHint>,
+    #[prop(default)] input_mode: OptProp<InputMode>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+) -> impl View {
+    let ctx = try_use_context::<FormSubmitContext>();
+    let init_val = initial_value.unwrap_or_default();
+    if let Some(c) = ctx {
+        let name_reg = name.clone();
+        create_effect(move || {
+            let ctrl = c.controller.get();
+            let needs_init = ctrl.with_untracked(|fc| fc.state().value::<String>(&name_reg).is_none());
+            if needs_init {
+                ctrl.with_mut(|fc| fc.ensure_text_field(&name_reg, &init_val));
+            }
+        });
     }
-    let value = active_ctrl
-        .map(|ctrl| ctrl.read().text_value(&name))
-        .unwrap_or_default();
-    let error = active_ctrl.and_then(|ctrl| ctrl.read().visible_error(&name).map(str::to_owned));
-    let field_id = test_id.clone().unwrap_or_else(|| format!("field-{name}"));
+
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let field_id = tid_init
+        .clone()
+        .unwrap_or_else(|| format!("field-{name}"));
+    let resolved_tid = tid_init.unwrap_or_else(|| field_id.clone());
+
+    let name_val = name.clone();
+    let name_err = name.clone();
     let name_change = name.clone();
     let name_blur = name.clone();
 
-    rsx! {
-        Input {
-            id: field_id.clone(),
-            test_id: test_id.unwrap_or(field_id),
-            name: name,
-            input_type: input_type,
-            required: required,
-            label: label,
-            placeholder: placeholder,
-            helper_text: helper_text,
-            error: error,
-            value: value,
-            secure: secure,
-            multiline: multiline,
-            disabled: disabled,
-            read_only: read_only,
-            autocomplete: autocomplete,
-            input_mode: input_mode,
-            nv_style: nv_style,
-            on_change: move |next: String| {
-                if let Some(mut ctrl) = ctx.map(|x| *x.controller.peek()) {
-                    ctrl.write().set_text(&name_change, next);
-                }
-            },
-            on_blur: move |_| {
-                if let Some(mut ctrl) = ctx.map(|x| *x.controller.peek()) {
-                    let _ = ctrl.write().touch(&name_blur);
-                }
-            },
-            on_submit: move |_| {
-                if let Some(c) = ctx {
-                    dispatch_form_submit(c);
-                }
-            },
-        }
-    }
+    Input::builder()
+        .id(field_id)
+        .test_id(resolved_tid)
+        .name(name)
+        .input_type(input_type)
+        .required(required)
+        .label(label)
+        .placeholder(placeholder)
+        .helper_text(helper_text)
+        .error(OptTextProp::Derived(Box::new(move || {
+            ctx.and_then(|c| {
+                c.controller
+                    .get()
+                    .with(|fc| fc.visible_error(&name_err).map(|s| Cow::Owned(s.to_owned())))
+            })
+        })))
+        .value(TextProp::Derived(Box::new(move || {
+            Cow::Owned(
+                ctx.map(|c| c.controller.get().with(|fc| fc.text_value(&name_val)))
+                    .unwrap_or_default(),
+            )
+        })))
+        .secure(secure)
+        .multiline(multiline)
+        .disabled(disabled)
+        .read_only(read_only)
+        .autocomplete(autocomplete)
+        .input_mode(input_mode)
+        .nv_style(nv_style)
+        .on_change(move |next: String| {
+            if let Some(c) = ctx {
+                let ctrl = c.controller.peek();
+                ctrl.with_mut(|fc| fc.set_text(&name_change, next));
+            }
+        })
+        .on_blur(move |()| {
+            if let Some(c) = ctx {
+                let ctrl = c.controller.peek();
+                ctrl.with_mut(|fc| {
+                    let _ = fc.touch(&name_blur);
+                });
+            }
+        })
+        .on_submit(move |_: String| {
+            if let Some(c) = ctx {
+                dispatch_form_submit(c);
+            }
+        })
+        .build()
 }
 
 /// Mirrors a controlled control's serialized `value` prop into the enclosing [`Form`]'s
 /// [`FormController`] with the prop as the single source of truth
-/// (`[INV:controls-form-draft-safe]`):
+/// (`[INV:controls-form-draft-safe]`).
 ///
-/// - every render leaves the controller equal to `value`, comparing borrowed `&str`s and writing
-///   (allocating) only when they differ;
-/// - on mount/rename it registers `name` (`optional` fields are omitted from submissions while
-///   empty) and claims a restored `<Form persist_key>` draft exactly once, returning it when it
-///   differs so the control applies it through its own `on_change` ([`apply_restored_draft`]).
-///   A parent that rejects the draft keeps the controller equal to what it renders.
-pub(crate) fn use_form_value(name: Option<&str>, value: &str, optional: bool) -> Option<String> {
-    let ctx = try_consume_context::<FormSubmitContext>();
-    let mut bound = use_hook(|| CopyValue::new(Option::<String>::None));
-    let (Some(field), Some(ctrl)) = (name, ctx.map(|c| *c.controller.read())) else {
-        return None;
+/// Registers `name` (`optional` fields are omitted from submissions while empty), keeps the
+/// controller synchronized whenever `value` changes (comparing borrowed `&str`s before writing),
+/// and claims any restored `<Form persist_key>` draft once, delivering it to `on_draft` after
+/// mount commit.
+pub(crate) fn use_form_value<M>(
+    name: Option<String>,
+    value: impl IntoTextProp<M>,
+    optional: bool,
+    on_draft: impl FnOnce(String) + 'static,
+) {
+    let Some(field) = name else {
+        return;
     };
-    let draft = if bound.peek().as_deref() == Some(field) {
-        None
-    } else {
-        bound.set(Some(field.to_owned()));
-        let mut c = ctrl.write_unchecked();
+    let Some(ctx) = try_use_context::<FormSubmitContext>() else {
+        return;
+    };
+    let value_copy = value.into_text_prop().into_copy();
+    let ctrl_init = untrack(|| ctx.controller.get());
+    let init_val = untrack(|| value_copy.get());
+
+    let draft = ctrl_init.with_mut(|c| {
         if optional {
-            c.mark_optional(field);
+            c.mark_optional(&field);
         }
-        c.ensure_text_field(field, value);
-        c.take_restored_draft(field).filter(|d| d != value)
-    };
-    if ctrl.peek().text_ref(field) != Some(value) {
-        ctrl.write_unchecked().set_text(field, value);
+        c.ensure_text_field(&field, init_val.as_ref());
+        let d = c.take_restored_draft(&field).filter(|d| d != init_val.as_ref());
+        if c.text_ref(&field) != Some(init_val.as_ref()) {
+            c.set_text(&field, init_val.as_ref());
+        }
+        d
+    });
+
+    if let Some(d) = draft {
+        apply_restored_draft(d, on_draft);
     }
-    draft
+
+    let bound_ctrl = StoredValue::new(ctrl_init);
+    create_effect(move || {
+        let ctrl = ctx.controller.get();
+        let next = value_copy.get();
+        if bound_ctrl.get() != ctrl {
+            bound_ctrl.set(ctrl);
+            ctrl.with_mut(|c| {
+                if optional {
+                    c.mark_optional(&field);
+                }
+                c.ensure_text_field(&field, next.as_ref());
+            });
+        }
+        let differs = ctrl.with_untracked(|c| c.text_ref(&field) != Some(next.as_ref()));
+        if differs {
+            ctrl.with_mut(|c| c.set_text(&field, next.as_ref()));
+        }
+    });
 }
 
-/// Hands a parsed restored draft to the control's `on_change` once, after the mount commit.
-pub(crate) fn apply_restored_draft<T: 'static>(draft: Option<T>, on_change: Option<EventHandler<T>>) {
-    if let (Some(v), Some(handler)) = (draft, on_change) {
-        dioxus_core::queue_effect(move || handler.call(v));
-    }
+fn apply_restored_draft(draft: String, on_draft: impl FnOnce(String) + 'static) {
+    let pending = std::cell::RefCell::new(Some((draft, on_draft)));
+    create_effect(move || {
+        if let Some((draft_val, cb)) = pending.borrow_mut().take() {
+            cb(draft_val);
+        }
+    });
 }
 
 /// [`use_form_value`] for a single-choice control (radio group, select): the field is omitted
 /// while nothing is selected, and a restored draft is applied only when it names an enabled
 /// option.
 pub(crate) fn use_choice_form_value(
-    name: Option<&str>,
-    value: Option<&str>,
-    options: &[crate::components::listbox::ListOption],
-    on_change: Option<EventHandler<String>>,
+    name: Option<String>,
+    value: CopyProp<Option<Cow<'static, str>>>,
+    options: CopyProp<Vec<crate::components::listbox::ListOption>>,
+    on_change: Option<Callback<String>>,
 ) {
-    let draft = use_form_value(name, value.unwrap_or(""), true);
-    apply_restored_draft(
-        draft.filter(|d| options.iter().any(|o| !o.disabled && o.value == *d)),
-        on_change,
+    use_form_value(
+        name,
+        TextProp::Derived(Box::new(move || value.get().unwrap_or(Cow::Borrowed("")))),
+        true,
+        move |draft| {
+            let valid = untrack(|| {
+                options.with(|opts| opts.iter().any(|o| !o.disabled && o.value == draft))
+            });
+            if valid && let Some(handler) = on_change {
+                let _ = handler.try_call(draft);
+            }
+        },
     );
 }
 
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
-/// the checked state through `on_change` (or `action.invoke` when `on_change` is unset).
+/// the checked state through `on_change` (or `action_invoke` when `on_change` is unset).
 #[component]
 pub(crate) fn CheckedFormField(
-    name: String,
-    checked: bool,
-    #[props(default)] value: Option<String>,
-    #[props(default)] on_change: Option<EventHandler<bool>>,
-    #[props(default)] action: Option<ToggleAction>,
-) -> Element {
-    let submitted = if checked { value.as_deref().unwrap_or("on") } else { "" };
-    let draft = use_form_value(Some(&name), submitted, true);
-    if let Some(restored) = draft.map(|d| !d.is_empty()) {
+    #[prop(into)] name: String,
+    checked: Prop<bool>,
+    #[prop(default)] value: OptTextProp,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<bool>>,
+    #[prop(optional, strip_option, into)] action_invoke: Option<Callback<bool>>,
+) -> impl View {
+    let checked = checked.into_copy();
+    let value_copy = value.into_copy();
+    let submitted = TextProp::Derived(Box::new(move || {
+        if checked.get() {
+            value_copy.get().unwrap_or(Cow::Borrowed("on"))
+        } else {
+            Cow::Borrowed("")
+        }
+    }));
+
+    use_form_value(Some(name.clone()), submitted, true, move |draft| {
+        let restored = !draft.is_empty();
         if let Some(handler) = on_change {
-            dioxus_core::queue_effect(move || handler.call(restored));
-        } else if let Some(invoke) = action.and_then(|a| a.invoke) {
-            dioxus_core::queue_effect(move || invoke(restored));
+            let _ = handler.try_call(restored);
+        } else if let Some(invoke) = action_invoke {
+            let _ = invoke.try_call(restored);
         }
-    }
-    rsx! {
-        if checked {
-            HiddenInput { name, value: submitted.to_owned() }
-        }
-    }
+    });
+
+    Show::new(checked, move || {
+        HiddenInput::builder()
+            .name(name.clone())
+            .value(TextProp::Derived(Box::new(move || {
+                value_copy.get().unwrap_or(Cow::Borrowed("on"))
+            })))
+            .build()
+    })
 }
 
 /// Bare `<input type="hidden" name value>` for 0-JS HTML submissions: a hidden `TextInput` row
 /// that every host prunes from layout, paint, focus and the accessibility tree.
 #[component]
-pub(crate) fn HiddenInput(name: String, value: String) -> Element {
-    rsx! {
-        TextInput {
-            nv_table: crate::components::html_tables::html_form_control_name(Some(name)),
-            input_kind: InputKind::Hidden,
-            value: value,
-        }
-    }
+pub(crate) fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl View {
+    TextInput::builder()
+        .with(crate::components::html_tables::html_form_control_name_mod(
+            OptTextProp::Static(Some(Cow::Owned(name))),
+        ))
+        .input_kind(InputKind::Hidden)
+        .value(value)
+        .build()
 }
 
 /// Hidden form parameter inside [`Form`]: emits `<input type="hidden" name="..." value="...">`
 /// for 0-JS HTML submissions and mirrors `value` into [`FormController`] for native and hydrated
 /// WASM submissions (the prop always wins over a restored draft).
 #[component]
-pub fn FormHiddenField(name: String, value: String) -> Element {
-    let _ = use_form_value(Some(&name), &value, false);
-    rsx! {
-        HiddenInput { name, value }
-    }
+pub fn FormHiddenField(#[prop(into)] name: String, value: TextProp) -> impl View {
+    let value_copy = value.into_copy();
+    use_form_value(
+        Some(name.clone()),
+        TextProp::Derived(Box::new(move || value_copy.get())),
+        false,
+        |_| {},
+    );
+    HiddenInput::builder()
+        .name(name)
+        .value(TextProp::Derived(Box::new(move || value_copy.get())))
+        .build()
 }
 
 /// Submit button inside [`Form`] emitting `<button type="submit" name="..." value="...">` on Web
 /// and triggering [`FormController`] validation + submission on Native/Headless press.
-///
-/// On `wasm32`, `<button type="submit">` natively triggers the enclosing `<form onsubmit>` event
-/// once; `on_press` submission dispatch is therefore gated to non-`wasm32` targets so clicks never
-/// double-submit on Web.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn FormSubmitButton(
-    #[props(default)] variant: ButtonVariant,
-    #[props(default)] size: ButtonSize,
-    #[props(default)] loading: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] name: Option<String>,
-    #[props(default)] value: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
+    #[prop(default)] variant: Prop<ButtonVariant>,
+    #[prop(default)] size: Prop<ButtonSize>,
+    #[prop(default = false)] loading: Prop<bool>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] name: OptTextProp,
+    #[prop(default)] value: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
     #[cfg(not(target_arch = "wasm32"))]
-    let ctx = try_consume_context::<FormSubmitContext>();
+    let ctx = try_use_context::<FormSubmitContext>();
 
-    rsx! {
-        Button {
-            variant: variant,
-            size: size,
-            loading: loading,
-            disabled: disabled,
-            button_type: "submit".to_owned(),
-            name: name,
-            value: value,
-            test_id: test_id,
-            nv_style: nv_style,
-            on_press: move |_| {
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(c) = ctx {
-                    dispatch_form_submit(c);
-                }
-            },
-            {children}
-        }
-    }
+    Button::builder()
+        .variant(variant)
+        .size(size)
+        .loading(loading)
+        .disabled(disabled)
+        .button_type("submit")
+        .name(name)
+        .value(value)
+        .test_id(test_id)
+        .nv_style(nv_style)
+        .with(with)
+        .on_press(move |()| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(c) = ctx {
+                dispatch_form_submit(c);
+            }
+        })
+        .children(children)
+        .build()
 }

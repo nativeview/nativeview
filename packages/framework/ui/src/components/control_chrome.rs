@@ -4,8 +4,9 @@
 //! [`super::range_slider::RangeSlider`].
 
 use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::traits::{use_trait, Locale};
+use nativeview_interop::traits::{use_trait, Locale};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{CursorKind, TextAlign};
 use nativeview_tables::LayoutDirection;
 
 use crate::components::interactive::with_pressable_states;

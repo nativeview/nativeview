@@ -13,11 +13,9 @@ mod tokens;
 
 use core::fmt;
 
-use dioxus_core::{provide_context, try_consume_context, use_hook, Element};
-use dioxus_core_macro::{component, Props};
-use nativeview_dioxus::rsx;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_abi::ColorRgba;
+use nativeview_reactive::{create_effect, provide_context, try_use_context, LocalSignal};
+use nativeview_view::{component, AnyView, Prop, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 pub use nativeview_charts::ChartPalette;
@@ -28,8 +26,7 @@ pub use tokens::{
     SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
 };
 
-/// Zero-allocation `#rrggbb` / `#rrggbbaa` formatter for the remaining Phase-0 `style:` string
-/// bridge (deleted together with `style:` strings in Phase 1).
+/// Zero-allocation `#rrggbb` / `#rrggbbaa` formatter for debug / CSS color display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hex(pub ColorRgba);
 
@@ -48,7 +45,7 @@ impl fmt::Display for Hex {
     }
 }
 
-/// `color.hex()` in `style:` format strings.
+/// `color.hex()` color formatting helper.
 pub trait ColorHex {
     fn hex(self) -> Hex;
 }
@@ -60,24 +57,28 @@ impl ColorHex for ColorRgba {
     }
 }
 
-/// Provides a reactive [`Theme`] to all descendants; updates propagate only when it changes.
+/// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
 #[component]
-pub fn ThemeProvider(#[props(default)] theme: Theme, children: Element) -> Element {
-    let mut ctx = use_hook(|| provide_context(Signal::new(theme)));
-    if *ctx.peek() != theme {
-        ctx.set(theme);
+pub fn ThemeProvider(#[prop(default)] theme: Prop<Theme>, children: AnyView) -> impl View {
+    let ctx = LocalSignal::new(theme.get());
+    provide_context(ctx);
+    if theme.is_reactive() {
+        create_effect(move || {
+            let next = theme.get();
+            ctx.set_if_changed(next);
+        });
     }
-    rsx! { {children} }
+    children
 }
 
 /// Reads the nearest [`Theme`] (subscribing to theme switches and live
-/// [`nativeview_dioxus::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
+/// [`nativeview_interop::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
 ///
 /// Strictly zero heap allocations in steady state.
 pub fn use_theme() -> Theme {
-    let base = try_consume_context::<Signal<Theme>>().map_or(Theme::LIGHT, |sig| *sig.read());
+    let base = try_use_context::<LocalSignal<Theme>>().map_or(Theme::LIGHT, |sig| sig.get());
     let (scale, is_scoped) =
-        nativeview_dioxus::traits::use_trait_with_source::<nativeview_dioxus::traits::TextScale>();
+        nativeview_interop::traits::use_trait_with_source::<nativeview_interop::traits::TextScale>();
     if is_scoped {
         base.apply_scoped_text_scale(scale)
     } else {
@@ -85,7 +86,7 @@ pub fn use_theme() -> Theme {
     }
 }
 
-/// The backing `Signal<Theme>` of the nearest [`ThemeProvider`], if mounted.
-pub fn use_theme_signal() -> Option<Signal<Theme>> {
-    try_consume_context::<Signal<Theme>>()
+/// The backing `LocalSignal<Theme>` of the nearest [`ThemeProvider`], if mounted.
+pub fn use_theme_signal() -> Option<LocalSignal<Theme>> {
+    try_use_context::<LocalSignal<Theme>>()
 }

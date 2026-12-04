@@ -5,58 +5,26 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dioxus_core::{provide_context, try_consume_context, use_drop, use_hook, Element};
-use dioxus_core_macro::{component, Props};
-#[cfg(feature = "overlays")]
-use dioxus_signals::CopyValue;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_abi::hash::HashMap;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{TableAttr, TableWriter};
+use nativeview_abi::InteractionEvent;
+use nativeview_reactive::{
+    create_effect, on_cleanup, provide_context, try_use_context, untrack, CopyProp, Signal,
+};
+#[cfg(feature = "overlays")]
+use nativeview_reactive::StoredValue;
 pub use nativeview_shortcuts::{
     KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
     PlatformKeyStyle, ShortcutBindings, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec, Shortcuts,
 };
-use nativeview_store::{NodeId, Transaction};
-use nativeview_tables::tables::{Display, Interaction};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{Display, TextAlign};
+use nativeview_view::{
+    component, table_effect, AnyView, IntoProp, Node, OptProp, OptTextProp, Prop, Text, View,
+};
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
-
-/// Writes `Interaction::global_key_target(true)` and `Shortcuts::bindings` with value-keyed
-/// equality so unchanged shortcut sets skip resource rewrites on unrelated renders.
-struct ShortcutsTableWriter {
-    rules: Vec<PackedShortcutRule>,
-}
-
-impl TableWriter for ShortcutsTableWriter {
-    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        tx.edit::<Interaction>(node).global_key_target(true);
-        tx.edit::<Shortcuts>(node)
-            .bindings(Some(&ShortcutBindings::new(self.rules.clone())));
-    }
-
-    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        if tx.store().has::<Interaction>(node) {
-            tx.edit::<Interaction>(node).global_key_target(false);
-        }
-        tx.detach::<Shortcuts>(node);
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "type-erased Dioxus attribute diff: runs once per ShortcutProvider render after TypeId match"
-    )]
-    fn writes_same(&self, other: &dyn TableWriter) -> bool {
-        (other as &dyn std::any::Any)
-            .downcast_ref::<Self>()
-            .is_some_and(|o| o.rules == self.rules)
-    }
-
-    // Writes both `Interaction::global_key_target` and `Shortcuts::bindings`, so `target_table()`
-    // stays `None` per `TableWriter`'s single-table contract.
-}
 
 type ShortcutCallback = Rc<RefCell<Box<dyn FnMut()>>>;
 
@@ -87,10 +55,9 @@ struct ShortcutContext {
 struct ActiveShortcutScope(ShortcutScopeId);
 
 #[inline]
-fn bump_revision(mut revision: Signal<u64>) {
-    if let Ok(mut rev) = revision.try_write() {
-        *rev = rev.wrapping_add(1);
-    }
+fn bump_revision(revision: Signal<u64>) {
+    let next = revision.peek().wrapping_add(1);
+    let _ = revision.try_set(next);
 }
 
 /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
@@ -109,7 +76,7 @@ pub fn detect_platform_key_style() -> PlatformKeyStyle {
 
 /// Returns the active [`PlatformKeyStyle`] from the nearest [`ShortcutProvider`], or detects it.
 pub fn use_platform_key_style() -> PlatformKeyStyle {
-    try_consume_context::<ShortcutContext>()
+    try_use_context::<ShortcutContext>()
         .map(|ctx| ctx.platform)
         .unwrap_or_else(detect_platform_key_style)
 }
@@ -126,84 +93,83 @@ pub fn use_is_apple_platform() -> bool {
 /// Defaults to `display: contents` so wrapping any shell adds zero layout boxes.
 #[component]
 pub fn ShortcutProvider(
-    #[props(default)] platform: Option<PlatformKeyStyle>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let revision = use_signal(|| 0u64);
-    let ctx = use_hook(|| {
-        let mut mgr = ShortcutManager::new();
-        let root_scope = mgr.registry.push_scope(0, true, false);
-        let ctx = ShortcutContext {
-            manager: Rc::new(RefCell::new(mgr)),
-            revision,
-            platform: platform.unwrap_or_else(detect_platform_key_style),
+    #[prop(optional, strip_option)] platform: Option<PlatformKeyStyle>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    children: AnyView,
+) -> impl View {
+    let revision = Signal::new(0u64);
+    let mut mgr = ShortcutManager::new();
+    let root_scope = mgr.registry.push_scope(0, true, false);
+    let ctx = ShortcutContext {
+        manager: Rc::new(RefCell::new(mgr)),
+        revision,
+        platform: platform.unwrap_or_else(detect_platform_key_style),
+    };
+    provide_context(ctx.clone());
+    provide_context(ActiveShortcutScope(root_scope));
+
+    let manager_for_table = Rc::clone(&ctx.manager);
+    let mut prev_rules: Option<Vec<PackedShortcutRule>> = None;
+    let bindings_mod = table_effect(revision, move |tx, node, _: &u64| {
+        let active_rules: Vec<PackedShortcutRule> = {
+            let mut mgr = manager_for_table.borrow_mut();
+            let ShortcutManager {
+                registry,
+                packed_scratch,
+                ..
+            } = &mut *mgr;
+            registry.collect_active_packed(packed_scratch);
+            packed_scratch.clone()
         };
-        provide_context(ctx.clone());
-        provide_context(ActiveShortcutScope(root_scope));
-        ctx
+        if prev_rules.as_ref() == Some(&active_rules) {
+            return;
+        }
+        tx.edit::<Shortcuts>(node)
+            .bindings(Some(&ShortcutBindings::new(active_rules.clone())));
+        prev_rules = Some(active_rules);
     });
 
-    // Subscribe strictly to registry mutation revisions.
-    let _rev = *ctx.revision.read();
-    let active_rules: Vec<PackedShortcutRule> = {
-        let mut mgr = ctx.manager.borrow_mut();
-        let ShortcutManager {
-            registry,
-            packed_scratch,
-            ..
-        } = &mut *mgr;
-        registry.collect_active_packed(packed_scratch);
-        packed_scratch.clone()
-    };
-
-    let shortcuts_table = TableAttr::new(ShortcutsTableWriter {
-        rules: active_rules,
-    });
-
-    let wrapper_style = match nv_style {
-        Some(custom) => custom,
-        None => TypedStyle::new().display(Display::Contents),
-    };
     let manager_for_key = Rc::clone(&ctx.manager);
     let key_platform = ctx.platform;
 
-    rsx! {
-        view {
-            nv_table: shortcuts_table,
-            nv_style: wrapper_style,
-            onkeydown: move |ev: KeyEvent| {
-                let data = ev.data();
-                let input = ShortcutInput {
-                    key: data.key.as_str(),
-                    code: data.code.as_str(),
-                    key_code: data.key_code,
-                    meta: data.meta,
-                    ctrl: data.ctrl,
-                    shift: data.shift,
-                    alt: data.alt,
-                    repeat: data.repeat,
-                    is_composing: data.is_composing,
-                    in_text_input: data.in_text_input,
-                };
-                // Clone callback Rc and drop manager borrow BEFORE invoking user handler
-                // so handlers can safely open modals, register shortcuts, or mutate signals.
-                let matched_cb = {
-                    let mgr = manager_for_key.borrow();
-                    mgr.registry
-                        .resolve(&input, key_platform)
-                        .and_then(|id| mgr.handlers.get(&id).cloned())
-                };
-                if let Some(cb) = matched_cb {
-                    ev.stop_propagation();
-                    if let Ok(mut f) = cb.try_borrow_mut() {
-                        (f)();
-                    }
+    Node::new()
+        .global_key_target(true)
+        .with(bindings_mod)
+        .style(move || {
+            nv_style
+                .get()
+                .unwrap_or_else(|| TypedStyle::new().display(Display::Contents))
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            let input = ShortcutInput {
+                key: ev.key(),
+                code: ev.code(),
+                key_code: ev.key_code(),
+                meta: ev.meta(),
+                ctrl: ev.ctrl(),
+                shift: ev.shift(),
+                alt: ev.alt(),
+                repeat: ev.repeat(),
+                is_composing: ev.is_composing(),
+                in_text_input: ev.in_text_input(),
+            };
+            // Clone callback Rc and drop manager borrow BEFORE invoking user handler
+            // so handlers can safely open modals, register shortcuts, or mutate signals.
+            let matched_cb = {
+                let mgr = manager_for_key.borrow();
+                mgr.registry
+                    .resolve(&input, key_platform)
+                    .and_then(|id| mgr.handlers.get(&id).cloned())
+            };
+            if let Some(cb) = matched_cb {
+                cx.stop_propagation();
+                if let Ok(mut f) = cb.try_borrow_mut() {
+                    (f)();
                 }
-            },
-            {children}
-        }
-    }
+            }
+        })
+        .child(children)
 }
 
 /// Priority-ordered keyboard shortcut scope.
@@ -212,13 +178,18 @@ pub fn ShortcutProvider(
 /// scope's bindings nor its `blocks_lower_scopes` barrier take effect.
 #[component]
 pub fn ShortcutScope(
-    #[props(default = 0)] priority: i16,
-    #[props(default = true)] active: bool,
-    #[props(default = false)] blocks_lower_scopes: bool,
-    children: Element,
-) -> Element {
-    let _ = use_registered_scope(priority, active, blocks_lower_scopes);
-    rsx! { {children} }
+    #[prop(default = 0)] priority: Prop<i16>,
+    #[prop(default = true)] active: Prop<bool>,
+    #[prop(default = false)] blocks_lower_scopes: Prop<bool>,
+    children: AnyView,
+) -> impl View {
+    let _ = use_registered_scope(
+        priority.into_copy(),
+        active.into_copy(),
+        blocks_lower_scopes.into_copy(),
+        None,
+    );
+    children
 }
 
 /// A scope registered in the nearest [`ShortcutProvider`].
@@ -229,89 +200,124 @@ struct RegisteredScope {
 }
 
 /// Registers a scope in the nearest [`ShortcutProvider`] once, provides it to the calling
-/// component's descendants ([`use_shortcut`]), re-applies `(priority, active,
-/// blocks_lower_scopes)` on every render and pops it on drop. `None` outside a provider.
+/// component's descendants ([`use_shortcut`]), reactively updates `(priority, active,
+/// blocks_lower_scopes)` on changes, and pops it on scope disposal. `None` outside a provider.
 fn use_registered_scope(
-    priority: i16,
-    active: bool,
-    blocks_lower_scopes: bool,
+    priority: CopyProp<i16>,
+    active: CopyProp<bool>,
+    blocks_lower_scopes: CopyProp<bool>,
+    rearm_epoch: Option<Signal<u64>>,
 ) -> Option<RegisteredScope> {
-    let scope = use_hook(|| {
-        let ctx = try_consume_context::<ShortcutContext>()?;
-        let id = ctx
+    let ctx = try_use_context::<ShortcutContext>()?;
+    let init_priority = untrack(|| priority.get());
+    let init_active = untrack(|| active.get());
+    let init_blocks = untrack(|| blocks_lower_scopes.get());
+
+    let id = ctx
+        .manager
+        .borrow_mut()
+        .registry
+        .push_scope(init_priority, init_active, init_blocks);
+    provide_context(ActiveShortcutScope(id));
+    bump_revision(ctx.revision);
+    let registered = RegisteredScope { ctx, id };
+
+    if priority.is_reactive()
+        || active.is_reactive()
+        || blocks_lower_scopes.is_reactive()
+        || rearm_epoch.is_some()
+    {
+        let eff_scope = registered.clone();
+        create_effect(move || {
+            if let Some(epoch) = rearm_epoch {
+                let _ = epoch.get();
+            }
+            let p = priority.get();
+            let a = active.get();
+            let b = blocks_lower_scopes.get();
+            let changed = eff_scope
+                .ctx
+                .manager
+                .borrow_mut()
+                .registry
+                .update_scope(eff_scope.id, p, a, b);
+            if changed {
+                bump_revision(eff_scope.ctx.revision);
+            }
+        });
+    }
+
+    let drop_scope = registered.clone();
+    on_cleanup(move || {
+        if drop_scope
+            .ctx
             .manager
             .borrow_mut()
             .registry
-            .push_scope(priority, active, blocks_lower_scopes);
-        provide_context(ActiveShortcutScope(id));
-        bump_revision(ctx.revision);
-        Some(RegisteredScope { ctx, id })
-    });
-    if let Some(s) = &scope {
-        let changed = s.ctx.manager.borrow_mut().registry.update_scope(
-            s.id,
-            priority,
-            active,
-            blocks_lower_scopes,
-        );
-        if changed {
-            bump_revision(s.ctx.revision);
-        }
-    }
-    let drop_scope = scope.clone();
-    use_drop(move || {
-        if let Some(s) = drop_scope
-            && s.ctx.manager.borrow_mut().registry.pop_scope(s.id)
+            .pop_scope(drop_scope.id)
         {
-            bump_revision(s.ctx.revision);
+            bump_revision(drop_scope.ctx.revision);
         }
     });
-    scope
+
+    Some(registered)
 }
 
 /// Registers a declarative keyboard shortcut in the nearest [`ShortcutScope`] (or
-/// [`ShortcutProvider`] root scope), updating in place on re-renders and unregistering on drop.
-pub fn use_shortcut(spec: ShortcutSpec, handler: impl FnMut() + 'static) {
+/// [`ShortcutProvider`] root scope), updating reactively when `spec` changes and unregistering on
+/// scope disposal.
+pub fn use_shortcut<M>(spec: impl IntoProp<ShortcutSpec, M>, handler: impl FnMut() + 'static) {
+    let spec_prop = spec.into_prop();
+    let init_spec = untrack(|| spec_prop.get());
     debug_assert!(
-        spec.validate_portable().is_ok(),
+        init_spec.validate_portable().is_ok(),
         "non-portable ShortcutSpec: {:?}",
-        spec.validate_portable()
+        init_spec.validate_portable()
     );
-    let state = use_hook(|| {
-        let ctx = try_consume_context::<ShortcutContext>()?;
-        let scope = try_consume_context::<ActiveShortcutScope>()?;
-        let cb: ShortcutCallback = Rc::new(RefCell::new(Box::new(|| {})));
-        let id = {
-            let mut mgr = ctx.manager.borrow_mut();
-            let id = mgr.registry.register(scope.0, spec);
-            mgr.handlers.insert(id, Rc::clone(&cb));
-            id
-        };
-        bump_revision(ctx.revision);
-        Some((ctx, id, cb))
-    });
+    let Some(ctx) = try_use_context::<ShortcutContext>() else {
+        return;
+    };
+    let Some(scope) = try_use_context::<ActiveShortcutScope>() else {
+        return;
+    };
 
-    if let Some((ref ctx, id, ref cb)) = state {
-        if let Ok(mut slot) = cb.try_borrow_mut() {
-            *slot = Box::new(handler);
-        }
-        let changed = ctx.manager.borrow_mut().registry.update_binding(id, spec);
-        if changed {
-            bump_revision(ctx.revision);
-        }
+    let cb: ShortcutCallback = Rc::new(RefCell::new(Box::new(handler)));
+    let id = {
+        let mut mgr = ctx.manager.borrow_mut();
+        let id = mgr.registry.register(scope.0, init_spec);
+        mgr.handlers.insert(id, cb);
+        id
+    };
+    bump_revision(ctx.revision);
+
+    if spec_prop.is_reactive() {
+        let eff_ctx = ctx.clone();
+        create_effect(move || {
+            let next_spec = spec_prop.get();
+            debug_assert!(
+                next_spec.validate_portable().is_ok(),
+                "non-portable ShortcutSpec: {:?}",
+                next_spec.validate_portable()
+            );
+            let changed = eff_ctx
+                .manager
+                .borrow_mut()
+                .registry
+                .update_binding(id, next_spec);
+            if changed {
+                bump_revision(eff_ctx.revision);
+            }
+        });
     }
 
-    let drop_state = state.as_ref().map(|(c, id, _)| (c.clone(), *id));
-    use_drop(move || {
-        if let Some((c, id)) = drop_state {
-            let removed = {
-                let mut mgr = c.manager.borrow_mut();
-                mgr.handlers.remove(&id);
-                mgr.registry.unregister(id)
-            };
-            if removed {
-                bump_revision(c.revision);
-            }
+    on_cleanup(move || {
+        let removed = {
+            let mut mgr = ctx.manager.borrow_mut();
+            mgr.handlers.remove(&id);
+            mgr.registry.unregister(id)
+        };
+        if removed {
+            bump_revision(ctx.revision);
         }
     });
 }
@@ -327,65 +333,81 @@ const MODAL_BARRIER_PRIORITY: i16 = 100;
 /// ([INV:close-request-single-path]).
 #[cfg(feature = "overlays")]
 #[derive(Clone, Copy)]
-pub(crate) struct ModalShortcutBarrier(CopyValue<Option<RegisteredScope>>);
+pub(crate) struct ModalShortcutBarrier {
+    scope: StoredValue<Option<RegisteredScope>>,
+    rearm_epoch: Signal<u64>,
+}
 
 /// Mounts the calling modal's [`ModalShortcutBarrier`], active while `open`.
 #[cfg(feature = "overlays")]
-pub(crate) fn use_modal_shortcut_barrier(open: bool) -> ModalShortcutBarrier {
-    let scope = use_registered_scope(MODAL_BARRIER_PRIORITY, open, true);
-    ModalShortcutBarrier(use_hook(|| CopyValue::new(scope)))
+pub(crate) fn use_modal_shortcut_barrier(open: CopyProp<bool>) -> ModalShortcutBarrier {
+    let rearm_epoch = Signal::new(0u64);
+    let scope = use_registered_scope(
+        CopyProp::from_static(MODAL_BARRIER_PRIORITY),
+        open,
+        CopyProp::from_static(true),
+        Some(rearm_epoch),
+    );
+    ModalShortcutBarrier {
+        scope: StoredValue::new(scope),
+        rearm_epoch,
+    }
 }
 
 #[cfg(feature = "overlays")]
 impl ModalShortcutBarrier {
     /// Releases the barrier the moment the modal reports its close, so input dispatched before
     /// the next render (later in the same host batch, or in a host dispatch not rendered yet)
-    /// reaches lower scopes. The next render re-applies `open`: a vetoed close re-arms it.
+    /// reaches lower scopes. On the next reconcile, `rearm_epoch` re-applies `open`: a vetoed
+    /// close re-arms the barrier automatically.
     pub(crate) fn release(self) {
-        if let Some(s) = self.0.peek().as_ref()
-            && s.ctx.manager.borrow_mut().registry.set_scope_active(s.id, false)
-        {
-            bump_revision(s.ctx.revision);
-        }
+        self.scope.with(|opt| {
+            if let Some(s) = opt.as_ref()
+                && s.ctx.manager.borrow_mut().registry.set_scope_active(s.id, false)
+            {
+                bump_revision(s.ctx.revision);
+            }
+        });
+        let next = self.rearm_epoch.peek().wrapping_add(1);
+        let _ = self.rearm_epoch.try_set(next);
     }
 }
 
 /// Compact platform-idiomatic keyboard shortcut badge (e.g. `⌘K` on Apple, `Ctrl+K` elsewhere).
 #[component]
 pub fn ShortcutHint(
-    spec: ShortcutSpec,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
+    spec: Prop<ShortcutSpec>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+) -> impl View {
     let platform = use_platform_key_style();
-    let mut label = String::with_capacity(16);
-    spec.format_into(platform, &mut label);
+    let spec = spec.into_copy();
 
-    let badge_style = TypedStyle::new()
-        .padding_xy(theme.spacing.xs, 2.0)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.subtle,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.sm,
-            opacity: 1.0,
-            box_shadow: None,
-        })
-        .text_style(TypedTextStyle {
-            color: theme.text.secondary,
-            font_size: theme.typography.caption.size,
-            font_weight: 600,
-            text_align: TextAlign::Center,
-            opacity: 1.0,
-        })
-        .merge_opt(nv_style.as_ref());
-
-    rsx! {
-        text {
-            test_id: test_id,
-            nv_style: badge_style,
-            "{label}"
-        }
-    }
+    Text(move || {
+        let mut label = String::with_capacity(16);
+        spec.with(|s| s.format_into(platform, &mut label));
+        label
+    })
+    .test_id(test_id)
+    .style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .padding_xy(theme.spacing.xs, 2.0)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.subtle,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.sm,
+                opacity: 1.0,
+                box_shadow: None,
+            })
+            .text_style(TypedTextStyle {
+                color: theme.text.secondary,
+                font_size: theme.typography.caption.size,
+                font_weight: 600,
+                text_align: TextAlign::Center,
+                opacity: 1.0,
+            })
+            .merge_opt(nv_style.get().as_ref())
+    })
 }

@@ -1,13 +1,18 @@
 //! Reactive soft-keyboard inset hooks ([`use_keyboard_insets`], [`use_effective_bottom_inset`])
-//! and [`KeyboardAvoidingView`] layout container built directly on `nativeview_dioxus::use_trait`.
+//! and [`KeyboardAvoidingView`] layout container built directly on `nativeview_interop::traits::use_trait`.
 
-use dioxus_core_macro::Props;
 use nativeview_abi::EdgeInsets;
-use nativeview_dioxus::prelude::*;
-pub use nativeview_dioxus::{effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets};
+pub use nativeview_interop::traits::{
+    effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets, SafeAreaInsets,
+};
+use nativeview_interop::traits::use_trait;
+use nativeview_style::TypedStyle;
+use nativeview_view::{
+    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+};
 
-/// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest [`TraitScope`] or
-/// [`TraitProvider`] (zero re-renders on unrelated trait updates).
+/// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest trait scope
+/// (zero re-renders on unrelated trait updates).
 #[inline]
 pub fn use_keyboard_insets() -> KeyboardInsets {
     use_trait::<KeyboardInsets>()
@@ -28,41 +33,45 @@ pub fn use_effective_bottom_inset() -> f32 {
 /// cleanly above both the virtual keyboard and bottom home indicator with zero double-padding.
 #[component]
 pub fn KeyboardAvoidingView(
-    #[props(default = true)] include_safe_area: bool,
-    #[props(default)] extra_bottom_padding: f32,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] test_id: Option<String>,
-    children: Element,
-) -> Element {
-    let keyboard = use_keyboard_insets();
-    let safe_bottom = if include_safe_area {
-        use_trait::<SafeAreaInsets>().bottom
-    } else {
-        0.0
-    };
-    let extra = if extra_bottom_padding.is_finite() {
-        extra_bottom_padding.max(0.0)
-    } else {
-        0.0
-    };
-    let bottom = effective_bottom_inset(safe_bottom, keyboard) + extra;
+    #[prop(default = true)] include_safe_area: Prop<bool>,
+    #[prop(default = 0.0)] extra_bottom_padding: Prop<f32>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl View {
+    let include_safe_area = include_safe_area.into_copy();
+    let extra_bottom_padding = extra_bottom_padding.into_copy();
+    let nv_style = nv_style.into_copy();
 
-    let container_style = TypedStyle::new()
-        .flex_col()
-        .width_pct(100.0)
-        .padding_insets(EdgeInsets {
-            top: 0.0,
-            right: 0.0,
-            bottom,
-            left: 0.0,
+    Node::new()
+        .test_id(test_id)
+        .with(with)
+        .style(move || {
+            let keyboard = use_keyboard_insets();
+            let safe_bottom = if include_safe_area.get() {
+                use_trait::<SafeAreaInsets>().bottom
+            } else {
+                0.0
+            };
+            let extra_raw = extra_bottom_padding.get();
+            let extra = if extra_raw.is_finite() {
+                extra_raw.max(0.0)
+            } else {
+                0.0
+            };
+            let bottom = effective_bottom_inset(safe_bottom, keyboard) + extra;
+
+            TypedStyle::new()
+                .flex_col()
+                .width_pct(100.0)
+                .padding_insets(EdgeInsets {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom,
+                    left: 0.0,
+                })
+                .merge_opt(nv_style.get().as_ref())
         })
-        .merge_opt(nv_style.as_ref());
-
-    rsx! {
-        view {
-            test_id: test_id,
-            nv_style: container_style,
-            {children}
-        }
-    }
+        .child(children)
 }

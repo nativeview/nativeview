@@ -6,10 +6,11 @@
 mod common;
 
 use common::UiHarness;
-use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_reactive::Signal;
 use nativeview_ui::prelude::*;
-use nativeview_ui::{use_shortcut, ModFlags, NamedShortcutKey, ShortcutProvider, ShortcutSpec};
+use nativeview_ui::{use_shortcut, ModFlags, NamedShortcutKey, ShortcutSpec};
+use nativeview_view::{component, view, Node, Show, Text, View};
 
 /// Dispatches one `KeyDown` targeting `tid` (as a host does: one batch, then a render).
 fn key(h: &mut UiHarness, tid: &str, key: &str, flags: EventFlags) -> bool {
@@ -23,27 +24,39 @@ fn key(h: &mut UiHarness, tid: &str, key: &str, flags: EventFlags) -> bool {
 }
 
 #[component]
-fn EscapableDialogApp() -> Element {
-    let mut open = use_signal(|| true);
-    let mut changes = use_signal(|| 0u32);
-    let mut closes = use_signal(|| 0u32);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+fn EscapableDialogApp() -> impl View {
+    let open = Signal::new(true);
+    let changes = Signal::new(0u32);
+    let closes = Signal::new(0u32);
+
+    let reopen = Node::new()
+        .test_id("reopen")
+        .on_press(move |_| open.set(true))
+        .child(Text("reopen"));
+    let state_txt = Text(move || format!("{}:{}/{}", open.get(), changes.get(), closes.get()))
+        .test_id("state");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Dialog {
-                    open: open(),
+                {reopen}
+                {state_txt}
+                Dialog(
+                    open: open,
                     keep_mounted: true,
                     test_id: "esc-dlg",
                     on_open_change: move |next: bool| {
-                        changes += 1;
+                        changes.update(|c| *c += 1);
                         open.set(next);
                     },
-                    on_close: move |()| closes += 1,
-                    pressable { test_id: "esc-dlg-body", onpress: move |_| {}, text { "body" } }
-                }
-                pressable { test_id: "reopen", onpress: move |_| open.set(true), text { "reopen" } }
-                text { test_id: "state", "{open}:{changes}/{closes}" }
+                    on_close: move |()| closes.update(|c| *c += 1),
+                    children: ChildrenFn::new(|| {
+                        Node::new()
+                            .test_id("esc-dlg-body")
+                            .on_press(|_| {})
+                            .child(Text("body"))
+                    }),
+                )
             }
         }
     }
@@ -51,7 +64,7 @@ fn EscapableDialogApp() -> Element {
 
 #[test]
 fn escape_and_go_back_close_the_dialog_exactly_once_per_request() {
-    let mut h = UiHarness::new(EscapableDialogApp);
+    let mut h = UiHarness::new(|| EscapableDialogApp::builder().build());
     assert_eq!(h.text_of("state"), "true:0/0");
 
     assert!(key(&mut h, "esc-dlg-body", "Escape", EventFlags::EMPTY));
@@ -92,43 +105,53 @@ fn escape_and_go_back_close_the_dialog_exactly_once_per_request() {
 }
 
 #[component]
-fn StackedEscapePolicyApp() -> Element {
-    let mut pop_open = use_signal(|| true);
-    let mut sticky_open = use_signal(|| true);
-    let mut sticky_changes = use_signal(|| 0u32);
-    let mut pop_changes = use_signal(|| 0u32);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+fn StackedEscapePolicyApp() -> impl View {
+    let pop_open = Signal::new(true);
+    let sticky_open = Signal::new(true);
+    let sticky_changes = Signal::new(0u32);
+    let pop_changes = Signal::new(0u32);
+
+    let state_txt = Text(move || {
+        format!(
+            "{}:{}|{}:{}",
+            pop_open.get(),
+            pop_changes.get(),
+            sticky_open.get(),
+            sticky_changes.get()
+        )
+    })
+    .test_id("state");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Popover {
-                    open: pop_open(),
+                Popover(
+                    open: pop_open,
                     keep_mounted: true,
                     trigger_label: "Pop",
                     test_id: "pop",
                     on_open_change: move |next: bool| {
-                        pop_changes += 1;
+                        pop_changes.update(|c| *c += 1);
                         pop_open.set(next);
                     },
-                    text { "popover body" }
+                ) {
+                    "popover body"
                 }
                 // Later sibling: the topmost overlay, a modal that refuses `Escape`.
-                Dialog {
-                    open: sticky_open(),
+                Dialog(
+                    open: sticky_open,
                     keep_mounted: true,
                     close_on_escape: false,
                     close_label: "Close",
                     test_id: "sticky",
                     on_open_change: move |next: bool| {
-                        sticky_changes += 1;
+                        sticky_changes.update(|c| *c += 1);
                         sticky_open.set(next);
                     },
-                    text { "sticky body" }
+                ) {
+                    "sticky body"
                 }
-                text {
-                    test_id: "state",
-                    "{pop_open}:{pop_changes}|{sticky_open}:{sticky_changes}"
-                }
+                {state_txt}
             }
         }
     }
@@ -138,7 +161,7 @@ fn StackedEscapePolicyApp() -> Element {
 /// the escapable popover beneath it stays open; once the modal closes, the popover is next.
 #[test]
 fn non_escapable_modal_blocks_close_requests_beneath_it() {
-    let mut h = UiHarness::new(StackedEscapePolicyApp);
+    let mut h = UiHarness::new(|| StackedEscapePolicyApp::builder().build());
     assert_eq!(h.text_of("state"), "true:0|true:0");
     assert_eq!(
         h.overlay_row(h.find("sticky")).map(|(_, _, f)| f
@@ -157,29 +180,32 @@ fn non_escapable_modal_blocks_close_requests_beneath_it() {
 }
 
 #[component]
-fn NonEscapablePopoverInDialogApp() -> Element {
-    let mut dlg_open = use_signal(|| true);
-    let mut pop_open = use_signal(|| true);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+fn NonEscapablePopoverInDialogApp() -> impl View {
+    let dlg_open = Signal::new(true);
+    let pop_open = Signal::new(true);
+    let state_txt = Text(move || format!("{}|{}", dlg_open.get(), pop_open.get())).test_id("state");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Dialog {
-                    open: dlg_open(),
+                Dialog(
+                    open: dlg_open,
                     keep_mounted: true,
                     test_id: "dlg",
                     on_open_change: move |next: bool| dlg_open.set(next),
-                    Popover {
-                        open: pop_open(),
+                ) {
+                    Popover(
+                        open: pop_open,
                         keep_mounted: true,
                         close_on_escape: false,
                         trigger_label: "Pop",
                         test_id: "pop",
                         on_open_change: move |next: bool| pop_open.set(next),
-                        text { "popover body" }
+                    ) {
+                        "popover body"
                     }
                 }
-                text { test_id: "state", "{dlg_open}|{pop_open}" }
+                {state_txt}
             }
         }
     }
@@ -191,46 +217,59 @@ fn NonEscapablePopoverInDialogApp() -> Element {
 /// Web E2E (`hosts/web-shell/e2e/close_request_e2e.mjs`) checks that half in Chrome.
 #[test]
 fn non_escapable_non_modal_overlay_is_skipped() {
-    let mut h = UiHarness::new(NonEscapablePopoverInDialogApp);
+    let mut h = UiHarness::new(|| NonEscapablePopoverInDialogApp::builder().build());
     assert_eq!(h.text_of("state"), "true|true");
     let _ = key(&mut h, "pop-content", "Escape", EventFlags::EMPTY);
     assert_eq!(h.text_of("state"), "false|true");
 }
 
 #[component]
-fn ConsumedEscapeApp() -> Element {
-    let mut pop_open = use_signal(|| true);
-    let shortcut_hits = use_signal(|| 0u32);
-    let shortcut_on = use_signal(|| true);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+fn ConsumedEscapeApp() -> impl View {
+    let pop_open = Signal::new(true);
+    let shortcut_hits = Signal::new(0u32);
+    let shortcut_on = Signal::new(true);
+
+    let state_txt =
+        Text(move || format!("{}|{}", pop_open.get(), shortcut_hits.get())).test_id("state");
+
+    let shortcut_view = Show::new(shortcut_on, move || {
+        EscapeShortcut::builder()
+            .hits(shortcut_hits)
+            .on(shortcut_on)
+            .build()
+    });
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             ShortcutProvider {
-                if shortcut_on() {
-                    EscapeShortcut { hits: shortcut_hits, on: shortcut_on }
-                }
+                {shortcut_view}
                 Col {
-                    Popover {
-                        open: pop_open(),
+                    {state_txt}
+                    Popover(
+                        open: pop_open,
                         keep_mounted: true,
                         trigger_label: "Pop",
                         test_id: "pop",
                         on_open_change: move |next: bool| pop_open.set(next),
-                        pressable {
-                            test_id: "stops",
-                            onpress: move |_| {},
-                            onkeydown: move |ev: KeyEvent| ev.stop_propagation(),
-                            text { "stops" }
-                        }
-                        pressable {
-                            test_id: "prevents",
-                            onpress: move |_| {},
-                            onkeydown: move |ev: KeyEvent| ev.prevent_default(),
-                            text { "prevents" }
-                        }
-                        pressable { test_id: "plain", onpress: move |_| {}, text { "plain" } }
-                    }
-                    text { test_id: "state", "{pop_open}|{shortcut_hits}" }
+                        children: ChildrenFn::new(|| {
+                            (
+                                Node::new()
+                                    .test_id("stops")
+                                    .on_press(|_| {})
+                                    .on_key(InteractionEvent::KeyDown, |cx| cx.stop_propagation())
+                                    .child(Text("stops")),
+                                Node::new()
+                                    .test_id("prevents")
+                                    .on_press(|_| {})
+                                    .on_key(InteractionEvent::KeyDown, |cx| cx.prevent_default())
+                                    .child(Text("prevents")),
+                                Node::new()
+                                    .test_id("plain")
+                                    .on_press(|_| {})
+                                    .child(Text("plain")),
+                            )
+                        }),
+                    )
                 }
             }
         }
@@ -238,19 +277,21 @@ fn ConsumedEscapeApp() -> Element {
 }
 
 #[component]
-fn EscapeShortcut(mut hits: Signal<u32>, mut on: Signal<bool>) -> Element {
-    use_shortcut(ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape), move || {
-        hits += 1;
-        on.set(false);
-    });
-    rsx! {}
+fn EscapeShortcut(hits: Signal<u32>, on: Signal<bool>) -> impl View {
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape),
+        move || {
+            hits.update(|c| *c += 1);
+            on.set(false);
+        },
+    );
 }
 
 /// A consumed `Escape` is the app's, never a close request: a listener that stops propagation or
 /// prevents the default, or a bound app shortcut. The first unconsumed one closes the popover.
 #[test]
 fn consumed_escape_is_never_a_close_request() {
-    let mut h = UiHarness::new(ConsumedEscapeApp);
+    let mut h = UiHarness::new(|| ConsumedEscapeApp::builder().build());
     assert_eq!(h.text_of("state"), "true|0");
 
     // The app shortcut consumes the first `Escape` (and then unregisters itself).
@@ -273,7 +314,7 @@ fn consumed_escape_is_never_a_close_request() {
 #[test]
 fn a_batch_with_an_unconsumed_close_key_routes_one_request_in_any_order() {
     for order in [["plain", "prevents"], ["prevents", "plain"]] {
-        let mut h = UiHarness::new(ConsumedEscapeApp);
+        let mut h = UiHarness::new(|| ConsumedEscapeApp::builder().build());
         let _ = key(&mut h, "plain", "Escape", EventFlags::EMPTY); // spend the app shortcut
         assert_eq!(h.text_of("state"), "true|1");
         let mut batch = EventBatchBuf::new();
@@ -284,7 +325,7 @@ fn a_batch_with_an_unconsumed_close_key_routes_one_request_in_any_order() {
         assert_eq!(h.text_of("state"), "false|1", "{order:?}");
     }
     // Only consumed keys in the batch: no request.
-    let mut h = UiHarness::new(ConsumedEscapeApp);
+    let mut h = UiHarness::new(|| ConsumedEscapeApp::builder().build());
     let _ = key(&mut h, "plain", "Escape", EventFlags::EMPTY);
     let mut batch = EventBatchBuf::new();
     h.push_keydown(&mut batch, "prevents", "Escape", false);

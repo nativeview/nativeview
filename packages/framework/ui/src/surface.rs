@@ -8,15 +8,16 @@
 
 use nativeview_abi::ColorRgba;
 pub use nativeview_adaptive_paint::{
-    AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone, SystemColor,
+    AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, SemanticTone, SystemColor,
+    TypedStyleAdaptiveExt as AdaptiveStyleExt, TypedStyleAdaptiveExt,
 };
-use nativeview_dioxus::{TextAlign, TypedStyle};
-use nativeview_tables::tables::BoxShadow;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{BoxShadow, TextAlign};
 
 /// Typed full visual surface specification emitted atomically by [`SurfaceStyleExt::surface`].
 ///
 /// Defaults to `C = ColorRgba` (zero-allocation fixed paint); pass [`AdaptiveColor`] or
-/// [`nativeview_dioxus::SystemColor`] directly or via [`TypedSurfaceStyle::adaptive`] for OS adaptive
+/// [`SystemColor`] directly or via [`TypedSurfaceStyle::adaptive`] for OS adaptive
 /// system colors and Light/Dark pairs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedSurfaceStyle<C = ColorRgba> {

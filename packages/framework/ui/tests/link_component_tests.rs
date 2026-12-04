@@ -6,48 +6,53 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::UiHarness;
-use dioxus_signals::WritableExt;
 use nativeview_abi::{InteractionEvent, TextRunFlags, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS};
-use nativeview_dioxus::prelude::*;
 use nativeview_linking::{Link as LinkTable, LinkRel, LinkTarget, LinkingBackend, MemoryLinking};
+use nativeview_reactive::Signal;
+use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
-use nativeview_ui::{provide_linking_backend, Link, Theme, ThemeProvider};
+use nativeview_tables::tables::{Accessibility, AriaRole, Display, Interaction};
+use nativeview_ui::{provide_linking_backend, Link, ModifierList, Theme, ThemeProvider};
+use nativeview_view::{component, table_fn, view, Node, Text, View};
 
 #[test]
-fn link_sets_aria_role_interaction_defaults_and_chains_nv_table_without_wrapper() {
+fn link_sets_aria_role_interaction_defaults_and_chains_modifier_without_wrapper() {
     #[component]
-    fn App() -> Element {
-        let extra = table_attr::<nativeview_image::Image, _>(
-            nativeview_image::ImageRow {
-                src: Some(nativeview_image::ImageSrc::Url("https://cdn.example/icon.png".into())),
+    fn App() -> impl View {
+        let extra = ModifierList::new().with(table_fn(|tx, node| {
+            let row = nativeview_image::ImageRow {
+                src: Some(nativeview_image::ImageSrc::Url(
+                    "https://cdn.example/icon.png".into(),
+                )),
                 alt: "icon".into(),
                 ..Default::default()
-            },
-            nativeview_image::ImageRow::write,
-        );
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                Link {
-                    test_id: Some("chained-link".to_owned()),
+            };
+            nativeview_image::ImageRow::write(tx, node, &row);
+        }));
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                Link(
+                    test_id: "chained-link",
                     href: "https://example.com/docs",
                     target: LinkTarget::Blank,
                     rel: LinkRel::NOFOLLOW,
-                    accessibility_label: Some("Read documentation".to_owned()),
-                    accessibility_hint: Some("Opens in browser".to_owned()),
-                    nv_table: Some(extra),
-                    text { "Docs" }
+                    accessibility_label: "Read documentation",
+                    accessibility_hint: "Opens in browser",
+                    with: extra,
+                ) {
+                    "Docs"
                 }
             }
         }
     }
 
-    let h = UiHarness::new(App);
+    let h = UiHarness::new(|| App::builder().build());
     let id = h.find("chained-link");
     let store = h.surface.store();
 
-    let a11y = store.try_row::<Accessibility>(id).expect("Accessibility row");
+    let a11y = store
+        .try_row::<Accessibility>(id)
+        .expect("Accessibility row");
     assert_eq!(a11y.role(), Some(AriaRole::Link));
     assert_eq!(a11y.label(), "Read documentation");
     assert_eq!(a11y.hint(), "Opens in browser");
@@ -65,8 +70,10 @@ fn link_sets_aria_role_interaction_defaults_and_chains_nv_table_without_wrapper(
     assert_eq!(link.target(), LinkTarget::Blank);
     assert_eq!(link.rel(), LinkRel::NOFOLLOW);
 
-    // Chained caller nv_table lands on the exact same node with zero wrapper views.
-    let img = store.try_row::<nativeview_image::Image>(id).expect("chained nv.image row on same node");
+    // Chained caller modifier lands on the exact same node with zero wrapper views.
+    let img = store
+        .try_row::<nativeview_image::Image>(id)
+        .expect("chained nv.image row on same node");
     assert_eq!(img.alt(), "icon");
 }
 
@@ -80,33 +87,31 @@ fn link_explicit_onpress_fires_and_overrides_default_external_open() {
     CLICKS.lock().unwrap().clear();
 
     #[component]
-    fn App() -> Element {
-        use_hook(|| {
-            let b = BACKEND.lock().unwrap().clone().unwrap();
-            provide_linking_backend(b as Arc<dyn LinkingBackend>);
-        });
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                Link {
-                    test_id: Some("explicit-link".to_owned()),
+    fn App() -> impl View {
+        let b = BACKEND.lock().unwrap().clone().unwrap();
+        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                Link(
+                    test_id: "explicit-link",
                     href: "https://example.com/override",
-                    onpress: move |_| {
+                    on_press: move |()| {
                         CLICKS.lock().unwrap().push("handled".to_owned());
                     },
-                    text { "Custom" }
+                ) {
+                    "Custom"
                 }
             }
         }
     }
 
-    let mut h = UiHarness::new(App);
+    let mut h = UiHarness::new(|| App::builder().build());
     h.press("explicit-link");
 
     assert_eq!(CLICKS.lock().unwrap().as_slice(), &["handled".to_owned()]);
     assert!(
         mem.opened_urls().is_empty(),
-        "explicit onpress must override default URL-open fallback"
+        "explicit on_press must override default URL-open fallback"
     );
 }
 
@@ -117,50 +122,38 @@ fn link_native_default_onpress_opens_safe_external_urls_and_ignores_unsafe_or_mi
     *BACKEND.lock().unwrap() = Some(Arc::clone(&mem));
 
     #[component]
-    fn WithBackendApp() -> Element {
-        use_hook(|| {
-            let b = BACKEND.lock().unwrap().clone().unwrap();
-            provide_linking_backend(b as Arc<dyn LinkingBackend>);
-        });
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                Link {
-                    test_id: Some("ext-https".to_owned()),
-                    href: "https://nv.dev/guide",
-                    text { "Guide" }
-                }
-                Link {
-                    test_id: Some("ext-mailto".to_owned()),
-                    href: "mailto:hello@nv.dev",
-                    text { "Email" }
-                }
-                Link {
-                    test_id: Some("rel-internal".to_owned()),
-                    href: "/docs/intro",
-                    text { "Internal" }
-                }
-                Link {
-                    test_id: Some("unsafe-js".to_owned()),
-                    href: "javascript:alert(1)",
-                    text { "Bad" }
-                }
+    fn WithBackendApp() -> impl View {
+        let b = BACKEND.lock().unwrap().clone().unwrap();
+        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                Link(test_id: "ext-https", href: "https://nv.dev/guide") { "Guide" }
+                Link(test_id: "ext-mailto", href: "mailto:hello@nv.dev") { "Email" }
+                Link(test_id: "rel-internal", href: "/docs/intro") { "Internal" }
+                Link(test_id: "unsafe-js", href: "javascript:alert(1)") { "Bad" }
             }
         }
     }
 
-    let mut h = UiHarness::new(WithBackendApp);
+    let mut h = UiHarness::new(|| WithBackendApp::builder().build());
     h.press("ext-https");
     h.press("ext-mailto");
     assert_eq!(
         mem.opened_urls(),
-        vec!["https://nv.dev/guide".to_owned(), "mailto:hello@nv.dev".to_owned()]
+        vec![
+            "https://nv.dev/guide".to_owned(),
+            "mailto:hello@nv.dev".to_owned()
+        ]
     );
 
-    // Relative and unsafe links without explicit onpress must not subscribe Press or open URLs.
+    // Relative and unsafe links without explicit on_press must not subscribe Press or open URLs.
     for tid in ["rel-internal", "unsafe-js"] {
         let id = h.find(tid);
-        let inter = h.surface.store().try_row::<Interaction>(id).expect("Interaction");
+        let inter = h
+            .surface
+            .store()
+            .try_row::<Interaction>(id)
+            .expect("Interaction");
         assert!(
             !inter.listeners().contains(InteractionEvent::Press),
             "{tid} must not subscribe default external open Press listener"
@@ -169,19 +162,14 @@ fn link_native_default_onpress_opens_safe_external_urls_and_ignores_unsafe_or_mi
 
     // Without any registered LinkingBackend, pressing an external Link no-ops gracefully.
     #[component]
-    fn NoBackendApp() -> Element {
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                Link {
-                    test_id: Some("orphan-ext".to_owned()),
-                    href: "https://example.com/no-backend",
-                    text { "Noop" }
-                }
+    fn NoBackendApp() -> impl View {
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                Link(test_id: "orphan-ext", href: "https://example.com/no-backend") { "Noop" }
             }
         }
     }
-    let mut h_noop = UiHarness::new(NoBackendApp);
+    let mut h_noop = UiHarness::new(|| NoBackendApp::builder().build());
     h_noop.press("orphan-ext");
 }
 
@@ -192,37 +180,42 @@ fn link_rerender_updates_href_target_rel_and_press_subscription() {
     *BACKEND.lock().unwrap() = Some(Arc::clone(&mem));
 
     #[component]
-    fn App() -> Element {
-        use_hook(|| {
-            let b = BACKEND.lock().unwrap().clone().unwrap();
-            provide_linking_backend(b as Arc<dyn LinkingBackend>);
-        });
-        let mut step = use_signal(|| 0u8);
-        let (href, target, rel) = match step() {
-            0 => ("/internal", LinkTarget::Default, LinkRel::EMPTY),
-            1 => ("https://example.com/v2", LinkTarget::Blank, LinkRel::NOFOLLOW),
-            _ => ("https://example.com/v3", LinkTarget::Parent, LinkRel::NOOPENER),
-        };
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                pressable {
-                    test_id: "advance",
-                    onpress: move |_| step.set(step() + 1),
-                    text { "Next" }
-                }
-                Link {
-                    test_id: Some("dyn-link".to_owned()),
-                    href: href,
-                    target: target,
-                    rel: rel,
-                    text { "Dynamic" }
+    fn App() -> impl View {
+        let b = BACKEND.lock().unwrap().clone().unwrap();
+        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        let step = Signal::new(0u8);
+        let advance = Node::new()
+            .test_id("advance")
+            .on_press(move |_| step.update(|v| *v += 1))
+            .child(Text("Next"));
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                {advance}
+                Link(
+                    test_id: "dyn-link",
+                    href: move || match step.get() {
+                        0 => "/internal",
+                        1 => "https://example.com/v2",
+                        _ => "https://example.com/v3",
+                    },
+                    target: move || match step.get() {
+                        0 => LinkTarget::Default,
+                        1 => LinkTarget::Blank,
+                        _ => LinkTarget::Parent,
+                    },
+                    rel: move || match step.get() {
+                        0 => LinkRel::EMPTY,
+                        1 => LinkRel::NOFOLLOW,
+                        _ => LinkRel::NOOPENER,
+                    },
+                ) {
+                    "Dynamic"
                 }
             }
         }
     }
 
-    let mut h = UiHarness::new(App);
+    let mut h = UiHarness::new(|| App::builder().build());
     let id = h.find("dyn-link");
     {
         let store = h.surface.store();
@@ -280,26 +273,30 @@ fn link_rerender_updates_href_target_rel_and_press_subscription() {
 #[test]
 fn inline_link_inside_text_compiles_interactive_text_run() {
     #[component]
-    fn App() -> Element {
-        rsx! {
-            ThemeProvider {
-                theme: Theme::default(),
-                text {
-                    test_id: "rich-para",
-                    "Read the "
-                    Link {
-                        test_id: Some("inline-link".to_owned()),
-                        href: "/docs",
-                        nv_style: Some(TypedStyle::new().display(Display::Inline)),
-                        "docs"
-                    }
-                    " now."
-                }
+    fn App() -> impl View {
+        let para = Node::new()
+            .test_id("rich-para")
+            .with(table_fn(|tx, n| {
+                let _ = tx.edit::<nativeview_tables::tables::TextContent>(n);
+            }))
+            .child((
+            Text("Read the "),
+            Link::builder()
+                .test_id("inline-link")
+                .href("/docs")
+                .nv_style(TypedStyle::new().display(Display::Inline))
+                .children(Text("docs"))
+                .build(),
+            Text(" now."),
+        ));
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                {para}
             }
         }
     }
 
-    let h = UiHarness::new(App);
+    let h = UiHarness::new(|| App::builder().build());
     let para_id = h.find("rich-para");
     let link_id = h.find("inline-link");
     let paragraphs = h

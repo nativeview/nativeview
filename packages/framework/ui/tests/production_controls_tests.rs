@@ -7,16 +7,17 @@
 mod common;
 
 use common::UiHarness;
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_ui::prelude::*;
 use nativeview_ui::Orientation;
+use nativeview_view::{component, view, AnyView, Text, View};
 
 // ---------------------------------------------------------------------------
 // 1. Anchored Overlay Wiring E2E (`Popover`, `Tooltip`, `DropdownMenu`)
 // ---------------------------------------------------------------------------
 
 #[component]
-fn AnchoredOverlaysApp() -> Element {
+fn AnchoredOverlaysApp() -> impl View {
     let vp = Viewport::new(800.0, 600.0);
     let bottom_right_anchor = Rect::new(720.0, 540.0, 60.0, 36.0);
     let top_edge_anchor = Rect::new(350.0, 10.0, 80.0, 28.0);
@@ -25,42 +26,39 @@ fn AnchoredOverlaysApp() -> Element {
         MenuItem::new("delete", "Delete").destructive(true),
     ];
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                padding: 8.0,
-                gap: 8.0,
-                Popover {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Col(padding: 8.0, gap: 8.0) {
+                Popover(
                     test_id: "anchored-pop",
                     open: true,
                     trigger_label: "Info",
-                    anchor_rect: Some(bottom_right_anchor),
-                    overlay_size: Some(Size::new(200.0, 120.0)),
-                    viewport: Some(vp),
-                    position_options: Some(
-                        PositionOptions::new(Placement::BottomStart).with_auto_size(true)
-                    ),
-                    text { "Body" }
+                    anchor_rect: bottom_right_anchor,
+                    overlay_size: Size::new(200.0, 120.0),
+                    viewport: vp,
+                    position_options: PositionOptions::new(Placement::BottomStart).with_auto_size(true),
+                ) {
+                    "Body"
                 }
-                Tooltip {
+                Tooltip(
                     test_id: "anchored-tip",
-                    open: Some(true),
+                    open: true,
                     content: "Tip",
-                    anchor_rect: Some(top_edge_anchor),
-                    overlay_size: Some(Size::new(140.0, 36.0)),
-                    viewport: Some(vp),
-                    text { "Hover" }
+                    anchor_rect: top_edge_anchor,
+                    overlay_size: Size::new(140.0, 36.0),
+                    viewport: vp,
+                ) {
+                    "Hover"
                 }
-                DropdownMenu {
+                DropdownMenu(
                     test_id: "anchored-menu",
                     open: true,
                     trigger_label: "Actions",
                     items: items,
-                    anchor_rect: Some(bottom_right_anchor),
-                    overlay_size: Some(Size::new(180.0, 100.0)),
-                    viewport: Some(vp),
-                }
+                    anchor_rect: bottom_right_anchor,
+                    overlay_size: Size::new(180.0, 100.0),
+                    viewport: vp,
+                )
             }
         }
     }
@@ -68,7 +66,7 @@ fn AnchoredOverlaysApp() -> Element {
 
 #[test]
 fn anchored_overlays_flip_and_expose_computed_geometry() {
-    let h = UiHarness::new(AnchoredOverlaysApp);
+    let h = UiHarness::new(|| AnchoredOverlaysApp::builder().build());
 
     // Popover at bottom-right with BottomStart double-flips to TopEnd.
     let pop = h.find("anchored-pop-content");
@@ -187,34 +185,32 @@ fn combobox_state_keyboard_multi_select_custom_filter_and_ime_guard() {
 }
 
 #[component]
-fn ComboboxApp() -> Element {
-    let mut chosen = use_signal(Vec::<String>::new);
-    let mut loading = use_signal(|| false);
-    let mut composing = use_signal(|| false);
+fn ComboboxApp() -> impl View {
+    let chosen = LocalSignal::new(Vec::<String>::new());
+    let loading = Signal::new(false);
+    let composing = Signal::new(false);
     let opts = vec![
         ComboboxOption::new("rust", "Rust"),
         ComboboxOption::new("zig", "Zig").disabled(true),
         ComboboxOption::new("swift", "Swift"),
     ];
+    let selected_txt = Text(move || chosen.with(|v| v.join(","))).test_id("cb-selected");
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                padding: 12.0,
-                gap: 8.0,
-                Combobox {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Col(padding: 12.0, gap: 8.0) {
+                {selected_txt}
+                Combobox(
                     test_id: "cb",
                     label: "Languages",
                     options: opts,
                     multi: true,
-                    loading: loading(),
-                    composing: composing(),
-                    on_change: move |vals| chosen.set(vals),
-                }
-                Button { test_id: "toggle-loading", on_press: move |_| loading.toggle(), "Load" }
-                Button { test_id: "toggle-ime", on_press: move |_| composing.toggle(), "IME" }
-                text { test_id: "cb-selected", "{chosen().join(\",\")}" }
+                    loading: loading,
+                    composing: composing,
+                    on_change: move |vals: Vec<String>| chosen.set(vals),
+                )
+                Button(test_id: "toggle-loading", on_press: move |()| loading.update(|v| *v = !*v)) { "Load" }
+                Button(test_id: "toggle-ime", on_press: move |()| composing.update(|v| *v = !*v)) { "IME" }
             }
         }
     }
@@ -222,7 +218,7 @@ fn ComboboxApp() -> Element {
 
 #[test]
 fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
-    let mut h = UiHarness::new(ComboboxApp);
+    let mut h = UiHarness::new(|| ComboboxApp::builder().build());
 
     let input = h.find("cb-input");
     assert_eq!(h.raw_str(input, "accessibilityRole"), Some("combobox"));
@@ -295,31 +291,34 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
     h.keydown("cb-input", "Escape", false);
     assert!(h.maybe_find("cb-listbox").is_none());
     let cb_input = h.find("cb-input");
-    assert_eq!(h.cursor(cb_input), Some(nativeview_tables::interaction::CursorKind::Text));
+    assert_eq!(
+        h.cursor(cb_input),
+        Some(nativeview_tables::interaction::CursorKind::Text)
+    );
     assert!(h.has_state_rule(cb_input, nativeview_tables::interaction::InteractionState::FOCUS));
     assert_eq!(h.border_width(cb_input), 1.0);
 }
 
 #[component]
-fn ComboboxExternalSyncApp() -> Element {
-    let mut selected = use_signal(|| vec!["rust".to_owned()]);
+fn ComboboxExternalSyncApp() -> impl View {
+    let selected = LocalSignal::new(vec!["rust".to_owned()]);
     let opts = vec![
         ComboboxOption::new("rust", "Rust"),
         ComboboxOption::new("swift", "Swift"),
     ];
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Combobox {
+                Combobox(
                     test_id: "sync-cb",
                     options: opts,
-                    selected: selected(),
+                    selected: selected,
                     multi: false,
-                }
-                Button {
+                )
+                Button(
                     test_id: "ext-set-swift",
-                    on_press: move |_| selected.set(vec!["swift".to_owned()]),
+                    on_press: move |()| selected.set(vec!["swift".to_owned()]),
+                ) {
                     "SetSwift"
                 }
             }
@@ -329,20 +328,38 @@ fn ComboboxExternalSyncApp() -> Element {
 
 #[test]
 fn combobox_syncs_external_selected_prop_and_real_option_ids() {
-    let mut h = UiHarness::new(ComboboxExternalSyncApp);
+    let mut h = UiHarness::new(|| ComboboxExternalSyncApp::builder().build());
     h.focus("sync-cb-input");
-    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "id"), Some("sync-cb-option-rust"));
-    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"), Some("true"));
-    assert_eq!(h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-option-rust"), "id"),
+        Some("sync-cb-option-rust")
+    );
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"),
+        Some("true")
+    );
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"),
+        Some("false")
+    );
 
     h.press("ext-set-swift");
-    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"), Some("false"));
-    assert_eq!(h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"),
+        Some("false")
+    );
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"),
+        Some("true")
+    );
 
     // Native light-dismiss `close` closes listbox & updates aria-expanded.
     h.custom("sync-cb-listbox", "close", false);
     assert!(h.maybe_find("sync-cb-listbox").is_none());
-    assert_eq!(h.raw_str(h.find("sync-cb-input"), "ariaExpanded"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("sync-cb-input"), "ariaExpanded"),
+        Some("false")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -357,19 +374,16 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
         .with_max_primary(SplitBound::Ratio(0.7))
         .with_min_secondary(SplitBound::Pixels(250.0));
 
-    // Usable = 1000px; bounds = [200, min(700, 750) = 700].
     assert_eq!(sp.usable_size(), 1000.0);
     assert_eq!(sp.effective_bounds_px(), (200.0, 700.0));
     assert_eq!(sp.primary_px(), 500.0);
     assert_eq!(sp.secondary_px(), 500.0);
 
-    // Drag clamped at max_primary (700) and min_primary (200).
     assert_eq!(sp.apply_drag_delta(400.0), 700.0);
     assert_eq!(sp.secondary_px(), 300.0);
     assert_eq!(sp.apply_drag_delta(-900.0), 200.0);
     assert_eq!(sp.secondary_px(), 800.0);
 
-    // Keyboard End/Home/ArrowRight/ArrowLeft.
     assert!(sp.handle_key("End", 50.0));
     assert_eq!(sp.primary_px(), 700.0);
     assert!(sp.handle_key("Home", 50.0));
@@ -379,7 +393,6 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
     assert!(sp.handle_key("ArrowLeft", 25.0));
     assert_eq!(sp.primary_px(), 225.0);
 
-    // Collapse saves 225px ratio and restores cleanly.
     assert!(sp.collapse());
     assert!(sp.is_collapsed());
     assert_eq!(sp.primary_px(), 0.0);
@@ -388,7 +401,6 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
     assert!(!sp.is_collapsed());
     assert!((sp.primary_px() - 225.0).abs() < 1e-2);
 
-    // Vertical orientation responds to ArrowUp/ArrowDown and ignores ArrowLeft/Right.
     let mut vert = SplitPaneState::new(Orientation::Vertical, 506.0, 0.4)
         .with_divider_size(6.0)
         .with_min_primary(SplitBound::Ratio(0.2))
@@ -401,32 +413,31 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
 }
 
 #[component]
-fn SplitPaneApp() -> Element {
-    let mut last_ratio = use_signal(|| 0.5f32);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::DARK,
-            SplitPane {
+fn SplitPaneApp() -> impl View {
+    let last_ratio = Signal::new(0.5f32);
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            SplitPane(
                 test_id: "sp",
                 orientation: Orientation::Horizontal,
                 container_size: 806.0,
                 divider_size: 6.0,
                 initial_ratio: 0.5,
                 min_primary: SplitBound::Pixels(160.0),
-                max_primary: Some(SplitBound::Pixels(600.0)),
+                max_primary: SplitBound::Pixels(600.0),
                 min_secondary: SplitBound::Pixels(160.0),
                 keyboard_step_px: 40.0,
-                on_change: move |r| last_ratio.set(r),
-                primary: rsx! { text { test_id: "left-pane", "Left {last_ratio:.2}" } },
-                secondary: rsx! { text { test_id: "right-pane", "Right" } },
-            }
+                on_change: move |r: f32| last_ratio.set(r),
+                primary: AnyView::new(Text(move || format!("Left {:.2}", last_ratio.get())).test_id("left-pane")),
+                secondary: AnyView::new(Text("Right").test_id("right-pane")),
+            )
         }
     }
 }
 
 #[test]
 fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
-    let mut h = UiHarness::new(SplitPaneApp);
+    let mut h = UiHarness::new(|| SplitPaneApp::builder().build());
 
     let div = h.find("sp-divider");
     assert_eq!(h.raw_str(div, "accessibilityRole"), Some("separator"));
@@ -445,10 +456,12 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
 
     // Enter collapses primary to 0px; Enter again restores to 440px.
     h.keydown("sp-divider", "Enter", false);
-    assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("sp-primary"), "data-collapsed"),
+        Some("true")
+    );
     assert_eq!(h.raw_str(h.find("sp-divider"), "ariaValueNow"), Some("0"));
     h.keydown("sp-divider", "Enter", false);
-    // Pointer drag resizes primary pane and suppresses the trailing `Press` collapse!
     assert_eq!(
         h.capture_mode(h.find("sp-divider")),
         Some(nativeview_tables::tables::PointerCaptureMode::OnPrimaryDown)
@@ -457,25 +470,50 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
         h.cursor(h.find("sp-divider")),
         Some(nativeview_tables::interaction::CursorKind::ColResize)
     );
-    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerDown, 440.0, 50.0, 1, true);
-    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerMove, 520.0, 50.0, 1, true);
-    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerUp, 520.0, 50.0, 0, true);
-    // Trailing Press after a drag (>2px) must NOT toggle collapse!
+    h.pointer_event(
+        "sp-divider",
+        nativeview_abi::InteractionEvent::PointerDown,
+        440.0,
+        50.0,
+        1,
+        true,
+    );
+    h.pointer_event(
+        "sp-divider",
+        nativeview_abi::InteractionEvent::PointerMove,
+        520.0,
+        50.0,
+        1,
+        true,
+    );
+    h.pointer_event(
+        "sp-divider",
+        nativeview_abi::InteractionEvent::PointerUp,
+        520.0,
+        50.0,
+        0,
+        true,
+    );
     h.press("sp-divider");
-    assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("sp-primary"), "data-collapsed"),
+        Some("false")
+    );
     let primary_w2 = h
         .backend
         .layout_of(h.find("sp-primary"))
         .expect("sp-primary layout")
         .width;
-    assert!((primary_w2 - 520.0).abs() < 1.0, "expected 520px after +80px drag, got {primary_w2}");
+    assert!(
+        (primary_w2 - 520.0).abs() < 1.0,
+        "expected 520px after +80px drag, got {primary_w2}"
+    );
 }
 
 // ---------------------------------------------------------------------------
 // 4. BottomSheet State Machine + HeadlessBackend E2E
 // ---------------------------------------------------------------------------
 
-/// AT `SetNumericValue` on the `role="slider"` handle snaps to the nearest detent (never dismisses).
 #[test]
 fn bottom_sheet_set_value_percent_snaps_to_nearest_detent() {
     let mut sheet = BottomSheetState::new(
@@ -501,13 +539,12 @@ fn bottom_sheet_set_value_percent_snaps_to_nearest_detent() {
 fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
     let mut sheet = BottomSheetState::new(
         vec![SheetDetent::Full, SheetDetent::Peek, SheetDetent::Half],
-        1, // Half (0.50) after sorting -> [Peek(0.25), Half(0.50), Full(0.92)]
+        1,
         1000.0,
     );
     assert_eq!(sheet.active_detent(), SheetDetent::Half);
     assert!((sheet.sheet_height_px() - 500.0).abs() < 1e-2);
 
-    // Upward drag expands sheet up to Full (920px), passing excess upward delta to inner scroll!
     let res = sheet.handle_drag_delta(-500.0, 0.0);
     match res {
         DragHandoff::SheetMoved {
@@ -522,19 +559,15 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
         other => panic!("expected SheetMoved, got {other:?}"),
     }
 
-    // Further upward drag while fully expanded hands off 100% to inner scroll.
     assert_eq!(
         sheet.handle_drag_delta(-120.0, 80.0),
         DragHandoff::InnerScroll { delta_y: -120.0 }
     );
-
-    // Downward drag while inner scroll_top > 0 scrolls inner content first!
     assert_eq!(
         sheet.handle_drag_delta(50.0, 100.0),
         DragHandoff::InnerScroll { delta_y: 50.0 }
     );
 
-    // Downward drag exceeding inner_scroll_top consumes scroll_top and drags sheet with remainder.
     let handoff = sheet.handle_drag_delta(150.0, 50.0);
     match handoff {
         DragHandoff::SheetMoved {
@@ -549,7 +582,6 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
         other => panic!("expected SheetMoved, got {other:?}"),
     }
 
-    // Fast downward flick snaps from 0.82 down to Half (0.50).
     assert_eq!(
         sheet.end_drag(800.0),
         SheetSnapOutcome::Snapped {
@@ -558,8 +590,6 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
             fraction: 0.50,
         }
     );
-
-    // Fast upward flick snaps from Half up to Full.
     assert_eq!(
         sheet.end_drag(-900.0),
         SheetSnapOutcome::Snapped {
@@ -569,18 +599,17 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
         }
     );
 
-    // Slow drag below half of Peek (0.25 * 0.5 = 0.125) dismisses cleanly.
-    sheet.open_at(0); // Peek = 0.25
-    let _ = sheet.handle_drag_delta(180.0, 0.0); // 0.25 - 0.18 = 0.07
+    sheet.open_at(0);
+    let _ = sheet.handle_drag_delta(180.0, 0.0);
     assert_eq!(sheet.end_drag(20.0), SheetSnapOutcome::Dismissed);
     assert!(!sheet.is_open());
 
-    // Fast downward flick from Peek dismisses when dismissible, stays at Peek when non-dismissible.
     sheet.open_at(0);
     assert_eq!(sheet.end_drag(750.0), SheetSnapOutcome::Dismissed);
 
-    let mut persistent = BottomSheetState::new(vec![SheetDetent::Custom(0.3), SheetDetent::Full], 0, 800.0)
-        .with_dismissible(false);
+    let mut persistent =
+        BottomSheetState::new(vec![SheetDetent::Custom(0.3), SheetDetent::Full], 0, 800.0)
+            .with_dismissible(false);
     assert_eq!(
         persistent.end_drag(1200.0),
         SheetSnapOutcome::Snapped {
@@ -593,27 +622,29 @@ fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
 }
 
 #[component]
-fn BottomSheetApp() -> Element {
-    let mut open = use_signal(|| true);
-    let mut last_detent = use_signal(|| String::from("half"));
+fn BottomSheetApp() -> impl View {
+    let open = Signal::new(true);
+    let last_detent = LocalSignal::new(String::from("half"));
+    let status = Text(move || format!("{}|{}", open.get(), last_detent.get()))
+        .test_id("sheet-status");
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                BottomSheet {
+                {status}
+                BottomSheet(
                     test_id: "sheet",
-                    open: open(),
+                    open: open,
                     title: "Details",
                     viewport_height: 600.0,
-                    initial_detent: 1,
-                    on_dismiss: move |_| open.set(false),
+                    initial_detent: 1usize,
+                    on_dismiss: move |()| open.set(false),
                     on_detent_change: move |d: SheetDetent| {
                         last_detent.set(format!("{:.2}", d.fraction()));
                     },
-                    text { "Scrollable content" }
+                ) {
+                    "Scrollable content"
                 }
-                text { test_id: "sheet-status", "{open}|{last_detent}" }
             }
         }
     }
@@ -621,7 +652,7 @@ fn BottomSheetApp() -> Element {
 
 #[test]
 fn bottom_sheet_headless_e2e_detents_keyboard_and_dismiss() {
-    let mut h = UiHarness::new(BottomSheetApp);
+    let mut h = UiHarness::new(|| BottomSheetApp::builder().build());
 
     let sheet = h.find("sheet");
     assert_eq!(h.raw_str(sheet, "accessibilityRole"), Some("dialog"));
@@ -634,19 +665,16 @@ fn bottom_sheet_headless_e2e_detents_keyboard_and_dismiss() {
     assert_eq!(h.raw_str(handle, "ariaValueMin"), Some("25"));
     assert_eq!(h.raw_str(handle, "ariaValueMax"), Some("92"));
 
-    // ArrowUp snaps Half -> Full (92%).
     h.keydown("sheet-handle", "ArrowUp", false);
     assert_eq!(h.raw_str(h.find("sheet-handle"), "ariaValueNow"), Some("92"));
     assert_eq!(h.text_of("sheet-status"), "true|0.92");
 
-    // Home snaps to Peek (25%); inner scrollview handles scroll events cleanly.
     #[cfg(feature = "virtual-list")]
     h.scroll("sheet-scroll", 40.0);
     h.keydown("sheet-handle", "Home", false);
     assert_eq!(h.raw_str(h.find("sheet-handle"), "ariaValueNow"), Some("25"));
     assert_eq!(h.text_of("sheet-status"), "true|0.25");
 
-    // ArrowDown from Peek dismisses the sheet cleanly.
     h.keydown("sheet-handle", "ArrowDown", false);
     assert!(h.maybe_find("sheet").is_none());
     assert_eq!(h.text_of("sheet-status"), "false|0.25");
@@ -654,7 +682,7 @@ fn bottom_sheet_headless_e2e_detents_keyboard_and_dismiss() {
 
 #[test]
 fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
-    let mut h = UiHarness::new(BottomSheetApp);
+    let mut h = UiHarness::new(|| BottomSheetApp::builder().build());
     let sheet = h.find("sheet");
     assert!(h.maybe_find("sheet-backdrop").is_none());
     assert_eq!(
@@ -673,36 +701,59 @@ fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
         h.capture_mode(handle),
         Some(nativeview_tables::tables::PointerCaptureMode::OnPrimaryDown)
     );
-    assert_eq!(h.cursor(handle), Some(nativeview_tables::interaction::CursorKind::Grab));
+    assert_eq!(
+        h.cursor(handle),
+        Some(nativeview_tables::interaction::CursorKind::Grab)
+    );
 
-    // Drag downward by 260px on a 600px viewport from Half (300px -> 40px < Peek/2) -> dismiss!
-    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerDown, 200.0, 300.0, 1, true);
-    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerMove, 200.0, 560.0, 1, true);
-    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerUp, 200.0, 560.0, 0, true);
+    h.pointer_event(
+        "sheet-handle",
+        nativeview_abi::InteractionEvent::PointerDown,
+        200.0,
+        300.0,
+        1,
+        true,
+    );
+    h.pointer_event(
+        "sheet-handle",
+        nativeview_abi::InteractionEvent::PointerMove,
+        200.0,
+        560.0,
+        1,
+        true,
+    );
+    h.pointer_event(
+        "sheet-handle",
+        nativeview_abi::InteractionEvent::PointerUp,
+        200.0,
+        560.0,
+        0,
+        true,
+    );
     assert!(h.maybe_find("sheet").is_none());
     assert_eq!(h.text_of("sheet-status"), "false|half");
 }
 
 #[component]
-fn HoverTooltipAndRangeApp() -> Element {
+fn HoverTooltipAndRangeApp() -> impl View {
     let today = nativeview_i18n::CalendarDate::new(2026, 6, 15).expect("valid test date");
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Tooltip {
+                Tooltip(
                     test_id: "hover-tip",
                     content: "Top-layer hint",
                     trigger: nativeview_ui::TooltipTrigger::Wrapper,
-                    open_delay_ms: 40,
-                    hover_grace_ms: 40,
-                    text { "Target" }
+                    open_delay_ms: 40u32,
+                    hover_grace_ms: 40u32,
+                ) {
+                    "Target"
                 }
-                DateRangePicker {
+                DateRangePicker(
                     test_id: "hover-drp",
-                    today: Some(today),
+                    today: today,
                     default_open: true,
-                }
+                )
             }
         }
     }
@@ -710,16 +761,13 @@ fn HoverTooltipAndRangeApp() -> Element {
 
 #[test]
 fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
-    let mut h = UiHarness::new(HoverTooltipAndRangeApp);
+    let mut h = UiHarness::new(|| HoverTooltipAndRangeApp::builder().build());
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
-    // PointerEnter opens Tooltip in OverlayLayer::Tooltip after the open delay (real
-    // `nativeview_timer` on native hosts); PointerLeave closes it after the hover grace.
     let enter = nativeview_abi::InteractionEvent::PointerEnter;
     let leave = nativeview_abi::InteractionEvent::PointerLeave;
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
     assert!(h.maybe_find("hover-tip-bubble").is_none(), "open is delayed");
-    // A pointer that leaves before the delay never opens it.
     h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
     h.advance_real_time(100);
     assert!(h.maybe_find("hover-tip-bubble").is_none(), "cancelled by leave");
@@ -739,13 +787,22 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
         ))
     );
     h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
-    assert!(h.maybe_find("hover-tip-bubble").is_some(), "hover grace keeps it briefly");
+    assert!(
+        h.maybe_find("hover-tip-bubble").is_some(),
+        "hover grace keeps it briefly"
+    );
     h.advance_real_time(100);
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
-    // DateRangePicker: clicking anchor (June 10) + hovering June 14 previews June 10..=14!
     h.press("hover-drp-cell-2026-06-10");
-    h.pointer_event("hover-drp-cell-2026-06-14", nativeview_abi::InteractionEvent::PointerEnter, 20.0, 20.0, 0, false);
+    h.pointer_event(
+        "hover-drp-cell-2026-06-14",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        20.0,
+        20.0,
+        0,
+        false,
+    );
     assert_eq!(
         h.raw_str(h.find("hover-drp-cell-2026-06-12"), "data-in-range"),
         Some("true")
@@ -757,17 +814,17 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
 }
 
 #[component]
-fn LoneTooltipApp() -> Element {
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Tooltip {
+fn LoneTooltipApp() -> impl View {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Tooltip(
                 test_id: "hover-tip",
                 content: "Top-layer hint",
                 trigger: nativeview_ui::TooltipTrigger::Wrapper,
-                open_delay_ms: 40,
-                hover_grace_ms: 40,
-                text { "Target" }
+                open_delay_ms: 40u32,
+                hover_grace_ms: 40u32,
+            ) {
+                "Target"
             }
         }
     }
@@ -775,17 +832,20 @@ fn LoneTooltipApp() -> Element {
 
 #[test]
 fn pending_tooltip_escape_raises_the_close_request_and_visible_one_consumes_it() {
-    let mut h = UiHarness::new(LoneTooltipApp);
+    let mut h = UiHarness::new(|| LoneTooltipApp::builder().build());
     let enter = nativeview_abi::InteractionEvent::PointerEnter;
     let leave = nativeview_abi::InteractionEvent::PointerLeave;
-    // Escape cancels a pending open without being consumed: it raises the close request that
-    // closes the topmost escapable overlay (an enclosing dialog in real apps).
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
     h.keydown("hover-tip-trigger", "Escape", false);
-    assert!(h.last_close_request, "a pending tooltip does not consume Escape");
+    assert!(
+        h.last_close_request,
+        "a pending tooltip does not consume Escape"
+    );
     h.advance_real_time(100);
-    assert!(h.maybe_find("hover-tip-bubble").is_none(), "cancelled by Escape");
-    // A visible tooltip consumes it.
+    assert!(
+        h.maybe_find("hover-tip-bubble").is_none(),
+        "cancelled by Escape"
+    );
     h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
     h.advance_real_time(100);
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
@@ -795,4 +855,3 @@ fn pending_tooltip_escape_raises_the_close_request_and_visible_one_consumes_it()
     assert!(!h.last_close_request, "a visible tooltip consumes Escape");
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 }
-

@@ -512,6 +512,12 @@ impl<T: 'static> CopyProp<T> {
         })
     }
 
+    /// Returns `true` if this copy prop reads reactive state rather than a static stored value.
+    #[inline]
+    pub const fn is_reactive(self) -> bool {
+        unpack_copy_prop(self.tagged_index).0 != COPY_PROP_STORED
+    }
+
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {

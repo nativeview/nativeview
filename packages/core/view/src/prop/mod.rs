@@ -20,6 +20,13 @@ pub enum Prop<T: 'static> {
     Derived(Box<dyn Fn() -> T>),
 }
 
+impl<T: Default + 'static> Default for Prop<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::Static(T::default())
+    }
+}
+
 impl<T: 'static> Prop<T> {
     /// Returns `true` if this prop reads reactive state and must be bound to an effect.
     #[inline]

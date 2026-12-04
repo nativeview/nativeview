@@ -2,13 +2,17 @@
 //! `<details>` / `<summary>` (working with 0 bytes of JavaScript on Web & static GitHub Pages)
 //! paired with a [`SpringSpec`]-driven [`DisclosureSpring`] controller for smooth native motion.
 
-use dioxus_core::EventHandler;
-use dioxus_core_macro::Props;
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_motion::{MotionPreference, SpringSpec, SpringState};
+use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
+use nativeview_view::{
+    component, use_controlled_signal, AnyView, AriaProps, For, ModifierList, Node, OptProp,
+    OptTextProp, Prop, Text, TextProp, View,
+};
 
-use crate::components::interactive::{use_instance_id, with_pressable_states};
+use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -77,165 +81,171 @@ impl DisclosureSpring {
 }
 
 /// Accessible single disclosure emitting native HTML5 `<details>` and `<summary>`.
-///
-/// - On Web (even with JavaScript completely disabled): `<details>`/`<summary>` expands/collapses
-///   natively with 0 B JS, and optional `group_name` emits `<details name="...">` for native
-///   exclusive accordion grouping.
-/// - On Native (Skia/Headless) and hydrated Web: tracks open state, drives [`DisclosureSpring`],
-///   supports `Enter`/`Space` keyboard toggling, and notifies `on_open_change`.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Disclosure(
-    summary: String,
-    #[props(default)] open: Option<bool>,
-    #[props(default)] default_open: bool,
-    #[props(default)] group_name: Option<String>,
-    #[props(default)] disabled: bool,
-    #[props(default)] on_open_change: Option<EventHandler<bool>>,
-    #[props(default)] id: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let mut internal_open = use_signal(|| default_open);
-    let mut spring = use_signal(|| DisclosureSpring::new(open.unwrap_or(default_open)));
+    summary: TextProp,
+    #[prop(default)] open: OptProp<bool>,
+    #[prop(default = false)] default_open: bool,
+    #[prop(default)] group_name: OptTextProp,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
+    #[prop(default)] id: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    let open_ctrl = use_controlled_signal(open, default_open, on_open_change);
+    let spring = LocalSignal::new(DisclosureSpring::new(untrack(|| open_ctrl.get())));
+    create_effect(move || {
+        let is_open = open_ctrl.get();
+        spring.with_mut(|s| {
+            if s.is_open() != is_open {
+                s.set_open(is_open);
+            }
+        });
+    });
 
-    let is_open = match open {
-        Some(v) => v,
-        None => internal_open(),
-    };
-    if spring.peek().is_open() != is_open {
-        spring.write_unchecked().set_open(is_open);
-    }
-
+    let id_str = untrack(|| id.get()).map(std::borrow::Cow::into_owned);
+    let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id(
         "nv-disclosure",
-        id.as_deref()
+        id_str
+            .as_deref()
             .filter(|s| !s.is_empty())
-            .or(test_id.as_deref()),
+            .or(tid_str.as_deref()),
     );
-    let details_id = id
+    let details_id = id_str
         .as_deref()
         .filter(|s| !s.is_empty())
         .unwrap_or(&base_id)
         .to_owned();
     let summary_id = format!("{base_id}-summary");
     let content_id = format!("{base_id}-content");
-    let aria_expanded = if is_open { "true" } else { "false" };
 
-    let container_style = TypedStyle::new()
-        .flex_col()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-            border_color: theme.border.default,
-            border_radius: theme.radius.md,
-            opacity: if disabled { 0.55 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nv_style.as_ref());
-
-    let summary_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_row()
-            .min_width_px(0.0)
-            .min_height_px(theme.scaled_control_px(38.0))
-            .justify_content(FlexJustify::SpaceBetween)
-            .align_items(FlexAlign::Center)
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .surface(TypedSurfaceStyle {
-                background: ColorRgba::TRANSPARENT,
-                // Reserved (transparent) so Forced Colors paints the summary button's edge.
-                border_width: 1.0,
-                border_color: ColorRgba::TRANSPARENT,
-                border_radius: theme.radius.md,
-                opacity: 1.0,
-                box_shadow: None,
-            }),
-        &theme,
-        ColorRgba::TRANSPARENT,
-        disabled,
+    let disabled = disabled.into_copy();
+    let nv_style = nv_style.into_copy();
+    let details_mod = crate::components::html_tables::html_details_mod(
+        Prop::Derived(Box::new(move || open_ctrl.get())),
+        group_name,
     );
+    let summary_mod = crate::components::html_tables::html_summary_mod();
+    let content_data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+        let expanded = if open_ctrl.get() { "true" } else { "false" };
+        vec![("nv-open".to_owned(), expanded.to_owned())]
+    });
 
-    let summary_text_style = TypedStyle::new()
-        .flex_shrink(1.0)
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.body.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.body.size,
-            font_weight: 600,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-
-    let content_style = TypedStyle::new()
-        .flex_col()
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .gap(theme.spacing.xs);
-
-    let is_controlled = open.is_some();
-    let tab_index = if disabled { -1 } else { 0 };
-    let details_table = crate::components::html_tables::html_details_table(is_open, group_name);
-    let summary_table = crate::components::html_tables::html_summary_table();
-
-    rsx! {
-        view {
-            id: "{details_id}",
-            test_id: "{base_id}",
-            nv_table: details_table,
-            nv_style: container_style,
-            view {
-                test_id: "{summary_id}",
-                nv_table: summary_table,
-                accessibility_role: "button",
-                aria_expanded: "{aria_expanded}",
-                aria_controls: "{content_id}",
-                disabled: disabled,
-                tab_index: tab_index,
-                nv_style: summary_style,
-                onpress: move |_| {
-                    if !disabled {
-                        let next = !is_open;
-                        if !is_controlled {
-                            internal_open.set(next);
-                        }
-                        spring.write().set_open(next);
-                        if let Some(handler) = on_open_change {
-                            handler.call(next);
-                        }
-                    }
-                },
-                onkeydown: move |ev: KeyEvent| {
-                    let data = ev.data();
-                    let key = data.key.as_str();
-                    if !disabled && matches!(key, "Enter" | " " | "Space") {
-                        let next = !is_open;
-                        if !is_controlled {
-                            internal_open.set(next);
-                        }
-                        spring.write().set_open(next);
-                        if let Some(handler) = on_open_change {
-                            handler.call(next);
-                        }
-                    }
-                },
-                text {
-                    nv_style: summary_text_style,
-                    "{summary}"
-                }
-            }
-            view {
-                id: "{content_id}",
-                test_id: "{content_id}",
-                nv_table: crate::components::html_tables::html_data_attrs(vec![("nv-open".to_owned(), aria_expanded.to_owned())]),
-                nv_style: content_style,
-                {children}
-            }
+    let toggle = move || {
+        if !untrack(|| disabled.get()) {
+            let next = !untrack(|| open_ctrl.get());
+            spring.with_mut(|s| s.set_open(next));
+            open_ctrl.set(next);
         }
-    }
+    };
+
+    Node::new()
+        .debug_id(details_id)
+        .test_id(base_id)
+        .with(details_mod)
+        .with(with)
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_col()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .surface(TypedSurfaceStyle {
+                    background: theme.surface.base,
+                    border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+                    border_color: theme.border.default,
+                    border_radius: theme.radius.md,
+                    opacity: if disabled.get() { 0.55 } else { 1.0 },
+                    box_shadow: None,
+                })
+                .merge_opt(nv_style.get().as_ref())
+        })
+        .child(
+            Node::new()
+                .test_id(summary_id)
+                .with(summary_mod)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Button)
+                        .expanded(move || {
+                            Some(if open_ctrl.get() {
+                                AriaTriState::True
+                            } else {
+                                AriaTriState::False
+                            })
+                        })
+                        .controls(content_id.clone()),
+                )
+                .with(
+                    InteractionProps::new()
+                        .disabled(disabled)
+                        .focusable(true)
+                        .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
+                )
+                .style(move || {
+                    let theme = use_theme();
+                    with_pressable_states(
+                        TypedStyle::new()
+                            .flex_row()
+                            .min_width_px(0.0)
+                            .min_height_px(theme.scaled_control_px(38.0))
+                            .justify_content(FlexJustify::SpaceBetween)
+                            .align_items(FlexAlign::Center)
+                            .padding_xy(theme.spacing.md, theme.spacing.sm)
+                            .surface(TypedSurfaceStyle {
+                                background: ColorRgba::TRANSPARENT,
+                                border_width: 1.0,
+                                border_color: ColorRgba::TRANSPARENT,
+                                border_radius: theme.radius.md,
+                                opacity: 1.0,
+                                box_shadow: None,
+                            }),
+                        &theme,
+                        ColorRgba::TRANSPARENT,
+                        disabled.get(),
+                    )
+                })
+                .on_press(move |_| toggle())
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    let key = cx.event().key();
+                    if matches!(key, "Enter" | " " | "Space") {
+                        toggle();
+                    }
+                })
+                .child(Text(summary).style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .flex_shrink(1.0)
+                        .min_width_px(0.0)
+                        .line_height_ratio(theme.typography.body.line_height)
+                        .text_style(TypedTextStyle {
+                            color: theme.text.primary,
+                            font_size: theme.typography.body.size,
+                            font_weight: 600,
+                            text_align: TextAlign::Left,
+                            opacity: 1.0,
+                        })
+                })),
+        )
+        .child(
+            Node::new()
+                .debug_id(content_id.clone())
+                .test_id(content_id)
+                .with(content_data_mod)
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .flex_col()
+                        .padding_xy(theme.spacing.md, theme.spacing.sm)
+                        .gap(theme.spacing.xs)
+                })
+                .child(children),
+        )
 }
 
 /// Data item rendered inside an [`Accordion`].
@@ -268,101 +278,97 @@ impl AccordionItem {
 }
 
 /// Accessible multi-item [`Accordion`] backed by native HTML5 `<details>` / `<summary>`.
-///
-/// When `exclusive` is `true` (default), every `<details>` emits `name="{group_name}"` so browsers
-/// enforce single-open mutual exclusion natively with 0 bytes of JS, while live WASM/native hosts
-/// synchronize the exact same exclusive open set in Rust.
 #[component]
 pub fn Accordion(
-    items: Vec<AccordionItem>,
-    #[props(default = true)] exclusive: bool,
-    #[props(default)] default_open_id: Option<String>,
-    #[props(default)] group_name: Option<String>,
-    #[props(default)] on_toggle: Option<EventHandler<(String, bool)>>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
-    let mut open_ids = use_signal(|| {
-        default_open_id
-            .clone()
-            .map(|id| vec![id])
-            .unwrap_or_default()
-    });
+    items: Prop<Vec<AccordionItem>>,
+    #[prop(default = true)] exclusive: bool,
+    #[prop(optional, strip_option, into)] default_open_id: Option<String>,
+    #[prop(optional, strip_option, into)] group_name: Option<String>,
+    #[prop(optional, strip_option, into)] on_toggle: Option<Callback<(String, bool)>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let open_ids: LocalSignal<Vec<String>> = LocalSignal::new(
+        default_open_id.map(|id| vec![id]).unwrap_or_default(),
+    );
 
-    let base_id = use_instance_id("nv-accordion", test_id.as_deref());
+    let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
+    let base_id = use_instance_id("nv-accordion", tid_str.as_deref());
     let resolved_group = if exclusive {
         Some(group_name.unwrap_or_else(|| format!("{base_id}-group")))
     } else {
         None
     };
 
-    let wrap_style = TypedStyle::new()
-        .flex_col()
-        .gap(theme.spacing.xs)
-        .width_pct(100.0)
-        .merge_opt(nv_style.as_ref());
+    let nv_style = nv_style.into_copy();
+    let base_id_items = base_id.clone();
 
-    let body_text_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.secondary,
-            font_size: theme.typography.ui.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
+    let list = For::new(
+        items,
+        |item| item.id.clone(),
+        move |item_sig: ReadSignal<AccordionItem>| {
+            let item = item_sig.peek();
+            let item_id = item.id.clone();
+            let item_test_id = format!("{base_id_items}-item-{item_id}");
+            let group = resolved_group.clone();
+            let item_id_open = item_id.clone();
+            let item_id_cb = item_id.clone();
 
-    let mut rendered = Vec::with_capacity(items.len());
-    for item in items {
-        let item_id = item.id.clone();
-        let item_test_id = format!("{base_id}-item-{}", item.id);
-        let is_open = open_ids.read().iter().any(|id| id == &item_id);
-        let group = resolved_group.clone();
-        let summary = item.summary.clone();
-        let body = item.content.clone();
-        let body_style = body_text_style.clone();
-
-        rendered.push(rsx! {
-            Disclosure {
-                key: "{item_id}",
-                id: "{item_test_id}",
-                test_id: "{item_test_id}",
-                summary: summary,
-                open: Some(is_open),
-                group_name: group,
-                disabled: item.disabled,
-                on_open_change: move |next| {
-                    let mut ids = open_ids.write();
-                    if next {
-                        if exclusive {
-                            ids.clear();
+            let mut d = Disclosure::builder()
+                .summary(item.summary)
+                .id(item_test_id.clone())
+                .test_id(item_test_id)
+                .open(move || open_ids.with(|ids| ids.iter().any(|x| x == &item_id_open)))
+                .disabled(item.disabled)
+                .on_open_change(move |next: bool| {
+                    open_ids.with_mut(|ids| {
+                        if next {
+                            if exclusive {
+                                ids.clear();
+                            }
+                            if !ids.iter().any(|x| x == &item_id_cb) {
+                                ids.push(item_id_cb.clone());
+                            }
+                        } else {
+                            ids.retain(|x| x != &item_id_cb);
                         }
-                        if !ids.iter().any(|x| x == &item_id) {
-                            ids.push(item_id.clone());
-                        }
-                    } else {
-                        ids.retain(|x| x != &item_id);
-                    }
+                    });
                     if let Some(handler) = on_toggle {
-                        handler.call((item_id.clone(), next));
+                        let _ = handler.try_call((item_id_cb.clone(), next));
                     }
-                },
-                text {
-                    nv_style: body_style,
-                    "{body}"
-                }
+                })
+                .children(Text(item.content).style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .min_width_px(0.0)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .text_style(TypedTextStyle {
+                            color: theme.text.secondary,
+                            font_size: theme.typography.ui.size,
+                            font_weight: 400,
+                            text_align: TextAlign::Left,
+                            opacity: 1.0,
+                        })
+                }));
+            if let Some(g) = group {
+                d = d.group_name(g);
             }
-        });
-    }
+            d.build()
+        },
+    );
 
-    rsx! {
-        view {
-            test_id: "{base_id}",
-            accessibility_role: "region",
-            nv_style: wrap_style,
-            {rendered.into_iter()}
-        }
-    }
+    Node::new()
+        .test_id(base_id)
+        .with(with)
+        .aria(AriaProps::new().role(AriaRole::Region))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_col()
+                .gap(theme.spacing.xs)
+                .width_pct(100.0)
+                .merge_opt(nv_style.get().as_ref())
+        })
+        .child(list)
 }

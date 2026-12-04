@@ -449,13 +449,13 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             #(#fn_only_attrs)*
             fn mount_body(
                 self,
-                cx: &mut ::nativeview_view::MountCx<'_>,
-                target: &mut ::nativeview_view::ChildTarget<'_>,
+                __nv_cx: &mut ::nativeview_view::MountCx<'_>,
+                __nv_target: &mut ::nativeview_view::ChildTarget<'_>,
             ) {
                 let Self { #(#field_idents,)* #struct_phantom_pat } = self;
-                cx.in_child_scope(move |cx| {
+                __nv_cx.in_child_scope(move |__nv_cx| {
                     let __nv_view = Self::__nv_render(#(#field_idents),*);
-                    ::nativeview_view::View::mount(__nv_view, cx, target);
+                    ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
                 });
             }
         }

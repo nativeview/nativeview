@@ -1,34 +1,38 @@
 //! Deep cross-backend (`HeadlessBackend` + `WebBackend`) integration tests for the three Tier 1
 //! UI foundations:
-//! 1. Subtree `ErrorBoundary` (structured `Result` errors, `throw_ui_error`, real panics,
-//!    sibling isolation, telemetry deduplication, and `reset()` recovery).
-//! 2. Cross-platform `AutofillHint` / `InputMode` (`<input>`, `<text_input>`, `nativeview_ui::Input`,
+//! 1. Subtree `ErrorBoundary` (structured `throw_ui_error`, real panics, sibling isolation,
+//!    telemetry deduplication, and `reset()` recovery).
+//! 2. Cross-platform `AutofillHint` / `InputMode` (`TextInput`, `nativeview_ui::Input`,
 //!    SSR + live DOM attribute emission, and zero-keydown programmatic autofill sync).
 //! 3. Cross-platform `KeyboardInsets` trait + `KeyboardAvoidingView` + Web `visualViewport`
 //!    avoidance geometry (zero double-padding & `max(safe_area, keyboard)`).
 
 mod common;
 
-use nativeview_tables::TestIdExt;
 use std::cell::{Cell, RefCell};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_interop::traits::reactive::ReactiveTraitStore;
+use nativeview_interop::traits::{SafeAreaInsets, TraitStore};
+use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_tables::tables::TextContent;
+use nativeview_tables::TestIdExt;
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
 use nativeview_text_input_web::{InputSyncTracker, TextInputWebSystem};
-use nativeview_tables::tables::TextContent;
-use nativeview_dioxus::elements::backend::{StoreBackend, Viewport};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_ui::prelude::*;
+use nativeview_view::{
+    component, view, AnyView, ChildrenFn, Node, ReactiveSurface, Text, TraitProvider, View,
+};
 
 use common::UiHarness;
 
-/// Dual-backend harness feeding every frame's `CommandBuffer` into BOTH `HeadlessBackend` and
+/// Dual-backend harness feeding every frame's `ChangeSet` into BOTH `HeadlessBackend` and
 /// `WebBackend` simultaneously to prove cross-backend parity.
 struct DualHarness {
-    surface: DioxusSurface,
+    surface: ReactiveSurface,
     headless: HeadlessBackend,
     web: WebBackend,
     frame_id: FrameId,
@@ -36,7 +40,7 @@ struct DualHarness {
 }
 
 impl DualHarness {
-    fn new(root: fn() -> Element) -> Self {
+    fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
         let vp = Viewport {
             width: 390.0,
             height: 844.0,
@@ -48,7 +52,7 @@ impl DualHarness {
         web.register_table_system(TextInputWebSystem::new());
         web.set_viewport(SurfaceId::ROOT, vp);
         let mut h = Self {
-            surface: DioxusSurface::new(SurfaceId::ROOT, root),
+            surface: ReactiveSurface::new(SurfaceId::ROOT, root),
             headless,
             web,
             frame_id: FrameId::ZERO,
@@ -134,71 +138,74 @@ fn clear_logs() {
 }
 
 #[component]
-fn ResultFailingChild(should_fail: Signal<bool>) -> Element {
-    if should_fail() {
-        return Err(ui_error("checkout cart parse failed").into());
+fn ResultFailingChild(should_fail: Signal<bool>) -> impl View {
+    if should_fail.peek() {
+        throw_ui_error("checkout cart parse failed");
+        return AnyView::empty();
     }
-    rsx! {
-        view {
-            test_id: "healthy-child",
-            text { "Healthy child mounted" }
-            pressable {
-                test_id: "throw-event-err",
-                onpress: move |_| {
-                    throw_ui_error("async submit rejected");
-                },
-                text { "Trigger event error" }
-            }
-        }
-    }
+    let trigger_err = Node::new()
+        .test_id("throw-event-err")
+        .on_press(|_| {
+            throw_ui_error("async submit rejected");
+        })
+        .child(Text("Trigger event error"));
+    AnyView::new(
+        Node::new()
+            .test_id("healthy-child")
+            .child((Text("Healthy child mounted"), trigger_err)),
+    )
 }
 
 #[component]
-fn ErrorBoundaryResultApp() -> Element {
-    let mut sibling_count = use_signal(|| 0u32);
-    let mut should_fail = use_signal(|| true);
+fn ErrorBoundaryResultApp() -> impl View {
+    let sibling_count = Signal::new(0u32);
+    let should_fail = Signal::new(true);
 
-    rsx! {
+    let sibling_pane = Node::new().test_id("sibling-pane").child((
+        Text(move || sibling_count.get().to_string()).test_id("sibling-count"),
+        Node::new()
+            .test_id("sibling-btn")
+            .on_press(move |_| sibling_count.update(|c| *c += 1))
+            .child(Text("Increment sibling")),
+    ));
+
+    let boundary = UiErrorBoundary::builder()
+        .on_error(|report: UiErrorReport| {
+            TELEMETRY_LOG.with(|l| l.borrow_mut().push(report));
+        })
+        .on_reset(|count: u32| {
+            RESET_LOG.with(|l| l.borrow_mut().push(count));
+        })
+        .fallback(ErrorFallback::new(
+            move |report: UiErrorReport, reset: ErrorBoundaryReset| {
+                let loc = report.source_location.clone().unwrap_or_default();
+                let retry = Node::new()
+                    .test_id("fb-retry")
+                    .on_press(move |_| {
+                        should_fail.set(false);
+                        reset.reset();
+                    })
+                    .child(Text("Retry"));
+                AnyView::new(Node::new().test_id("custom-fallback").child((
+                    Text(report.message).test_id("fb-msg"),
+                    Text(loc).test_id("fb-loc"),
+                    Text(report.reset_count.to_string()).test_id("fb-resets"),
+                    retry,
+                )))
+            },
+        ))
+        .children(ChildrenFn::new(move || {
+            ResultFailingChild::builder()
+                .should_fail(should_fail)
+                .build()
+        }))
+        .build();
+
+    view! {
         ThemeProvider {
-            view {
-                test_id: "app-root",
-                view {
-                    test_id: "sibling-pane",
-                    text { test_id: "sibling-count", "{sibling_count}" }
-                    pressable {
-                        test_id: "sibling-btn",
-                        onpress: move |_| sibling_count += 1,
-                        text { "Increment sibling" }
-                    }
-                }
-                ErrorBoundary {
-                    on_error: move |report: UiErrorReport| {
-                        TELEMETRY_LOG.with(|l| l.borrow_mut().push(report));
-                    },
-                    on_reset: move |count: u32| {
-                        RESET_LOG.with(|l| l.borrow_mut().push(count));
-                    },
-                    fallback: move |report: UiErrorReport, reset: ErrorBoundaryReset| {
-                        let loc = report.source_location.clone().unwrap_or_default();
-                        rsx! {
-                            view {
-                                test_id: "custom-fallback",
-                                text { test_id: "fb-msg", "{report.message}" }
-                                text { test_id: "fb-loc", "{loc}" }
-                                text { test_id: "fb-resets", "{report.reset_count}" }
-                                pressable {
-                                    test_id: "fb-retry",
-                                    onpress: move |_| {
-                                        should_fail.set(false);
-                                        reset.reset();
-                                    },
-                                    text { "Retry" }
-                                }
-                            }
-                        }
-                    },
-                    ResultFailingChild { should_fail }
-                }
+            Col(test_id: "app-root") {
+                {sibling_pane}
+                {boundary}
             }
         }
     }
@@ -207,7 +214,7 @@ fn ErrorBoundaryResultApp() -> Element {
 #[test]
 fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_on_both_backends() {
     clear_logs();
-    let mut h = DualHarness::new(ErrorBoundaryResultApp);
+    let mut h = DualHarness::new(|| ErrorBoundaryResultApp::builder().build());
 
     // Frame 1 immediately renders fallback on BOTH HeadlessBackend and WebBackend.
     assert!(h.maybe_find("healthy-child").is_none());
@@ -217,14 +224,20 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
 
     let ssr_err = h.web.render_ssr(h.surface.store()).html;
     assert!(ssr_err.contains("checkout cart parse failed"));
-    assert!(h.web.render_html(h.surface.store()).contains("checkout cart parse failed"));
+    assert!(h
+        .web
+        .render_html(h.surface.store())
+        .contains("checkout cart parse failed"));
 
     // Telemetry callback fired exactly once with structured report.
     TELEMETRY_LOG.with(|l| {
         let log = l.borrow();
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].message, "checkout cart parse failed");
-        assert!(log[0].source_location.as_deref().is_some_and(|s| s.contains("tier1_foundations_tests.rs:")));
+        assert!(log[0]
+            .source_location
+            .as_deref()
+            .is_some_and(|s| s.contains("tier1_foundations_tests.rs:")));
         assert_eq!(log[0].reset_count, 0);
         assert!(!log[0].is_panic);
     });
@@ -238,7 +251,10 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
     // Clicking Retry invokes reset(), cleanly remounting healthy child while keeping sibling state.
     h.press("fb-retry");
     assert!(h.maybe_find("custom-fallback").is_none());
-    assert_eq!(h.text_of("healthy-child"), "Healthy child mountedTrigger event error");
+    assert_eq!(
+        h.text_of("healthy-child"),
+        "Healthy child mountedTrigger event error"
+    );
     assert_eq!(h.text_of("sibling-count"), "1");
     RESET_LOG.with(|l| assert_eq!(*l.borrow(), vec![1]));
     let ssr_recovered = h.web.render_ssr(h.surface.store()).html;
@@ -261,41 +277,45 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
 }
 
 #[component]
-fn PanickingChild(should_panic: Signal<bool>) -> Element {
-    if should_panic() {
-        #[expect(clippy::panic, reason = "intentionally panics to verify ErrorBoundary recovery")]
+fn PanickingChild(should_panic: Signal<bool>) -> impl View {
+    if should_panic.peek() {
+        #[expect(
+            clippy::panic,
+            reason = "intentionally panics to verify ErrorBoundary recovery"
+        )]
         {
             panic!("simulated subtree panic");
         }
     }
-    rsx! {
-        text { test_id: "panic-child-ok", "Recovered from panic" }
-    }
+    Text("Recovered from panic").test_id("panic-child-ok")
 }
 
 #[component]
-fn ErrorBoundaryPanicApp() -> Element {
-    let mut should_panic = use_signal(|| true);
-    let mut sibling_clicks = use_signal(|| 0u32);
+fn ErrorBoundaryPanicApp() -> impl View {
+    let should_panic = Signal::new(true);
+    let sibling_clicks = Signal::new(0u32);
 
-    rsx! {
+    let sibling_btn = Node::new()
+        .test_id("panic-sibling-btn")
+        .on_press(move |_| sibling_clicks.update(|c| *c += 1))
+        .child(Text(move || sibling_clicks.get().to_string()).test_id("panic-sibling-val"));
+
+    view! {
         ThemeProvider {
-            view {
-                pressable {
-                    test_id: "panic-sibling-btn",
-                    onpress: move |_| sibling_clicks += 1,
-                    text { test_id: "panic-sibling-val", "{sibling_clicks}" }
-                }
-                UiErrorBoundary {
+            Col {
+                {sibling_btn}
+                UiErrorBoundary(
                     test_id: "eb-panic",
                     on_error: move |report: UiErrorReport| {
                         TELEMETRY_LOG.with(|l| l.borrow_mut().push(report));
                     },
-                    on_reset: move |_| {
+                    on_reset: move |_: u32| {
                         should_panic.set(false);
                     },
-                    PanickingChild { should_panic }
-                }
+                    children: ChildrenFn::new(move || {
+                        PanickingChild::builder().should_panic(should_panic).build()
+                    }),
+                )
             }
         }
     }
@@ -304,13 +324,17 @@ fn ErrorBoundaryPanicApp() -> Element {
 #[test]
 fn error_boundary_catches_real_subtree_panic_and_recovers_via_default_themed_retry() {
     clear_logs();
-    let mut h = DualHarness::new(ErrorBoundaryPanicApp);
+    let mut h = DualHarness::new(|| ErrorBoundaryPanicApp::builder().build());
 
     // Default themed nativeview_ui::ErrorBoundary fallback is mounted; panicking child is isolated.
     assert!(h.maybe_find("panic-child-ok").is_none());
     assert!(h.maybe_find("eb-panic").is_some());
     assert!(h.text_of("eb-panic-message").contains("Encountered panic"));
-    assert!(h.web.render_ssr(h.surface.store()).html.contains("role=\"alert\""));
+    assert!(h
+        .web
+        .render_ssr(h.surface.store())
+        .html
+        .contains("role=\"alert\""));
 
     TELEMETRY_LOG.with(|l| {
         let log = l.borrow();
@@ -331,52 +355,63 @@ fn error_boundary_catches_real_subtree_panic_and_recovers_via_default_themed_ret
 }
 
 #[component]
-fn AutofillFormApp() -> Element {
-    let mut email = use_signal(String::new);
-    let mut password = use_signal(String::new);
-    let mut otp = use_signal(String::new);
-    let mut raw_tel = use_signal(String::new);
+fn AutofillFormApp() -> impl View {
+    let email = LocalSignal::new(String::new());
+    let password = LocalSignal::new(String::new());
+    let otp = LocalSignal::new(String::new());
+    let raw_tel = LocalSignal::new(String::new());
 
-    rsx! {
+    let summary = Text(move || {
+        format!(
+            "{}|{}|{}|{}",
+            email.get(),
+            password.get(),
+            otp.get(),
+            raw_tel.get()
+        )
+    })
+    .test_id("state-summary");
+
+    view! {
         ThemeProvider {
-            view {
-                Input {
+            Col {
+                {summary}
+                Input(
                     test_id: "field-email",
                     label: "Email",
-                    value: email(),
+                    value: move || email.get(),
                     autocomplete: AutofillHint::Email,
                     input_mode: InputMode::Email,
-                    on_change: move |v| email.set(v),
-                }
-                Input {
+                    on_change: move |v: String| email.set(v),
+                )
+                Input(
                     test_id: "field-password",
                     label: "Password",
-                    value: password(),
+                    value: move || password.get(),
                     secure: true,
                     autocomplete: AutofillHint::CurrentPassword,
-                    on_change: move |v| password.set(v),
-                }
-                Input {
+                    on_change: move |v: String| password.set(v),
+                )
+                Input(
                     test_id: "field-otp",
                     label: "One-Time Code",
-                    value: otp(),
+                    value: move || otp.get(),
                     autocomplete: AutofillHint::OneTimeCode,
                     input_mode: InputMode::Numeric,
-                    on_change: move |v| otp.set(v),
-                }
-                TextInput {
+                    on_change: move |v: String| otp.set(v),
+                )
+                TextInput(
                     test_id: "raw-tel",
-                    value: raw_tel(),
+                    value: move || raw_tel.get(),
                     autocomplete: AutofillHint::Tel,
                     input_mode: InputMode::Tel,
                     on_change: move |v: String| raw_tel.set(v),
-                }
-                TextInput {
+                )
+                TextInput(
                     test_id: "raw-cc",
                     autocomplete: AutofillHint::CcNumber,
                     input_mode: InputMode::Numeric,
-                }
-                text { test_id: "state-summary", "{email}|{password}|{otp}|{raw_tel}" }
+                )
             }
         }
     }
@@ -384,9 +419,9 @@ fn AutofillFormApp() -> Element {
 
 #[test]
 fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keydown() {
-    let mut h = DualHarness::new(AutofillFormApp);
+    let mut h = DualHarness::new(|| AutofillFormApp::builder().build());
 
-    // 1. Verify canonical typed TextInput autofill/input_mode across nativeview_ui::Input, <text_input>, <input>.
+    // 1. Verify canonical typed TextInput autofill/input_mode across nativeview_ui::Input and TextInput.
     let check_raw = |tid: &str, expected_ac: &str, expected_im: Option<&str>| {
         let id = h.find(tid);
         let ti = h
@@ -414,15 +449,39 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
     let ssr = h.web.render_ssr(h.surface.store()).html;
     let html = h.web.render_html(h.surface.store());
     for markup in [&ssr, &html] {
-        assert!(markup.contains("autocomplete=\"email\""), "missing email autocomplete in {markup}");
-        assert!(markup.contains("inputmode=\"email\""), "missing email inputmode in {markup}");
-        assert!(markup.contains("autocomplete=\"current-password\""), "missing password autocomplete");
+        assert!(
+            markup.contains("autocomplete=\"email\""),
+            "missing email autocomplete in {markup}"
+        );
+        assert!(
+            markup.contains("inputmode=\"email\""),
+            "missing email inputmode in {markup}"
+        );
+        assert!(
+            markup.contains("autocomplete=\"current-password\""),
+            "missing password autocomplete"
+        );
         assert!(markup.contains("type=\"password\""), "missing type=password");
-        assert!(markup.contains("autocomplete=\"one-time-code\""), "missing OTP autocomplete");
-        assert!(markup.contains("inputmode=\"numeric\""), "missing numeric inputmode");
-        assert!(markup.contains("autocomplete=\"tel\""), "missing tel autocomplete");
-        assert!(markup.contains("inputmode=\"tel\""), "missing tel inputmode");
-        assert!(markup.contains("autocomplete=\"cc-number\""), "missing cc-number autocomplete");
+        assert!(
+            markup.contains("autocomplete=\"one-time-code\""),
+            "missing OTP autocomplete"
+        );
+        assert!(
+            markup.contains("inputmode=\"numeric\""),
+            "missing numeric inputmode"
+        );
+        assert!(
+            markup.contains("autocomplete=\"tel\""),
+            "missing tel autocomplete"
+        );
+        assert!(
+            markup.contains("inputmode=\"tel\""),
+            "missing tel inputmode"
+        );
+        assert!(
+            markup.contains("autocomplete=\"cc-number\""),
+            "missing cc-number autocomplete"
+        );
     }
 
     // 3. Simulate programmatic OS/password-manager autofill firing `change` / `input` with ZERO
@@ -433,13 +492,11 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
     let otp_id = h.find("field-otp");
     let tel_id = h.find("raw-tel");
 
-    // Password manager fills email via `change`-only event (zero keydown, zero input).
     let email_val = sync_tracker
         .on_change_event(email_id, "sam@nv.dev".into())
         .expect("change-only autofill emits TextChange");
     h.text_change("field-email", &email_val);
 
-    // Browser autofill fills password via `input` then duplicate `change` (zero keydown).
     let pw_val = sync_tracker
         .on_input_event(pw_id, "s3cr3t!".into(), false)
         .expect("input autofill emits TextChange");
@@ -450,7 +507,6 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
     );
     h.text_change("field-password", &pw_val);
 
-    // iOS/Android SMS OTP suggestion inserts code with zero keydown.
     let otp_val = sync_tracker
         .on_change_event(otp_id, "492817".into())
         .expect("OTP autofill emits TextChange");
@@ -468,38 +524,45 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
 }
 
 #[component]
-fn UnrelatedSibling() -> Element {
+fn UnrelatedSibling() -> impl View {
     UNRELATED_RENDERS.with(|c| c.set(c.get() + 1));
-    rsx! {
-        text { test_id: "unrelated-sibling", "Static sibling" }
+    Text("Static sibling").test_id("unrelated-sibling")
+}
+
+#[component]
+fn KeyboardAvoidingInner() -> impl View {
+    let readout = Text(move || {
+        let kb = use_keyboard_insets();
+        let eff = use_effective_bottom_inset();
+        format!(
+            "{}:{}:{}:{}",
+            kb.visible(),
+            kb.height,
+            kb.os_adjusts_resize(),
+            eff
+        )
+    })
+    .test_id("kb-readout");
+
+    view! {
+        Col {
+            {readout}
+            UnrelatedSibling()
+            KeyboardAvoidingView(test_id: "composer") {
+                "Chat Composer (Auto Host Flag)"
+            }
+        }
     }
 }
 
 #[component]
-fn KeyboardAvoidingApp() -> Element {
-    let store = use_provide_trait_store(|| {
-        let mut s = TraitStore::new();
-        s.set::<SafeAreaInsets>(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
-        s
-    });
-    TEST_TRAIT_STORE.with(|slot| *slot.borrow_mut() = Some(store));
+fn KeyboardAvoidingApp() -> impl View {
+    let mut raw = TraitStore::new();
+    raw.set::<SafeAreaInsets>(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let store = ReactiveTraitStore::new_root(raw);
+    TEST_TRAIT_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
 
-    let kb = use_keyboard_insets();
-    let eff = use_effective_bottom_inset();
-
-    rsx! {
-        view {
-            UnrelatedSibling {}
-            text {
-                test_id: "kb-readout",
-                "{kb.visible()}:{kb.height}:{kb.os_adjusts_resize()}:{eff}"
-            }
-            KeyboardAvoidingView {
-                test_id: "composer",
-                text { "Chat Composer (Auto Host Flag)" }
-            }
-        }
-    }
+    TraitProvider::new(store, KeyboardAvoidingInner::builder().build())
 }
 
 #[test]
@@ -507,7 +570,7 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
     UNRELATED_RENDERS.with(|c| c.set(0));
     TEST_TRAIT_STORE.with(|s| *s.borrow_mut() = None);
 
-    let mut h = UiHarness::new(KeyboardAvoidingApp);
+    let mut h = UiHarness::new(|| KeyboardAvoidingApp::builder().build());
     let mut web = WebBackend::new();
     let store = TEST_TRAIT_STORE
         .with(|s| s.borrow().clone())

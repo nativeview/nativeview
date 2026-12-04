@@ -3,63 +3,70 @@
 //! `close` (light dismiss, a runtime close request for `Escape` / Back, a bridged browser close,
 //! `popovertargetaction=hide`).
 
-use dioxus_core::{use_hook, EventHandler};
-use dioxus_signals::CopyValue;
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, Signal, StoredValue};
 
 use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
 
-/// Latched open state of an overlay, synchronized with its `open` prop on every render.
+/// Latched open state of an overlay, synchronized with its reactive `open` prop via a fine-grained
+/// effect.
 ///
-/// Prop transitions (`was_open` -> `opened` / `closed`) are tracked separately from same-batch
+/// Prop transitions (`false -> true` / `true -> false`) are tracked separately from same-batch
 /// close deduplication (`close_pending`) so a controlled parent that vetoes `on_open_change(false)`
-/// (or omits `on_open_change`) self-heals on the next render without permanently wedging the latch
-/// or spuriously firing `opened`.
+/// (or omits `on_open_change`) self-heals on the next reconcile without permanently wedging the
+/// latch or spuriously re-triggering open transitions.
 #[derive(Clone, Copy)]
 pub(crate) struct CloseLatch {
-    was_open: CopyValue<bool>,
-    close_pending: CopyValue<bool>,
+    open: CopyProp<bool>,
+    close_pending: StoredValue<bool>,
     reconcile_tick: Signal<u32>,
     /// A modal's shortcut barrier ([`use_modal_close_latch`]), released by [`Self::close`].
     barrier: Option<ModalShortcutBarrier>,
-    /// `true` on the render where the `open` prop transitioned from `false` to `true`.
-    pub(crate) opened: bool,
-    /// `true` on the render where the `open` prop transitioned from `true` to `false`.
-    pub(crate) closed: bool,
 }
 
-/// Hook: tracks prop transitions (`opened` / `closed`) and deduplicates same-batch close requests.
-///
-/// Subscribes only to `reconcile_tick` (zero extra renders when the parent accepts and flips
-/// `open` to `false`; one self-healing re-render clearing `close_pending` when the parent vetoes
-/// `open == true` or omits `on_open_change`).
-pub(crate) fn use_close_latch(open: bool) -> CloseLatch {
-    let mut was_open = use_hook(|| CopyValue::new(false));
-    let mut close_pending = use_hook(|| CopyValue::new(false));
-    let reconcile_tick = use_signal(|| 0u32);
-    let _ = reconcile_tick();
+/// Tracks reactive `open` prop transitions (`on_transition(is_open)`) and deduplicates same-batch
+/// close requests.
+pub(crate) fn use_close_latch_with(
+    open: CopyProp<bool>,
+    on_transition: impl Fn(bool) + 'static,
+) -> CloseLatch {
+    let was_open = StoredValue::new(false);
+    let close_pending = StoredValue::new(false);
+    let reconcile_tick = Signal::new(0u32);
 
-    let prev_open = *was_open.peek();
-    if prev_open != open {
-        was_open.set(open);
-    }
-    if *close_pending.peek() {
-        close_pending.set(false);
-    }
+    create_effect(move || {
+        let _ = reconcile_tick.get();
+        let cur = open.get();
+        let prev = was_open.get();
+        if close_pending.get() {
+            close_pending.set(false);
+        }
+        if prev != cur {
+            was_open.set(cur);
+            untrack(|| on_transition(cur));
+        }
+    });
+
     CloseLatch {
-        was_open,
+        open,
         close_pending,
         reconcile_tick,
         barrier: None,
-        opened: open && !prev_open,
-        closed: !open && prev_open,
     }
 }
 
-/// [`use_close_latch`] for a modal: also mounts its [`ModalShortcutBarrier`] over the calling
+/// [`use_close_latch_with`] without a transition callback.
+#[inline]
+pub(crate) fn use_close_latch(open: CopyProp<bool>) -> CloseLatch {
+    use_close_latch_with(open, |_| {})
+}
+
+/// [`use_close_latch_with`] for a modal: also mounts its [`ModalShortcutBarrier`] over the calling
 /// component's subtree, released by [`CloseLatch::close`] as the close is reported.
-pub(crate) fn use_modal_close_latch(open: bool) -> CloseLatch {
-    let mut latch = use_close_latch(open);
+pub(crate) fn use_modal_close_latch_with(
+    open: CopyProp<bool>,
+    on_transition: impl Fn(bool) + 'static,
+) -> CloseLatch {
+    let mut latch = use_close_latch_with(open, on_transition);
     latch.barrier = Some(use_modal_shortcut_barrier(open));
     latch
 }
@@ -68,36 +75,34 @@ impl CloseLatch {
     /// `true` while the overlay is open and has not already emitted a close in the current batch.
     #[inline]
     pub(crate) fn is_open(self) -> bool {
-        *self.was_open.peek() && !*self.close_pending.peek()
+        untrack(|| self.open.get()) && !self.close_pending.get()
     }
 
     /// Reports `on_open_change(false)` unless this open period already reported a close in the
     /// current batch, so a same-batch app close (e.g. a trigger press) plus a `close` event
     /// fires once. Returns `true` when this call closed the overlay.
-    pub(crate) fn close(self, on_open_change: Option<EventHandler<bool>>) -> bool {
+    pub(crate) fn close(self, on_open_change: Option<Callback<bool>>) -> bool {
         if !self.is_open() {
             return false;
         }
-        let mut close_pending = self.close_pending;
-        let mut reconcile_tick = self.reconcile_tick;
-        close_pending.set(true);
+        self.close_pending.set(true);
         if let Some(barrier) = self.barrier {
             barrier.release();
         }
-        let next = reconcile_tick.peek().wrapping_add(1);
-        reconcile_tick.set(next);
+        let next = self.reconcile_tick.peek().wrapping_add(1);
+        let _ = self.reconcile_tick.try_set(next);
         if let Some(handler) = on_open_change {
-            handler.call(false);
+            let _ = handler.try_call(false);
         }
         true
     }
 
     /// Trigger toggle: closes through the latch, or requests opening.
-    pub(crate) fn toggle(self, on_open_change: Option<EventHandler<bool>>) {
+    pub(crate) fn toggle(self, on_open_change: Option<Callback<bool>>) {
         if self.is_open() {
             let _ = self.close(on_open_change);
         } else if let Some(handler) = on_open_change {
-            handler.call(true);
+            let _ = handler.try_call(true);
         }
     }
 }
